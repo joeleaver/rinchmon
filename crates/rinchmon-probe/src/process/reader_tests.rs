@@ -464,11 +464,21 @@ fn waiting_not_asked_for_is_forgotten() {
         ..Reads::default()
     };
     let at = Instant::now();
-    for (second, reads) in [(0, asked), (1, asked), (2, Reads::default())] {
+    for second in [0, 1] {
         reader
-            .sample(at + Duration::from_secs(second), &reads)
+            .sample(at + Duration::from_secs(second), &asked)
             .expect("lists");
     }
+    assert!(
+        find(reader.processes(), DESKTOP_APP)
+            .load()
+            .waiting
+            .is_some(),
+        "known while asked for"
+    );
+    reader
+        .sample(at + Duration::from_secs(2), &Reads::default())
+        .expect("lists");
     assert_eq!(
         find(reader.processes(), DESKTOP_APP).load().waiting,
         None,

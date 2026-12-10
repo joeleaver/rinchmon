@@ -71,6 +71,17 @@ fn an_interpreter_is_named_by_its_script() {
         (&["perl", "-X", "x.pl"][..], "x.pl"),
         (&["perl", "-c", "x.pl"][..], "x.pl"),
         (&["ruby", "-I", "lib", "app.rb"][..], "app.rb"),
+        (&["perl", "-I", "lib", "x.pl"][..], "x.pl"),
+        (
+            &["node", "--env-file", ".env", "-C", "dev", "srv.js"][..],
+            "srv.js",
+        ),
+        (&["bun", "--cwd", "/x", "run", "dev.ts"][..], "dev.ts"),
+        (
+            &["deno", "run", "--config", "deno.json", "main.ts"][..],
+            "main.ts",
+        ),
+        (&["bash", "-o", "pipefail", "build.sh"][..], "build.sh"),
         (&["deno", "run", "--allow-net", "main.ts"][..], "main.ts"),
         (&["bun", "run", "dev.ts"][..], "dev.ts"),
         (&["bun", "dev.ts"][..], "dev.ts"),

@@ -71,14 +71,29 @@ const SHELLS: &[&str] = &["sh", "bash", "dash", "zsh", "fish"];
 fn options(stem: &str) -> (&'static [&'static str], &'static [&'static str]) {
     match stem {
         // A shell's `-e` is a flag; only its `-c` takes code.
-        "sh" | "bash" | "dash" | "zsh" | "fish" => (&["-c"], &[]),
+        "sh" | "bash" | "dash" | "zsh" | "fish" => (&["-c"], &["-o", "-O"]),
         "python" | "python2" | "python3" => (&["-c"], &["-X", "-W", "--check-hash-based-pycs"]),
-        "node" | "nodejs" | "bun" => (
+        "node" | "nodejs" => (
             &["-e", "-p", "--eval", "--print"],
-            &["-r", "--require", "--import", "--loader"],
+            &[
+                "-r",
+                "--require",
+                "--import",
+                "--loader",
+                "--experimental-loader",
+                "-C",
+                "--conditions",
+                "--env-file",
+                "--title",
+            ],
         ),
-        "perl" => (&["-e", "-E"], &[]),
-        "ruby" => (&["-e"], &["-I", "-r"]),
+        "bun" => (
+            &["-e", "-p", "--eval", "--print"],
+            &["-r", "--preload", "--cwd", "-c", "--config", "--env-file"],
+        ),
+        "deno" => (&[], &["-c", "--config", "--import-map", "--env-file"]),
+        "perl" => (&["-e", "-E"], &["-I"]),
+        "ruby" => (&["-e"], &["-I", "-r", "-C"]),
         _ => (&[], &[]),
     }
 }
@@ -144,8 +159,9 @@ pub fn program<'a>(
     let mut takes_module = false;
     let mut takes_command = false;
     let mut takes_value = false;
-    let shell = SHELLS.contains(&interpreter_stem(own));
-    let (code_options, value_options) = options(interpreter_stem(own));
+    let stem = interpreter_stem(own);
+    let shell = SHELLS.contains(&stem);
+    let (code_options, value_options) = options(stem);
     // `Some(true)` once a `--` has followed nothing but options.
     let mut wrapped = Some(false);
     let mut command = None;
@@ -178,11 +194,11 @@ pub fn program<'a>(
             script = Some(arg);
         } else if code_options.contains(&arg) {
             takes_command = true;
-        } else if arg == "-m" && matches!(interpreter_stem(own), "python" | "python2" | "python3") {
+        } else if arg == "-m" && matches!(stem, "python" | "python2" | "python3") {
             takes_module = true;
         } else if value_options.contains(&arg) {
             takes_value = true;
-        } else if arg == "run" && matches!(interpreter_stem(own), "deno" | "bun") {
+        } else if arg == "run" && matches!(stem, "deno" | "bun") {
             // `deno run main.ts`: the subcommand comes before the script.
         } else if !arg.starts_with('-') {
             script = Some(base_name(arg));
