@@ -231,22 +231,25 @@ fn resident_memory_every_sample_and_status_with_proportional_memory() {
         ..FakeProcess::default()
     };
     fake_process(&dir, &shell);
+    let rollup = "Rss: 4096 kB\nPss: 2048 kB\n";
+    write(&dir, "proc/50/smaps_rollup", rollup);
     let mut reader = ProcessReader::new(&source);
-    let processes = reader
-        .sample(Instant::now(), &Reads::default())
-        .expect("lists");
+    let memory = Reads {
+        memory_of: &[50],
+        ..Reads::default()
+    };
+    let processes = reader.sample(Instant::now(), &memory).expect("lists");
     assert_eq!(processes[0].resident(), 4 << 20);
     assert_eq!(processes[0].status().map(|status| status.rss), Ok(4 << 20));
-    let grown = FakeProcess {
-        rss_kib: 8_192,
-        ..shell
+    let grown = |rss_kib| {
+        fake_process(&dir, &FakeProcess { rss_kib, ..shell });
+        write(&dir, "proc/50/smaps_rollup", rollup);
     };
-    fake_process(&dir, &grown);
+    grown(8_192);
     let processes = reader
         .sample(Instant::now(), &Reads::default())
         .expect("lists");
     assert_eq!(processes[0].resident(), 8 << 20, "from `stat`");
-    assert_eq!(processes[0].ram(), 8 << 20);
     assert_eq!(
         processes[0].status().map(|status| status.rss),
         Ok(4 << 20),
@@ -260,17 +263,57 @@ fn resident_memory_every_sample_and_status_with_proportional_memory() {
     assert_eq!(
         processes[0].status().map(|status| status.rss),
         Ok(4 << 20),
-        "nor when the folders are"
+        "nor when the folders are, for a process measured"
     );
-    let memory = Reads {
-        memory_of: &[50],
-        ..Reads::default()
-    };
     let processes = reader.sample(Instant::now(), &memory).expect("lists");
     assert_eq!(
         processes[0].status().map(|status| status.rss),
         Ok(8 << 20),
         "but with its proportional memory"
+    );
+}
+
+#[test]
+fn a_process_whose_proportional_memory_cannot_be_read_has_its_swap_refreshed() {
+    let (dir, source) = scratch();
+    // No `smaps_rollup`: another user's process, without privilege.
+    let daemon = FakeProcess {
+        pid: 60,
+        rss_kib: 4_096,
+        ..FakeProcess::default()
+    };
+    fake_process(&dir, &daemon);
+    let mut reader = ProcessReader::new(&source);
+    let memory = Reads {
+        memory_of: &[60],
+        ..Reads::default()
+    };
+    let processes = reader.sample(Instant::now(), &memory).expect("lists");
+    assert!(
+        processes[0]
+            .memory()
+            .is_some_and(|(_, detail)| detail.is_err())
+    );
+    fake_process(
+        &dir,
+        &FakeProcess {
+            rss_kib: 8_192,
+            ..daemon
+        },
+    );
+    let processes = reader
+        .sample(Instant::now(), &Reads::default())
+        .expect("lists");
+    assert_eq!(processes[0].status().map(|status| status.rss), Ok(4 << 20));
+    let refresh = Reads {
+        refresh: true,
+        ..Reads::default()
+    };
+    let processes = reader.sample(Instant::now(), &refresh).expect("lists");
+    assert_eq!(
+        processes[0].status().map(|status| status.rss),
+        Ok(8 << 20),
+        "its swap and memory parts come from `status` alone, so a refresh reads it"
     );
 }
 

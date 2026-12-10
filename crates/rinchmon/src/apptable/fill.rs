@@ -95,16 +95,22 @@ impl AppTable {
             let group = if let Some(&group) = self.index.get(&id) {
                 let row = &mut self.rows[group as usize];
                 row.figures.add(app.totals());
+                // An instance too new for a change leaves its memory out
+                // of the sum, so the sum is not the full ten minutes'.
                 row.change = match (row.change, app_change(app, change_over)) {
                     (Some(a), Some(b)) => Some(a.and(b)),
-                    (a, b) => a.or(b),
+                    (a, b) => a.or(b).map(|known| Change {
+                        full: false,
+                        ..known
+                    }),
                 };
                 row.card.instances += 1;
                 let charged = app.cgroup().and_then(|stats| stats.memory.ok());
                 row.card.charged = sum(row.card.charged, charged);
-                let (cache, kernel) = breakdown(app);
-                row.card.cache = sum(row.card.cache, cache);
-                row.card.kernel = sum(row.card.kernel, kernel);
+                let parts = breakdown(app);
+                row.card.cache = sum(row.card.cache, parts.cache);
+                row.card.unmapped = sum(row.card.unmapped, parts.unmapped);
+                row.card.kernel = sum(row.card.kernel, parts.kernel);
                 group
             } else {
                 let group = self.slot(id, None);
@@ -115,7 +121,10 @@ impl AppTable {
                 row.change = app_change(app, change_over);
                 row.card.instances = 1;
                 row.card.charged = app.cgroup().and_then(|stats| stats.memory.ok());
-                (row.card.cache, row.card.kernel) = breakdown(app);
+                let parts = breakdown(app);
+                row.card.cache = parts.cache;
+                row.card.unmapped = parts.unmapped;
+                row.card.kernel = parts.kernel;
                 match app.first_root() {
                     Some(root) => fill_card(&mut row.card, &processes[root], ticks),
                     None => clear_card(&mut row.card),
@@ -166,6 +175,7 @@ impl AppTable {
             fill_card(&mut row.card, process, ticks);
             row.card.charged = None;
             row.card.cache = None;
+            row.card.unmapped = None;
             row.card.kernel = None;
             row.card.instances = 0;
             let mut child = node.first_child;
@@ -285,12 +295,24 @@ impl AppTable {
 /// The sum of two figures known for some instances: known when either is.
 /// The page cache and kernel memory `app`'s cgroup is charged, when it is
 /// a unit whose `memory.stat` was read.
-fn breakdown(app: &App) -> (Option<u64>, Option<u64>) {
+fn breakdown(app: &App) -> Breakdown {
     let stat = app.cgroup().and_then(|stats| stats.memory_stat.ok());
-    (
-        stat.and_then(|stat| stat.file),
-        stat.and_then(|stat| stat.kernel_memory()),
-    )
+    Breakdown {
+        cache: stat.and_then(|stat| stat.file),
+        unmapped: stat.and_then(|stat| stat.unmapped_file()),
+        kernel: stat.and_then(|stat| stat.kernel_memory()),
+    }
+}
+
+/// What a unit's cgroup is charged beside its processes' memory, from its
+/// `memory.stat`.
+struct Breakdown {
+    /// All its page cache.
+    cache: Option<u64>,
+    /// The page cache no process maps.
+    unmapped: Option<u64>,
+    /// Its kernel memory, network buffers included.
+    kernel: Option<u64>,
 }
 
 /// How `app`'s memory changed over its last `samples` samples.

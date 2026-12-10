@@ -6,12 +6,14 @@
 //! process_cost`. The first argument sets the samples for each read
 //! (default 20), the second how many seconds the plan runs (default 60;
 //! 0 leaves it out), the third how many of the biggest processes stand for
-//! the rows on screen, whose waiting is read (default 20).
+//! the rows on screen, whose waiting is read (default 20), the fourth how
+//! many MiB of resident memory the plan reads proportional memory through
+//! a sample (default [`MemoryPlan`]'s).
 
 use std::time::{Duration, Instant};
 
 use rinchmon_probe::apps::{AppTracker, CgroupReads};
-use rinchmon_probe::process::{Part, Process, ProcessReader, Reads};
+use rinchmon_probe::process::{MemoryPlan, Part, Process, ProcessReader, Reads};
 use rinchmon_probe::sampler::{Collectors, ProcessPlan, SharedDemand};
 use rinchmon_probe::{ProbeError, Source};
 
@@ -25,6 +27,12 @@ fn main() -> Result<(), ProbeError> {
     let samples = arg(1, 20).max(1);
     let seconds = arg(2, 60);
     let rows = arg(3, 20) as usize;
+    let default_mib =
+        u32::try_from(MemoryPlan::default().bytes_per_sample >> 20).unwrap_or(u32::MAX);
+    let memory = MemoryPlan {
+        bytes_per_sample: u64::from(arg(4, default_mib)) << 20,
+        ..MemoryPlan::default()
+    };
     let source = Source::live();
     let mut reader = ProcessReader::new(&source);
     let processes = reader.sample(Instant::now(), &Reads::default())?;
@@ -59,7 +67,7 @@ fn main() -> Result<(), ProbeError> {
     }
     println!("  ({} apps)", apps.apps().len());
     if seconds > 0 {
-        plan(&source, seconds, &on_screen);
+        plan(&source, seconds, &on_screen, memory);
     }
     Ok(())
 }
@@ -128,14 +136,22 @@ fn each_read(
     Ok(())
 }
 
-/// Runs the sampler's plan at one sample a second for `seconds`, with the
-/// waiting of `on_screen` asked for, and reports what a sample costs beside
+/// Runs the sampler's plan, reading proportional memory as `memory` says,
+/// at one sample a second for `seconds`, with the waiting of `on_screen`
+/// asked for, and reports what a sample costs beside
 /// the system-wide collectors alone.
-fn plan(source: &Source, seconds: u32, on_screen: &[u32]) {
+fn plan(source: &Source, seconds: u32, on_screen: &[u32], memory: MemoryPlan) {
     let demand = SharedDemand::default();
     demand.set(|demand| demand.waiting_of.extend_from_slice(on_screen));
     let mut system = Collectors::new(source);
-    let mut with = Collectors::new(source).with_processes(source, ProcessPlan::default(), demand);
+    let mut with = Collectors::new(source).with_processes(
+        source,
+        ProcessPlan {
+            memory,
+            ..ProcessPlan::default()
+        },
+        demand,
+    );
     let (mut alone, mut both) = (Duration::ZERO, Duration::ZERO);
     let (mut first, mut worst) = (Duration::ZERO, Duration::ZERO);
     let start = Instant::now();

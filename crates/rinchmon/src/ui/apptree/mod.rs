@@ -173,7 +173,10 @@ pub(super) fn tree(data: Data, kind: TreeKind) -> NodeHandle {
     let tree = Tree {
         data,
         kind,
-        scale: Memo::new(move || latest.with(|frame| row::bar_scale(&frame.apps, kind))),
+        scale: Memo::new(move || {
+            let simple = simple.get();
+            latest.with(|frame| row::bar_scale(&frame.apps, kind, simple))
+        }),
         simple,
         io: Memo::new(move || latest.with(|frame| frame.apps.io_measured())),
         shown: Signal::new(Shown::default()),

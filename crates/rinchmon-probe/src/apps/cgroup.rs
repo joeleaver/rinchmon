@@ -20,6 +20,9 @@ pub struct CgroupMemory {
     pub anon: Option<u64>,
     /// The page cache: files read and written, and mapped (`file`).
     pub file: Option<u64>,
+    /// The part of the page cache mapped into processes with `mmap()`,
+    /// shared memory included (`file_mapped`).
+    pub file_mapped: Option<u64>,
     /// Memory the kernel holds for it: page tables, stacks, slab
     /// (`kernel`, from Linux 5.18).
     pub kernel: Option<u64>,
@@ -37,6 +40,17 @@ pub struct CgroupMemory {
 }
 
 impl CgroupMemory {
+    /// The page cache no process maps (`file` less `file_mapped`): the
+    /// files read and written through the cgroup, and unmapped tmpfs. The
+    /// mapped part is in its processes' own memory already (their
+    /// proportional set), so this is the cache charged beyond it. `None`
+    /// without `file`; all of `file` without `file_mapped`.
+    #[must_use]
+    pub fn unmapped_file(&self) -> Option<u64> {
+        self.file
+            .map(|file| file.saturating_sub(self.file_mapped.unwrap_or(0)))
+    }
+
     /// The kernel's memory charged to the cgroup: `kernel`, or on a kernel
     /// older than 5.18 the sum of its parts, and the network buffers its
     /// sockets hold (`sock`), which are charged apart from it. The kernel's
@@ -68,6 +82,7 @@ pub fn parse_memory_stat(text: &str) -> Result<CgroupMemory, ParseError> {
         let slot = match fields.next() {
             Some("anon") => &mut memory.anon,
             Some("file") => &mut memory.file,
+            Some("file_mapped") => &mut memory.file_mapped,
             Some("kernel") => &mut memory.kernel,
             Some("shmem") => &mut memory.shmem,
             Some("sock") => &mut memory.sock,
@@ -357,9 +372,15 @@ mod tests {
 
     #[test]
     fn memory_stat_keeps_what_it_knows() {
-        let text = "anon 1024\nfile 2048\nkernel 64\nkernel_stack 8\nshmem 0\nsock 0\n";
+        let text = "anon 1024\nfile 2048\nkernel 64\nkernel_stack 8\nshmem 0\nfile_mapped 512\n\
+                    sock 0\n";
         let memory = parse_memory_stat(text).unwrap();
         assert_eq!(memory.anon, Some(1024));
+        assert_eq!(
+            memory.unmapped_file(),
+            Some(2048 - 512),
+            "the mapped part is the processes'"
+        );
         assert_eq!(memory.kernel, Some(64));
         assert_eq!(memory.zswap, None);
         assert_eq!(memory.kernel_memory(), Some(64), "`kernel`, with no `sock`");
@@ -376,6 +397,11 @@ mod tests {
         let memory = parse_memory_stat(older).unwrap();
         assert_eq!(memory.kernel, None);
         assert_eq!(memory.kernel_memory(), Some(8 + 16 + 4 + 32 + 2));
+        assert_eq!(
+            memory.unmapped_file(),
+            Some(2048),
+            "no `file_mapped`: all of it"
+        );
         assert_eq!(parse_memory_stat("anon 1\n").unwrap().kernel_memory(), None);
         assert_eq!(
             parse_memory_stat("anon lots\n"),

@@ -85,14 +85,28 @@ fn a_row_keeps_its_node_through_samples_and_re_sorts() {
     );
     assert_eq!(depths.first(), Some(&Some("0".to_owned())));
 
+    // A row shown both times kept its node. (One that moved under
+    // "Everything else" as Konsole rose is not shown the second time.)
     let after = nodes(&app);
-    let kept = before
+    let both: Vec<_> = before
+        .iter()
+        .filter(|(name, _)| after.contains_key(*name))
+        .collect();
+    assert!(
+        both.len() + 1 >= before.len(),
+        "at most one row moved out of sight: before {before:?}, after {after:?}"
+    );
+    assert!(
+        both.iter().any(|(name, _)| name.contains("Konsole")),
+        "Konsole shown both times: before {before:?}, after {after:?}"
+    );
+    let kept = both
         .iter()
         .filter(|(name, node)| after.get(*name) == Some(node))
         .count();
     assert_eq!(
         kept,
-        before.len(),
-        "every row kept its node: before {before:?}, after {after:?}"
+        both.len(),
+        "every row shown both times kept its node: before {before:?}, after {after:?}"
     );
 }

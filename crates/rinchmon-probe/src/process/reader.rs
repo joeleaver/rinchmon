@@ -46,7 +46,10 @@ pub struct Reads<'a> {
     /// Read every process's working folder again: it changes as it runs.
     /// Its cgroup and `status` (its user, the parts of its resident memory,
     /// and swap) are read when it appears or runs another program, and
-    /// again with its proportional memory, at that read's slower pace.
+    /// again with its proportional memory, at that read's slower pace; a
+    /// process whose proportional memory has not been read, or cannot be,
+    /// has them read again on a refresh as well, since its swap comes from
+    /// `status` alone.
     pub refresh: bool,
 }
 

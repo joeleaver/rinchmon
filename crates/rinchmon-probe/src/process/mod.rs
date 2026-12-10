@@ -302,8 +302,9 @@ impl Process {
     /// How much its memory ([`ram`](Self::ram) and [`swap`](Self::swap))
     /// changed over the last ten minutes, as of `at`, or since it was first
     /// seen, for a process seen less than ten minutes ago: `None` until a
-    /// sample has read it, and when its proportional memory was first read
-    /// on the last sample (the resident figure before it is not compared).
+    /// sample has read it. When its proportional memory is first read the
+    /// count starts again (the resident figure before it is not compared),
+    /// so on that sample, as on its first, it is no change over no time.
     #[must_use]
     pub fn memory_change(&self, at: Instant) -> Option<MemoryChange> {
         self.minutes.change(

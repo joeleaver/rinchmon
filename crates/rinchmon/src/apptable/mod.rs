@@ -72,8 +72,9 @@ pub struct Row {
     /// under it.
     pub figures: Totals,
     /// How its memory changed over the last ten minutes: `None` until it
-    /// is known (two samples of an app; a process's first sample, or its
-    /// proportional memory first read).
+    /// is known (two samples of an app). A process's starts again at no
+    /// change when it is first seen and when its proportional memory is
+    /// first read.
     pub change: Option<Change>,
     /// How old the oldest proportional memory figure in its RAM was, as of
     /// the sample; `None` when none is.
@@ -114,6 +115,10 @@ pub struct Card {
     pub charged: Option<u64>,
     /// The page cache its cgroup is charged (`memory.stat`'s `file`).
     pub cache: Option<u64>,
+    /// The part of [`cache`](Self::cache) no process maps
+    /// ([`CgroupMemory::unmapped_file`](rinchmon_probe::apps::CgroupMemory::unmapped_file)):
+    /// the mapped part is in its processes' memory already.
+    pub unmapped: Option<u64>,
     /// The kernel memory its cgroup is charged, network buffers included
     /// ([`CgroupMemory::kernel_memory`](rinchmon_probe::apps::CgroupMemory::kernel_memory)).
     pub kernel: Option<u64>,
@@ -137,6 +142,7 @@ impl Clone for Card {
         self.cgroup.clone_from(&source.cgroup);
         self.charged = source.charged;
         self.cache = source.cache;
+        self.unmapped = source.unmapped;
         self.kernel = source.kernel;
         self.instances = source.instances;
     }

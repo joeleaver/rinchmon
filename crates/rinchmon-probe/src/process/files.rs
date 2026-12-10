@@ -90,9 +90,17 @@ impl Files {
         } else {
             // A new program (a new name, or a new process under the pid) is
             // read whole; its user, cgroup and memory parts are also read
-            // with its proportional memory, at that read's slower pace.
+            // with its proportional memory, at that read's slower pace. A
+            // process whose proportional memory cannot be read (another
+            // user's) takes its swap from `status` alone, so it is read
+            // again on each refresh too: otherwise its swap would stand for
+            // as long as a failed read waits to be tried again.
             let exec = is_new || renamed;
-            if exec || memory_due {
+            let measured = process
+                .memory
+                .as_ref()
+                .is_some_and(|(_, detail)| detail.is_ok());
+            if exec || memory_due || (reads.refresh && !measured) {
                 self.set_path(pid, "status");
                 process.status = self.read_text().and_then(|()| {
                     parse_status(&self.buf).map_err(|error| Unavailable::from(&error))
