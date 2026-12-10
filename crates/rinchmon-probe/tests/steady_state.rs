@@ -1,8 +1,8 @@
 //! A steady sample allocates nothing: once every reader has sampled once and
 //! grown its buffers, sampling the same files again must not touch the heap.
 //!
-//! This is its own test binary with a single test, so no other test's
-//! allocations are counted while it measures.
+//! The counter is process-wide, so this is its own test binary with a single
+//! test: nothing else runs while it measures.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::path::Path;
@@ -44,8 +44,32 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static GLOBAL: Counting = Counting;
 
+/// Allocations made by the second of two calls to `sample_all`.
+fn allocations_in_second(mut sample_all: impl FnMut()) -> usize {
+    sample_all();
+    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    assert!(before > 0, "the counting allocator is installed and counts");
+    sample_all();
+    ALLOCATIONS.load(Ordering::Relaxed) - before
+}
+
 #[test]
-fn a_second_sample_of_every_reader_allocates_nothing() {
+fn steady_samples_allocate_nothing() {
+    assert_eq!(
+        allocations_in_second(every_reader_on_the_fixture()),
+        0,
+        "a steady sample of every reader allocated"
+    );
+    assert_eq!(
+        allocations_in_second(items_that_keep_failing()),
+        0,
+        "an item that keeps failing allocated"
+    );
+}
+
+/// Samples every reader on the dev machine's captured files.
+#[cfg(test)] // `unwrap` is how a test helper reports a broken expectation.
+fn every_reader_on_the_fixture() -> impl FnMut() {
     let source =
         Source::at(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/desktop-32-threads"));
     let mut stat = cpu::StatReader::new(&source);
@@ -56,21 +80,27 @@ fn a_second_sample_of_every_reader_allocates_nothing() {
     let mut uptime = load::UptimeReader::new(&source);
     let mut swaps = swap::SwapsReader::new(&source);
     let mut zram = zram::ZramReader::new(&source);
-    let mut sample_all = || {
+    move || {
         stat.sample().unwrap();
         meminfo.sample().unwrap();
         vmstat.sample().unwrap();
-        assert!(pressure.sample().unwrap().is_some());
+        assert!(pressure.sample().cpu.is_ok());
         loadavg.sample().unwrap();
         uptime.sample().unwrap();
         assert_eq!(swaps.sample().unwrap().len(), 2);
         assert_eq!(zram.sample().unwrap().len(), 1);
-    };
+    }
+}
 
-    sample_all();
-    let before = ALLOCATIONS.load(Ordering::Relaxed);
-    assert!(before > 0, "the counting allocator is installed and counts");
-    sample_all();
-    let during = ALLOCATIONS.load(Ordering::Relaxed) - before;
-    assert_eq!(during, 0, "a steady sample allocated {during} times");
+/// Samples readers whose every item fails: with no such root, every
+/// pressure file is missing, and so is `/sys/block`.
+#[cfg(test)]
+fn items_that_keep_failing() -> impl FnMut() {
+    let source = Source::at("/nonexistent/rinchmon-probe-root");
+    let mut pressure = pressure::PressureReader::new(&source);
+    let mut zram = zram::ZramReader::new(&source);
+    move || {
+        assert!(pressure.sample().memory.is_err());
+        assert_eq!(zram.sample().unwrap().len(), 0);
+    }
 }

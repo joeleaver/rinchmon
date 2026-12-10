@@ -26,27 +26,27 @@ fn stall(avg10: f32, avg60: f32, avg300: f32, micros: u64) -> Stall {
 #[test]
 fn reads_real_pressure() {
     let mut reader = PressureReader::new(&desktop());
-    let pressure = *reader.sample().unwrap().unwrap();
+    let pressure = *reader.sample();
     assert_eq!(
         pressure.cpu,
-        ResourcePressure {
+        Ok(ResourcePressure {
             some: stall(5.56, 4.64, 3.27, 2_658_364_274),
             full: Some(stall(0.0, 0.0, 0.0, 0)),
-        }
+        })
     );
     assert_eq!(
         pressure.memory,
-        ResourcePressure {
+        Ok(ResourcePressure {
             some: stall(3.57, 4.08, 4.05, 448_531_667),
             full: Some(stall(3.01, 3.40, 3.27, 355_073_107)),
-        }
+        })
     );
     assert_eq!(
         pressure.io,
-        ResourcePressure {
+        Ok(ResourcePressure {
             some: stall(7.20, 10.58, 8.66, 745_488_162),
             full: Some(stall(5.27, 8.34, 6.74, 547_146_386)),
-        }
+        })
     );
 }
 
@@ -66,27 +66,26 @@ fn full_is_absent_on_old_kernels() {
 #[test]
 fn a_kernel_without_psi_is_not_available() {
     let (_dir, source) = scratch();
-    assert_eq!(PressureReader::new(&source).sample().unwrap(), None);
+    let missing = Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound));
+    let pressure = *PressureReader::new(&source).sample();
+    assert_eq!(pressure.cpu, missing);
+    assert_eq!(pressure.memory, missing);
+    assert_eq!(pressure.io, missing);
 }
 
 #[test]
-fn psi_switched_off_is_told_apart_from_other_failures() {
-    use std::io::{Error, ErrorKind};
-    assert!(means_no_psi(&Error::from(ErrorKind::NotFound)));
-    assert!(means_no_psi(&Error::from(ErrorKind::Unsupported)));
-    assert!(!means_no_psi(&Error::from(ErrorKind::PermissionDenied)));
-    assert!(!means_no_psi(&Error::from(ErrorKind::InvalidData)));
-}
-
-#[test]
-fn a_missing_memory_file_beside_cpu_is_an_error() {
+fn each_resource_fails_on_its_own() {
     let (dir, source) = scratch();
     write(&dir, "proc/pressure/cpu", BOTH);
-    let error = PressureReader::new(&source).sample().unwrap_err();
-    assert!(
-        matches!(&error, ProbeError::Read { path, .. } if path.ends_with("pressure/memory")),
-        "{error}"
+    write(&dir, "proc/pressure/io", "some avg10=0.00\n");
+    let pressure = *PressureReader::new(&source).sample();
+    assert_eq!(pressure.cpu, parse(BOTH).map_err(|e| Unavailable::from(&e)));
+    assert!(pressure.cpu.is_ok());
+    assert_eq!(
+        pressure.memory,
+        Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound))
     );
+    assert_eq!(pressure.io, Err(Unavailable::Malformed { line: 1 }));
 }
 
 #[test]

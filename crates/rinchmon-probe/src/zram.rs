@@ -2,9 +2,9 @@
 //! `/sys/block/zram*/mm_stat`.
 
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use crate::error::{ParseError, ProbeError};
+use crate::error::{ParseError, ProbeError, Unavailable};
 use crate::parse;
 use crate::source::Source;
 
@@ -39,12 +39,13 @@ impl ZramStats {
 }
 
 /// One zram device.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ZramDevice {
     /// Its name under `/sys/block`, such as `zram0`.
     pub name: String,
-    /// What it holds.
-    pub stats: ZramStats,
+    /// What it holds, or why its `mm_stat` could not be read. One device
+    /// failing leaves the others.
+    pub stats: Result<ZramStats, Unavailable>,
 }
 
 /// Parses a zram device's `mm_stat` into `into`.
@@ -115,48 +116,52 @@ impl ZramReader {
             self.paths.push(self.block.join(&name).join("mm_stat"));
             self.devices.push(ZramDevice {
                 name,
-                stats: ZramStats::default(),
+                stats: Err(Unavailable::Unreadable(ErrorKind::NotFound)),
             });
         }
         Ok(())
     }
 
     /// Reads every known device's `mm_stat` now, listing the devices first
-    /// if this is the first sample or one of them has gone.
+    /// if this is the first sample or one of them has gone. A device whose
+    /// file cannot be read or parsed is kept, its stats [`Unavailable`].
     ///
     /// # Errors
     ///
-    /// [`ProbeError::Read`] when the directory cannot be listed or a file
-    /// cannot be read, and [`ProbeError::Parse`] when a file's contents are
-    /// not what the kernel writes.
+    /// [`ProbeError::Read`] when `/sys/block` exists but cannot be listed.
     pub fn sample(&mut self) -> Result<&[ZramDevice], ProbeError> {
         if !self.scanned {
             self.rescan()?;
         }
-        match self.read_all() {
-            Err(ProbeError::Read { source, .. }) if source.kind() == ErrorKind::NotFound => {
-                self.rescan()?;
-                self.read_all()?;
-            }
-            other => other?,
+        if self.read_all() {
+            self.rescan()?;
+            self.read_all();
         }
         Ok(&self.devices)
     }
 
-    fn read_all(&mut self) -> Result<(), ProbeError> {
+    /// Reads every device's stats; `true` when one of the devices has gone.
+    fn read_all(&mut self) -> bool {
+        let mut gone = false;
         for (path, device) in self.paths.iter().zip(&mut self.devices) {
-            read_mm_stat(path, &mut self.buf, &mut device.stats)?;
+            let stats = match Source::read_raw(path, &mut self.buf) {
+                Ok(()) => {
+                    let mut stats = ZramStats::default();
+                    parse_mm_stat(&self.buf, &mut stats)
+                        .map(|()| stats)
+                        .map_err(|error| Unavailable::from(&error))
+                }
+                Err(error) => Err(Unavailable::from(&error)),
+            };
+            // A missing `mm_stat` in a device that is still there (a kernel
+            // before 4.1 has none) is only unavailable; a missing device
+            // directory means the device was removed.
+            gone |= stats == Err(Unavailable::Unreadable(ErrorKind::NotFound))
+                && path.parent().is_some_and(|dir| !dir.exists());
+            device.stats = stats;
         }
-        Ok(())
+        gone
     }
-}
-
-fn read_mm_stat(path: &Path, buf: &mut String, into: &mut ZramStats) -> Result<(), ProbeError> {
-    Source::read_into(path, buf)?;
-    parse_mm_stat(buf, into).map_err(|source| ProbeError::Parse {
-        path: path.to_path_buf(),
-        source,
-    })
 }
 
 /// Whether a block device's name is `zram<N>`.

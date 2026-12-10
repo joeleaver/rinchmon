@@ -31,5 +31,5 @@ mod test_support;
 pub mod vmstat;
 pub mod zram;
 
-pub use error::{ParseError, ProbeError};
+pub use error::{ParseError, ProbeError, Unavailable};
 pub use source::Source;

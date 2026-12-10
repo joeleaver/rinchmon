@@ -1,10 +1,9 @@
 //! Pressure stall information from `/proc/pressure/{cpu,memory,io}`: how much
 //! of the time work was held up waiting for a resource.
 
-use std::io::ErrorKind;
 use std::time::Duration;
 
-use crate::error::{ParseError, ProbeError};
+use crate::error::{ParseError, Unavailable};
 use crate::file::ParsedFile;
 use crate::source::Source;
 
@@ -50,15 +49,34 @@ pub struct ResourcePressure {
     pub full: Option<Stall>,
 }
 
-/// The stalls on CPU, memory and I/O at one moment.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+/// The stalls on CPU, memory and I/O at one moment. Each resource's file is
+/// read on its own, so one that cannot be read leaves the others.
+///
+/// On a kernel built without PSI, or from Linux 5.13 with it switched off
+/// (`psi=0`), the files do not exist and every resource is
+/// [`Unreadable(NotFound)`](Unavailable::Unreadable). Older kernels with PSI
+/// switched off keep the files but refuse to read them:
+/// `Unreadable(Unsupported)`.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SystemPressure {
     /// Waiting for a CPU.
-    pub cpu: ResourcePressure,
+    pub cpu: Result<ResourcePressure, Unavailable>,
     /// Waiting for memory: reclaim, swap-in, refaults of the page cache.
-    pub memory: ResourcePressure,
+    pub memory: Result<ResourcePressure, Unavailable>,
     /// Waiting for block I/O.
-    pub io: ResourcePressure,
+    pub io: Result<ResourcePressure, Unavailable>,
+}
+
+impl Default for SystemPressure {
+    /// Nothing read yet: every resource is missing.
+    fn default() -> Self {
+        let missing = Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound));
+        Self {
+            cpu: missing,
+            memory: missing,
+            io: missing,
+        }
+    }
 }
 
 /// Parses one `/proc/pressure/*` file into `into`.
@@ -140,38 +158,17 @@ impl PressureReader {
         }
     }
 
-    /// Reads and parses the three files now.
-    ///
-    /// Gives `None` when this kernel does not report pressure: it was built
-    /// without PSI, or PSI is switched off (`psi=0`, or built off by default).
-    /// Kernels from 5.13 then have no `/proc/pressure`; older ones keep the
-    /// files but refuse to read them with `EOPNOTSUPP`.
-    ///
-    /// # Errors
-    ///
-    /// [`ProbeError::Read`] when a file cannot be read for any other reason,
-    /// or when `cpu` exists and `memory` or `io` does not, and
-    /// [`ProbeError::Parse`] when a file's contents are not what the kernel
-    /// writes.
-    pub fn sample(&mut self) -> Result<Option<&SystemPressure>, ProbeError> {
-        let cpu = match self.cpu.sample(parse_pressure) {
-            Ok(cpu) => *cpu,
-            Err(ProbeError::Read { source, .. }) if means_no_psi(&source) => return Ok(None),
-            Err(error) => return Err(error),
-        };
+    /// Reads and parses the three files now. A file that cannot be read or
+    /// parsed makes its resource [`Unavailable`]; the sample as a whole
+    /// cannot fail.
+    pub fn sample(&mut self) -> &SystemPressure {
         self.pressure = SystemPressure {
-            cpu,
-            memory: *self.memory.sample(parse_pressure)?,
-            io: *self.io.sample(parse_pressure)?,
+            cpu: self.cpu.sample_item(parse_pressure).copied(),
+            memory: self.memory.sample_item(parse_pressure).copied(),
+            io: self.io.sample_item(parse_pressure).copied(),
         };
-        Ok(Some(&self.pressure))
+        &self.pressure
     }
-}
-
-/// Whether reading `/proc/pressure/cpu` failed because the kernel does not
-/// report pressure, rather than for some other reason.
-fn means_no_psi(error: &std::io::Error) -> bool {
-    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::Unsupported)
 }
 
 #[cfg(test)]

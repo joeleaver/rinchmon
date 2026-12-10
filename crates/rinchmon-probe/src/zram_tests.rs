@@ -16,7 +16,7 @@ fn reads_a_real_zram_device() {
         reader.sample().unwrap(),
         [ZramDevice {
             name: "zram0".to_owned(),
-            stats: stats(15_474_147_328, 3_965_927_041, 4_163_956_736),
+            stats: Ok(stats(15_474_147_328, 3_965_927_041, 4_163_956_736)),
         }]
     );
 }
@@ -32,8 +32,8 @@ fn devices_are_found_in_numeric_order_among_other_disks() {
     let devices = reader.sample().unwrap();
     let names: Vec<_> = devices.iter().map(|d| d.name.as_str()).collect();
     assert_eq!(names, ["zram2", "zram10"]);
-    assert_eq!(devices[0].stats, stats(4096, 1024, 2048));
-    assert_eq!(devices[1].stats, stats(10, 5, 6));
+    assert_eq!(devices[0].stats, Ok(stats(4096, 1024, 2048)));
+    assert_eq!(devices[1].stats, Ok(stats(10, 5, 6)));
 }
 
 #[test]
@@ -78,13 +78,20 @@ fn a_short_mm_stat_is_an_error() {
 }
 
 #[test]
-fn a_reader_error_names_the_file() {
+fn each_device_fails_on_its_own() {
     let (dir, source) = scratch();
     write(&dir, "sys/block/zram0/mm_stat", "nothing\n");
-    let error = ZramReader::new(&source).sample().unwrap_err();
-    assert!(
-        matches!(&error, ProbeError::Parse { path, .. } if path.ends_with("zram0/mm_stat")),
-        "{error}"
+    write(&dir, "sys/block/zram1/mm_stat", "1 2 3\n");
+    write(&dir, "sys/block/zram2/disksize", "0\n");
+    let mut reader = ZramReader::new(&source);
+    let devices = reader.sample().unwrap();
+    assert_eq!(devices.len(), 3);
+    assert_eq!(devices[0].stats, Err(Unavailable::Malformed { line: 1 }));
+    assert_eq!(devices[1].stats, Ok(stats(1, 2, 3)));
+    assert_eq!(
+        devices[2].stats,
+        Err(Unavailable::Unreadable(ErrorKind::NotFound)),
+        "a device without mm_stat is kept, not rescanned away"
     );
 }
 

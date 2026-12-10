@@ -53,14 +53,20 @@ impl Source {
     /// [`ProbeError::Read`] when the file cannot be opened or read, or is
     /// not UTF-8.
     pub fn read_into(path: &Path, buf: &mut String) -> Result<(), ProbeError> {
+        Self::read_raw(path, buf).map_err(|source| ProbeError::Read {
+            path: path.to_path_buf(),
+            source,
+        })
+    }
+
+    /// Reads the file at `path` into `buf` as [`read_into`](Self::read_into)
+    /// does, but gives the system's error as it is, without the path, so a
+    /// failed read allocates nothing.
+    pub(crate) fn read_raw(path: &Path, buf: &mut String) -> std::io::Result<()> {
         buf.clear();
         File::open(path)
             .and_then(|mut file| file.read_to_string(buf))
             .map(drop)
-            .map_err(|source| ProbeError::Read {
-                path: path.to_path_buf(),
-                source,
-            })
     }
 }
 

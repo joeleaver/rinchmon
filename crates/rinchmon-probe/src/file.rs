@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use crate::error::{ParseError, ProbeError};
+use crate::error::{ParseError, ProbeError, Unavailable};
 use crate::source::Source;
 
 /// One kernel file, the buffer it is read into, and the value it parses to.
@@ -41,6 +41,19 @@ impl<T> ParsedFile<T> {
             path: self.path.clone(),
             source,
         })?;
+        Ok(&self.value)
+    }
+
+    /// Reads the file and parses it with `parse` into the kept value, for an
+    /// item that fails on its own: the failure is an [`Unavailable`], and
+    /// building it allocates nothing (beyond the message `parse` builds for a
+    /// malformed file, which the kernel does not write).
+    pub(crate) fn sample_item(
+        &mut self,
+        parse: impl FnOnce(&str, &mut T) -> Result<(), ParseError>,
+    ) -> Result<&T, Unavailable> {
+        Source::read_raw(&self.path, &mut self.buf).map_err(|error| Unavailable::from(&error))?;
+        parse(&self.buf, &mut self.value).map_err(|error| Unavailable::from(&error))?;
         Ok(&self.value)
     }
 }
