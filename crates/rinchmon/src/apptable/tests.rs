@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use rinchmon_probe::Source;
 use rinchmon_probe::sampler::{Collectors, ProcessPlan, SharedDemand};
 
-use super::{AppTable, ENDED_FOR, Row};
+use super::{AppTable, CARD_TEXT, ENDED_FOR, Row};
 
 /// Writes a process under `root`'s `proc/`, in the cgroup `cgroup`, as the
 /// kernel writes its files.
@@ -92,11 +92,7 @@ fn instances_merge_by_desktop_entry_down_to_processes() {
     assert_eq!(row.figures.processes, 2, "it and its child");
     assert_eq!(row.card.command, "firefox --flag");
     assert_eq!(row.card.nice, Some(0));
-    assert!(
-        row.card
-            .cgroup
-            .ends_with("app-org.mozilla.firefox-900.scope")
-    );
+    assert_eq!(row.card.cgroup, "app-org.mozilla.firefox-900.scope");
     let child: Vec<_> = table.children(head).map(|(_, row)| row.pid).collect();
     assert_eq!(child, [Some(901)]);
 }
@@ -216,4 +212,30 @@ fn a_process_row_shows_its_memory_change_marked_while_young() {
     }
     let full = row_of(&table).0.expect("known");
     assert_eq!((full.bytes, full.full), (grown, true), "over ten minutes");
+}
+
+#[test]
+fn a_long_command_line_is_kept_to_what_a_card_shows() {
+    let dir = machine();
+    // Two-byte characters, so the cut falls inside one unless it is made
+    // between them.
+    let long = format!("/opt/app/bin/app\0--x={}\0", "é".repeat(4_000));
+    std::fs::write(dir.path().join("proc/900/cmdline"), &long).expect("written");
+    let mut collectors = collectors(dir.path());
+    let mut table = AppTable::default();
+    fill(&mut table, &mut collectors, Instant::now());
+    let (firefox, _) = app(&table, "firefox");
+    let (_, row) = table
+        .children(firefox)
+        .find(|(_, row)| row.pid == Some(900))
+        .expect("the long process");
+    let command = &row.card.command;
+    assert!(command.len() <= CARD_TEXT && command.len() > CARD_TEXT - 2);
+    assert!(command.starts_with("/opt/app/bin/app --x=éé"));
+    assert_eq!(
+        command.capacity(),
+        CARD_TEXT,
+        "the buffer is made its size once"
+    );
+    assert_eq!(row.card.cgroup, "app-org.mozilla.firefox-900.scope");
 }

@@ -84,18 +84,29 @@ pub struct Row {
     pub card: Card,
 }
 
+/// The most bytes of each text a name card shows that a row keeps. The
+/// card shows each value on one line of a 420-pixel card, cut with an
+/// ellipsis, so about sixty characters of it are ever seen. A command line
+/// can run to many kilobytes (a browser's does), and a row's buffer reused
+/// by process after process would grow to the longest one seen, in every
+/// copy of the table.
+pub const CARD_TEXT: usize = 256;
+
 /// What a row's name card shows beside its figures.
 #[derive(Debug, Default, PartialEq)]
 pub struct Card {
-    /// The process's working folder, or an app's first process's.
+    /// The process's working folder, or an app's first process's: its
+    /// first [`CARD_TEXT`] bytes.
     pub folder: String,
-    /// The command line, its arguments joined by spaces.
+    /// The command line, its arguments joined by spaces: its first
+    /// [`CARD_TEXT`] bytes.
     pub command: String,
     /// When it started, after boot.
     pub started: Option<Duration>,
     /// Its nice value.
     pub nice: Option<i8>,
-    /// Its cgroup's path.
+    /// The last part of its cgroup's path (the unit or scope), up to
+    /// [`CARD_TEXT`] bytes.
     pub cgroup: String,
     /// All the memory its cgroup is charged (`memory.current`): its
     /// processes' and the page cache and kernel memory they caused. An

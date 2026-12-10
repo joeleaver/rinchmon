@@ -76,12 +76,11 @@ pub(super) fn card(
     };
     let folder = home_relative(&facts.folder);
     let started = Started(facts.started.zip(uptime), SystemTime::now()).to_string();
-    let cgroup = facts.cgroup.rsplit('/').next().unwrap_or("").to_owned();
     let rows: Vec<(&'static str, String)> = [
         ("Folder", folder),
         ("Command", facts.command.clone()),
         ("Started", started),
-        ("cgroup", cgroup),
+        ("cgroup", facts.cgroup.clone()),
     ]
     .into_iter()
     .filter(|(_, value)| !value.is_empty())

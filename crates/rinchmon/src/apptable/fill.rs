@@ -121,7 +121,7 @@ impl AppTable {
                     None => clear_card(&mut row.card),
                 }
                 if let Some(cgroup) = app.cgroup_path() {
-                    set(&mut row.card.cgroup, cgroup);
+                    set_cgroup(&mut row.card, cgroup);
                 }
                 group
             };
@@ -344,13 +344,13 @@ fn write_label(row: &mut Row, label: Label<'_>) {
 
 /// Fills a name card's folder, command, start and priority from `process`.
 fn fill_card(card: &mut super::Card, process: &Process, ticks: u64) {
-    set(&mut card.folder, process.cwd().unwrap_or(""));
+    set_shown(&mut card.folder, process.cwd().unwrap_or(""));
     card.command.clear();
     for (at, arg) in process.args().enumerate() {
         if at > 0 {
-            card.command.push(' ');
+            push_shown(&mut card.command, " ");
         }
-        card.command.push_str(arg);
+        push_shown(&mut card.command, arg);
     }
     let start = process.stat().start_ticks;
     card.started = Some(Duration::from_secs(start / ticks) + tick_part(start % ticks, ticks));
@@ -360,7 +360,36 @@ fn fill_card(card: &mut super::Card, process: &Process, ticks: u64) {
         .ok()
         .flatten()
         .map_or("", |cgroup| cgroup.path);
-    set(&mut card.cgroup, cgroup);
+    set_cgroup(card, cgroup);
+}
+
+/// Writes the last part of the cgroup path `path`, the one a card shows,
+/// into `card`.
+fn set_cgroup(card: &mut super::Card, path: &str) {
+    set_shown(&mut card.cgroup, path.rsplit('/').next().unwrap_or(""));
+}
+
+/// Sets the card text `into` to as much of `text` as it keeps
+/// ([`push_shown`]).
+fn set_shown(into: &mut String, text: &str) {
+    into.clear();
+    push_shown(into, text);
+}
+
+/// Adds as much of `text` to the card text `into` as keeps it within
+/// [`CARD_TEXT`](super::CARD_TEXT) bytes, cut between characters. The
+/// buffer is made that size once, so it never grows past it, whatever a
+/// process's command line holds.
+fn push_shown(into: &mut String, text: &str) {
+    if into.capacity() < super::CARD_TEXT {
+        into.reserve_exact(super::CARD_TEXT - into.len());
+    }
+    let room = super::CARD_TEXT.saturating_sub(into.len());
+    let mut end = text.len().min(room);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    into.push_str(&text[..end]);
 }
 
 /// `ticks` of a second that has `per_second` of them.
