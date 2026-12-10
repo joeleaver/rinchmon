@@ -1,0 +1,70 @@
+# rinchmon — agent notes
+
+A rinch-based system monitor for Linux, replacing KDE's System Monitor:
+cheap to leave open, no leaks, and the process and memory detail KDE's lacks.
+Written in Rust.
+
+## Where things live
+
+- **Plan, design, decisions, knowledge base and tracking** are in Pimble, at
+  `Personal/rinchmon`, read through the Pimble MCP tools. Start with its
+  Board (what is in flight and what is next) and its Design. It is the only
+  copy: don't recreate plan or design files in this repository.
+- **This repository** holds the code, its rustdoc, the README and these rules.
+- **GitHub issues** are for issues filed from outside. Internal work is
+  tracked on the Pimble Board.
+
+## Layout
+
+- `crates/rinchmon-probe`: reads `/proc` and `/sys`. No UI, no async
+  runtime. Every collector reads through a `Source`, owns and reuses its
+  buffers, has a pure parse function, and is tested on files captured from
+  real machines under `tests/fixtures/<machine>/`. The `cpu` module is the
+  pattern.
+- `crates/rinchmon`: the rinch app.
+
+## How work is run
+
+One session is the project manager: it makes the decisions, briefs the work,
+reviews every diff, merges, and keeps Pimble current. Implementation is done
+by agents or sub-sessions, one Board card each.
+
+If you were dispatched with a brief: do that card, report what you did and
+what you could not verify, and raise a design question instead of deciding
+it. Only the project manager writes to Pimble.
+
+## How changes land
+
+- Code reaches `main` through a pull request with the `CI passed` check
+  green. Nobody pushes to `main`.
+- CI runs the whole suite on every pull request (formatting, clippy with
+  warnings denied, tests, rustdoc): it takes minutes, so there is no
+  `develop` branch. Revisit when CI passes about 10 minutes.
+- Before pushing: `cargo fmt --all`, `cargo clippy --workspace --all-targets
+  -- -D warnings`, and the tests of the crates you changed.
+
+## Rules
+
+- **No tech debt, ever.** Do it right the first time. No stubs, no TODOs
+  left behind, nothing "for now".
+- **Small files.** No source file much above 500 lines. Split by
+  responsibility before a file gets there; long test modules go in a sibling
+  `<module>_tests.rs`.
+- **Best practice is the default:** clippy clean (the workspace lint policy
+  in `Cargo.toml`), tests in the same change as the code, rustdoc on public
+  items, errors as typed values, no `unsafe` without a written safety
+  argument, a lint exception only as `#[expect(lint, reason = "...")]` on the
+  narrowest item.
+- **Cheap at steady state.** A sample allocates nothing once the system is
+  steady; history lives in fixed-size rings. Memory that grows over time is
+  a bug.
+- **Nothing privileged by default.** A capability that needs root or a
+  capability bit is optional, and its own decision.
+- **Mechanism vs policy.** Generic UI capability belongs in rinch. Never work
+  around a rinch gap from here: report it. rinch is a git dependency on
+  `main`, never a path dependency; unmerged rinch work is tried through a
+  `[patch]` in the gitignored `.cargo/config.local.toml`. rinch is changed
+  only through PRs to `joeleaver/rinch`, from a fresh clone under the
+  gitignored `.work/`.
+- **Temporary files are your own.** Make a directory with `mktemp -d`; never
+  a fixed file name in a shared scratch directory.
