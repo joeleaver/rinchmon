@@ -1,5 +1,6 @@
-//! GPUs from `/sys/class/drm/card*/device`: how busy each is, its memory,
-//! and from its hwmon chip, its temperatures, power, fan and clocks.
+//! GPUs from `/sys/class/drm/card*/device`: what each is called, how busy
+//! it is, its memory, and from its hwmon chip, its temperatures, power and
+//! power limit, fan and clocks.
 //!
 //! The attributes read are the ones amdgpu writes. The types are not tied
 //! to that driver: a card whose driver writes none of them (i915, nouveau,
@@ -9,6 +10,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::error::{ProbeError, Unavailable};
+use crate::gpu_name::{self, PciIds};
+pub use crate::gpu_name::{GpuName, NameSource};
 use crate::hwmon::HwmonInputs;
 use crate::sensors::{Sensor, SensorKind};
 use crate::source::Source;
@@ -40,11 +43,15 @@ struct GpuPaths {
     vram_total: PathBuf,
     gtt_used: PathBuf,
     gtt_total: PathBuf,
+    /// The hwmon chip's power limit and the most it can be raised to;
+    /// `None` when the card has no chip.
+    power_cap: Option<(PathBuf, PathBuf)>,
 }
 
 impl GpuPaths {
-    fn new(device: &Path) -> Self {
+    fn new(device: &Path, hwmon_dir: Option<&Path>) -> Self {
         Self {
+            power_cap: hwmon_dir.map(|dir| (dir.join("power1_cap"), dir.join("power1_cap_max"))),
             runtime_status: device.join("power/runtime_status"),
             busy_percent: device.join("gpu_busy_percent"),
             vram_used: device.join("mem_info_vram_used"),
@@ -60,6 +67,7 @@ impl GpuPaths {
 struct Identity {
     driver: Option<String>,
     pci_id: Option<String>,
+    subsystem_id: Option<String>,
     pci_slot: Option<String>,
 }
 
@@ -74,10 +82,13 @@ struct Identity {
 pub struct Gpu {
     card: String,
     identity: Result<Identity, Unavailable>,
+    name: Option<Result<GpuName, Unavailable>>,
     suspended: Result<bool, Unavailable>,
     busy: Option<Result<f32, Unavailable>>,
     vram: Option<Result<MemoryUse, Unavailable>>,
     gtt: Option<Result<MemoryUse, Unavailable>>,
+    power_limit: Option<Result<f64, Unavailable>>,
+    power_limit_max: Option<Result<f64, Unavailable>>,
     hwmon_chip: Option<String>,
     hwmon: HwmonInputs,
     paths: GpuPaths,
@@ -112,14 +123,35 @@ impl Gpu {
         self.identity(|identity| &identity.driver)
     }
 
-    /// Its PCI vendor and device ids (`1002:7550`), for looking up its
-    /// marketing name.
+    /// Its PCI vendor and device ids (`1002:7550`), which name the chip.
     ///
     /// # Errors
     ///
     /// As for [`driver`](Self::driver).
     pub fn pci_id(&self) -> Result<Option<&str>, Unavailable> {
         self.identity(|identity| &identity.pci_id)
+    }
+
+    /// Its PCI subsystem vendor and device ids (`1043:0633`), which name the
+    /// board built around the chip.
+    ///
+    /// # Errors
+    ///
+    /// As for [`driver`](Self::driver).
+    pub fn subsystem_id(&self) -> Result<Option<&str>, Unavailable> {
+        self.identity(|identity| &identity.subsystem_id)
+    }
+
+    /// Its marketing name, found when the card was: the name the card
+    /// itself carries (amdgpu's `product_name`), or else the system's PCI
+    /// ID database's name for its board or chip, with which of those it is.
+    /// `None` when there is none: no PCI ids, no database, or ids the
+    /// database does not know. The probe holds no table of names itself.
+    #[must_use]
+    pub fn name(&self) -> Option<Result<&GpuName, Unavailable>> {
+        self.name
+            .as_ref()
+            .map(|name| name.as_ref().map_err(|error| *error))
     }
 
     /// Its PCI address (`0000:03:00.0`), which stays the same across boots
@@ -204,6 +236,23 @@ impl Gpu {
         self.of_kind(SensorKind::Power).next()
     }
 
+    /// Its power limit in watts: what the card holds the power it draws
+    /// ([`power`](Self::power)) to, as the board sets it or the user changed
+    /// it (amdgpu's `power1_cap`). Read on every sample, since it can be
+    /// changed at any time. `None` when the driver reports none (an
+    /// integrated GPU), or the card was not read.
+    #[must_use]
+    pub fn power_limit(&self) -> Option<Result<f64, Unavailable>> {
+        self.power_limit
+    }
+
+    /// The most its [`power_limit`](Self::power_limit) can be raised to, in
+    /// watts (amdgpu's `power1_cap_max`), read as the limit is.
+    #[must_use]
+    pub fn power_limit_max(&self) -> Option<Result<f64, Unavailable>> {
+        self.power_limit_max
+    }
+
     /// Its fan: the first fan sensor. A card that stops its fan when cool
     /// reads 0.
     #[must_use]
@@ -218,9 +267,9 @@ impl Gpu {
             .filter(move |sensor| sensor.kind == kind)
     }
 
-    /// Finds the card in `card_dir`: its driver from `device/uevent`, and
-    /// its hwmon chip.
-    fn discover(card: String, card_dir: &Path) -> Self {
+    /// Finds the card in `card_dir`: its driver and ids from
+    /// `device/uevent`, its name, and its hwmon chip.
+    fn discover(card: String, card_dir: &Path, pci_ids: &mut PciIds) -> Self {
         let device = card_dir.join("device");
         let identity = match sysfs::read_text(&device.join("uevent")) {
             None => Ok(Identity::default()),
@@ -230,9 +279,20 @@ impl Gpu {
                 Ok(Identity {
                     driver: field("DRIVER"),
                     pci_id: field("PCI_ID"),
+                    subsystem_id: field("PCI_SUBSYS_ID"),
                     pci_slot: field("PCI_SLOT_NAME"),
                 })
             }
+        };
+        let name = match &identity {
+            Ok(identity) => gpu_name::find(
+                &device,
+                identity.pci_id.as_deref(),
+                identity.subsystem_id.as_deref(),
+                pci_ids,
+            ),
+            // Without its ids, only the name the card carries can be found.
+            Err(error) => gpu_name::find(&device, None, None, pci_ids).or(Some(Err(*error))),
         };
         let hwmon_dir = device.join("hwmon");
         let (hwmon_chip, hwmon) = match sysfs::list_dir(&hwmon_dir) {
@@ -245,16 +305,20 @@ impl Gpu {
             },
             Err(error) => (None, HwmonInputs::empty(Err(Unavailable::from(&error)))),
         };
+        let chip_dir = hwmon_chip.as_ref().map(|chip| hwmon_dir.join(chip));
         Self {
             card,
             identity,
+            name,
             suspended: Ok(false),
             busy: None,
             vram: None,
             gtt: None,
+            power_limit: None,
+            power_limit_max: None,
+            paths: GpuPaths::new(&device, chip_dir.as_deref()),
             hwmon_chip,
             hwmon,
-            paths: GpuPaths::new(&device),
         }
     }
 
@@ -270,13 +334,31 @@ impl Gpu {
             self.busy = busy;
             self.vram = read_memory(&self.paths.vram_used, &self.paths.vram_total, buf);
             self.gtt = read_memory(&self.paths.gtt_used, &self.paths.gtt_total, buf);
+            (self.power_limit, self.power_limit_max) = match &self.paths.power_cap {
+                Some((cap, cap_max)) => (read_watts(cap, buf), read_watts(cap_max, buf)),
+                None => (None, None),
+            };
         } else {
             self.busy = None;
             self.vram = None;
             self.gtt = None;
+            self.power_limit = None;
+            self.power_limit_max = None;
         }
         self.hwmon.sample_awake(self.suspended, buf);
     }
+}
+
+/// A power attribute in watts: the kernel writes microwatts. `None` when
+/// the driver does not write it.
+fn read_watts(path: &Path, buf: &mut String) -> Option<Result<f64, Unavailable>> {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a GPU's power in microwatts is far below f64's 2^53 exact range"
+    )]
+    let watts = sysfs::read_optional::<u64>(path, buf)
+        .map(|microwatts| microwatts.map(|microwatts| microwatts as f64 / 1_000_000.0));
+    watts
 }
 
 /// A memory pool's use from its two attributes: `None` when the driver
@@ -317,17 +399,21 @@ fn is_card(name: &str) -> bool {
 #[derive(Debug)]
 pub struct GpuReader {
     dir: PathBuf,
+    /// The source, for its PCI ID database, read again on each rescan.
+    source: Source,
     buf: String,
     gpus: Vec<Gpu>,
     scanned: bool,
 }
 
 impl GpuReader {
-    /// A reader of `source`'s `sys/class/drm`.
+    /// A reader of `source`'s `sys/class/drm`, naming cards from its PCI ID
+    /// database under `usr/share/` when they do not name themselves.
     #[must_use]
     pub fn new(source: &Source) -> Self {
         Self {
             dir: source.sys_path("class/drm"),
+            source: source.clone(),
             buf: String::new(),
             gpus: Vec::new(),
             scanned: false,
@@ -345,10 +431,11 @@ impl GpuReader {
     /// listed.
     pub fn rescan(&mut self) -> Result<(), ProbeError> {
         self.gpus.clear();
+        let mut pci_ids = PciIds::new(&self.source);
         for name in sysfs::list_dir(&self.dir)? {
             if is_card(&name) {
                 let card_dir = self.dir.join(&name);
-                self.gpus.push(Gpu::discover(name, &card_dir));
+                self.gpus.push(Gpu::discover(name, &card_dir, &mut pci_ids));
             }
         }
         self.scanned = true;

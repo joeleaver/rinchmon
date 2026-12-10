@@ -1,6 +1,7 @@
 use std::io::ErrorKind;
 
 use super::*;
+use crate::sensors::{LimitKind, SensorLimit};
 use crate::test_support::{desktop, scratch, write};
 
 const A_DIRECTORY: Unavailable = Unavailable::Unreadable(ErrorKind::IsADirectory);
@@ -40,6 +41,19 @@ fn reads_a_real_discrete_gpu() {
     assert_eq!(gpu.driver(), Ok(Some("amdgpu")));
     assert_eq!(gpu.pci_id(), Ok(Some("1002:7550")));
     assert_eq!(gpu.pci_slot(), Ok(Some("0000:03:00.0")));
+    assert_eq!(gpu.subsystem_id(), Ok(Some("1043:0633")));
+    assert_eq!(
+        gpu.name(),
+        Some(Ok(&GpuName {
+            name: "Navi 48 [Radeon RX 9070/9070 XT/9070 GRE]".to_owned(),
+            source: NameSource::PciDevice,
+        })),
+        "no `product_name`, and the database lists no board for ASUS's 0633"
+    );
+    assert_eq!(gpu.power_limit(), Some(Ok(317.0)));
+    assert_eq!(gpu.power_limit_max(), Some(Ok(340.0)));
+    let limits: Vec<_> = gpu.temperatures().map(Sensor::limit_value).collect();
+    assert_eq!(limits, [Some(Ok(110.0)), Some(Ok(110.0)), Some(Ok(108.0))]);
     assert_eq!(gpu.hwmon_chip(), Some("hwmon6"));
     assert_eq!(gpu.is_suspended(), Ok(false));
     assert!((busy(gpu) - 0.04).abs() < 1e-6);
@@ -76,6 +90,13 @@ fn an_integrated_gpu_lacks_a_fan() {
     let mut reader = GpuReader::new(&desktop());
     let gpu = &reader.sample().unwrap()[0];
     assert_eq!(gpu.pci_id(), Ok(Some("1002:13C0")));
+    assert_eq!(
+        gpu.name().unwrap().unwrap().name,
+        "Granite Ridge [Radeon Graphics]"
+    );
+    assert_eq!(gpu.power_limit(), None, "amdgpu reports no cap for it");
+    assert_eq!(gpu.power_limit_max(), None);
+    assert_eq!(gpu.temperatures().next().unwrap().limit, None);
     assert_eq!(gpu.busy(), Some(Ok(0.0)));
     assert_eq!(gpu.vram().unwrap().unwrap().total, 536_870_912);
     assert!(gpu.fan().is_none());
@@ -104,6 +125,7 @@ fn another_driver_is_listed_with_nothing_reported() {
     let gpu = &gpus[0];
     assert_eq!(gpu.driver(), Ok(Some("i915")));
     assert_eq!(gpu.pci_slot(), Ok(None));
+    assert_eq!(gpu.name(), None, "no database here");
     assert_eq!(gpu.busy(), None);
     assert_eq!(gpu.vram(), None);
     assert_eq!(gpu.gtt(), None);
@@ -121,12 +143,24 @@ fn a_sleeping_card_is_left_alone() {
         ("card1/device/mem_info_vram_used", "10\n"),
         ("card1/device/mem_info_vram_total", "20\n"),
         ("card1/device/hwmon/hwmon4/temp1_input", "31000\n"),
+        ("card1/device/hwmon/hwmon4/temp1_crit", "100000\n"),
+        ("card1/device/hwmon/hwmon4/power1_cap", "200000000\n"),
     ]);
     let gpu = &reader.sample().unwrap()[0];
     assert_eq!(gpu.is_suspended(), Ok(true));
     assert_eq!(gpu.busy(), None);
     assert_eq!(gpu.vram(), None);
-    assert_eq!(gpu.temperatures().next().unwrap().raw, None);
+    assert_eq!(gpu.power_limit(), None);
+    let edge = gpu.temperatures().next().unwrap();
+    assert_eq!(edge.raw, None);
+    assert_eq!(
+        edge.limit,
+        Some(SensorLimit {
+            kind: LimitKind::Critical,
+            raw: None
+        }),
+        "known to be there, not read yet"
+    );
 
     write(
         &root,
@@ -144,6 +178,12 @@ fn a_sleeping_card_is_left_alone() {
         }))
     );
     assert_eq!(gpu.temperatures().next().unwrap().raw, Some(Ok(31_000)));
+    assert_eq!(
+        gpu.temperatures().next().unwrap().limit_value(),
+        Some(Ok(100.0))
+    );
+    assert_eq!(gpu.power_limit(), Some(Ok(200.0)));
+    assert_eq!(gpu.power_limit_max(), None);
 }
 
 #[test]
@@ -189,10 +229,17 @@ fn an_unreadable_reading_is_unavailable_and_a_missing_one_not_reported() {
         ("card0/device/uevent", "DRIVER=amdgpu\n"),
         ("card0/device/mem_info_gtt_used/x", ""),
         ("card0/device/mem_info_gtt_total", "20\n"),
+        ("card0/device/hwmon/hwmon2/power1_cap/x", ""),
+        ("card0/device/hwmon/hwmon2/power1_cap_max", "lots\n"),
     ]);
     let gpu = &reader.sample().unwrap()[0];
     assert_eq!(gpu.busy(), None, "not written by this driver");
     assert_eq!(gpu.gtt(), Some(Err(A_DIRECTORY)));
+    assert_eq!(gpu.power_limit(), Some(Err(A_DIRECTORY)));
+    assert_eq!(
+        gpu.power_limit_max(),
+        Some(Err(Unavailable::Malformed { line: 1 }))
+    );
 }
 
 #[test]
@@ -225,6 +272,8 @@ fn an_unreadable_uevent_or_hwmon_is_unavailable_and_the_rest_are_read() {
     assert!(gpu.power().is_none());
     assert_eq!(gpu.driver(), Err(A_DIRECTORY));
     assert_eq!(gpu.pci_id(), Err(A_DIRECTORY));
+    assert_eq!(gpu.name(), Some(Err(A_DIRECTORY)), "its ids are unknown");
+    assert_eq!(gpu.power_limit(), None, "no chip to hold it");
 }
 
 #[test]

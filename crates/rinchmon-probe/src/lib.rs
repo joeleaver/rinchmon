@@ -19,6 +19,7 @@ pub mod disk;
 mod error;
 mod file;
 pub mod gpu;
+mod gpu_name;
 mod hwmon;
 pub mod load;
 pub mod memory;

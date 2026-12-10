@@ -245,6 +245,13 @@ pub struct Interface {
     pub ifindex: Result<u32, Unavailable>,
     /// Its state at the last sample.
     pub state: Result<OperState, Unavailable>,
+    /// Its link speed at the last sample, in megabits a second, from
+    /// `/sys/class/net/<if>/speed`. `None` when the driver reports none:
+    /// the interface is not [up](Self::is_up) (it is not read then), its
+    /// driver does not say (loopback, wireless), or the link is down. A
+    /// virtual interface's driver may report a nominal speed (veth and
+    /// bridges say 10 000).
+    pub link_speed: Option<Result<u32, Unavailable>>,
     /// The index its kind was found under, once one has been read.
     described_as: Option<u32>,
 }
@@ -276,6 +283,7 @@ impl Interface {
             kind,
             ifindex: Err(NOT_READ),
             state: Err(NOT_READ),
+            link_speed: None,
             described_as: None,
         }
     }
@@ -287,6 +295,7 @@ struct NetPaths {
     dir: PathBuf,
     ifindex: PathBuf,
     operstate: PathBuf,
+    speed: PathBuf,
 }
 
 impl NetPaths {
@@ -294,14 +303,16 @@ impl NetPaths {
         Self {
             ifindex: dir.join("ifindex"),
             operstate: dir.join("operstate"),
+            speed: dir.join("speed"),
             dir,
         }
     }
 }
 
 impl Interface {
-    /// Reads the interface's index and state now. An interface whose index
-    /// changed was made again under the same name: it is described again.
+    /// Reads the interface's index and state now, and while it is up, its
+    /// link speed. An interface whose index changed was made again under
+    /// the same name: it is described again.
     fn sample(&mut self, paths: &NetPaths, buf: &mut String) {
         let ifindex = sysfs::read_value::<u32>(&paths.ifindex, buf);
         if let Ok(index) = ifindex {
@@ -317,6 +328,31 @@ impl Interface {
         self.ifindex = ifindex;
         self.state = sysfs::read_attr(&paths.operstate, buf)
             .and_then(|()| OperState::parse(buf).ok_or(Unavailable::Malformed { line: 1 }));
+        // The kernel takes the networking lock and asks the driver for each
+        // read of `speed`, and a link that is not up has none to give.
+        self.link_speed = if self.is_up() {
+            link_speed(sysfs::read_attr(&paths.speed, buf).map(|()| buf.as_str()))
+        } else {
+            None
+        };
+    }
+}
+
+/// A link speed from what reading `speed` gave: the file's contents, or
+/// why it could not be read.
+///
+/// The kernel refuses the read with `EINVAL` when the driver cannot report
+/// a speed (loopback, wireless) or the interface is not running, and
+/// writes `-1` when the link is down or its speed unknown: both are `None`.
+fn link_speed(read: Result<&str, Unavailable>) -> Option<Result<u32, Unavailable>> {
+    match read {
+        Ok(text) => match text.trim().parse::<i64>() {
+            Ok(speed) if speed < 0 => None,
+            Ok(speed) => Some(u32::try_from(speed).map_err(|_| Unavailable::Malformed { line: 1 })),
+            Err(_) => Some(Err(Unavailable::Malformed { line: 1 })),
+        },
+        Err(Unavailable::Unreadable(std::io::ErrorKind::InvalidInput)) => None,
+        Err(error) => Some(Err(error)),
     }
 }
 

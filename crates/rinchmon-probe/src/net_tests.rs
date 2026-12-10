@@ -277,3 +277,59 @@ fn an_unreadable_index_is_unavailable_and_a_change_across_it_still_seen() {
     let wg = &reader.sample().unwrap()[0];
     assert_eq!((wg.ifindex, wg.kind), (Ok(9), Ok(NetKind::Virtual)));
 }
+
+#[test]
+fn real_links_report_their_speed() {
+    let mut reader = NetReader::new(&desktop());
+    let speeds: Vec<_> = reader
+        .sample()
+        .unwrap()
+        .iter()
+        .map(|i| (i.stat.name.as_str(), i.link_speed))
+        .collect();
+    // The kernel refuses to read loopback's and the wireless card's speed
+    // (EINVAL), which a captured tree cannot hold: they have no file here.
+    let missing = Some(Err(Unavailable::Unreadable(ErrorKind::NotFound)));
+    assert_eq!(
+        speeds,
+        [
+            ("lo", missing),
+            ("eno1", Some(Ok(1_000))),
+            ("wlp10s0", missing),
+            ("lxcbr0", None),
+            ("br-0f9292ae80af", None),
+            ("docker0", Some(Ok(10_000))),
+            ("veth8f36db8", Some(Ok(10_000))),
+        ]
+    );
+}
+
+#[test]
+fn a_link_with_no_speed_to_report_has_none() {
+    assert_eq!(link_speed(Ok("2500\n")), Some(Ok(2_500)));
+    assert_eq!(link_speed(Ok("-1\n")), None, "the link is down");
+    assert_eq!(
+        link_speed(Err(Unavailable::Unreadable(ErrorKind::InvalidInput))),
+        None,
+        "the driver cannot say, or the interface is not running"
+    );
+    assert_eq!(link_speed(Ok("fast\n")), Some(Err(MALFORMED)));
+    assert_eq!(link_speed(Ok("99999999999\n")), Some(Err(MALFORMED)));
+    let denied = Unavailable::Unreadable(ErrorKind::PermissionDenied);
+    assert_eq!(link_speed(Err(denied)), Some(Err(denied)));
+}
+
+#[test]
+fn speed_is_read_while_up_and_not_while_down() {
+    let (root, mut reader) = tree(ONE, &[("wg0/speed", "1000\n")]);
+    assert_eq!(reader.sample().unwrap()[0].link_speed, Some(Ok(1_000)));
+    write(&root, "sys/class/net/wg0/speed", "2500\n");
+    assert_eq!(
+        reader.sample().unwrap()[0].link_speed,
+        Some(Ok(2_500)),
+        "renegotiated"
+    );
+    write(&root, "sys/class/net/wg0/operstate", "down\n");
+    write(&root, "sys/class/net/wg0/speed", "garbled\n");
+    assert_eq!(reader.sample().unwrap()[0].link_speed, None, "not read");
+}
