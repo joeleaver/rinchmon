@@ -105,7 +105,10 @@ fn the_clients_of_a_card_whose_driver_writes_no_usage_are_left_alone() {
 fn second_dgpu_client(dir: &tempfile::TempDir, render: u64) {
     std::fs::create_dir_all(dir.path().join("proc/4400/fd")).expect("a directory");
     let link = dir.path().join("proc/4400/fd/5");
-    if !link.exists() {
+    // `is_symlink`, not `exists`: the link's target is this test's made-up
+    // device node, which a machine without that node doesn't have, and
+    // `exists` follows the link.
+    if !link.is_symlink() {
         std::os::unix::fs::symlink("/dev/dri/renderD129", link).expect("a link");
     }
     write(dir, "proc/4400/fdinfo/5", &i915(70, render, 0));
