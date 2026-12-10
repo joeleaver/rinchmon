@@ -19,6 +19,18 @@ pub(crate) fn desktop() -> Source {
     fixture("desktop-32-threads")
 }
 
+/// A desktop built from kernel documentation: an Intel Arc GPU on i915,
+/// `coretemp` and a Super I/O chip, and wired Ethernet (see its README).
+pub(crate) fn intel_desktop() -> Source {
+    fixture("doc-intel-desktop")
+}
+
+/// A virtual machine built from kernel documentation: a virtio GPU with no
+/// hwmon chip, and a virtio NIC that reports no speed (see its README).
+pub(crate) fn vm() -> Source {
+    fixture("doc-vm")
+}
+
 /// A fresh directory laid out as a `Source` root, for files written by hand.
 pub(crate) fn scratch() -> (tempfile::TempDir, Source) {
     let dir = tempfile::tempdir().expect("a temporary directory");

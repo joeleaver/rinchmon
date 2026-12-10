@@ -1,7 +1,7 @@
 use std::io::ErrorKind;
 
 use super::*;
-use crate::test_support::{desktop, scratch, write};
+use crate::test_support::{desktop, intel_desktop, scratch, vm, write};
 
 /// The two header lines the kernel writes first.
 const HEADER: &str = "Inter-|   Receive                                                |  Transmit
@@ -332,4 +332,31 @@ fn speed_is_read_while_up_and_not_while_down() {
     write(&root, "sys/class/net/wg0/operstate", "down\n");
     write(&root, "sys/class/net/wg0/speed", "garbled\n");
     assert_eq!(reader.sample().unwrap()[0].link_speed, None, "not read");
+}
+
+#[test]
+fn links_of_other_machines_report_what_their_drivers_give() {
+    let speeds = |source| {
+        let mut reader = NetReader::new(&source);
+        let interfaces = reader.sample().unwrap();
+        interfaces
+            .iter()
+            .map(|i| (i.stat.name.clone(), i.link_speed))
+            .collect::<Vec<_>>()
+    };
+    let missing = Some(Err(Unavailable::Unreadable(ErrorKind::NotFound)));
+    assert_eq!(
+        speeds(intel_desktop()),
+        [
+            ("lo".to_owned(), missing),
+            ("enp5s0".to_owned(), Some(Ok(2_500))),
+            ("eno1".to_owned(), None),
+        ],
+        "eno1's link is down, its speed -1"
+    );
+    assert_eq!(
+        speeds(vm()),
+        [("lo".to_owned(), missing), ("ens3".to_owned(), None)],
+        "virtio_net is up with no speed: -1"
+    );
 }

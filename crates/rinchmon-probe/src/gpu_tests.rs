@@ -2,7 +2,7 @@ use std::io::ErrorKind;
 
 use super::*;
 use crate::sensors::{LimitKind, SensorLimit};
-use crate::test_support::{desktop, scratch, write};
+use crate::test_support::{desktop, intel_desktop, scratch, vm, write};
 
 const A_DIRECTORY: Unavailable = Unavailable::Unreadable(ErrorKind::IsADirectory);
 const MISSING: Unavailable = Unavailable::Unreadable(ErrorKind::NotFound);
@@ -303,4 +303,40 @@ fn uevent_values_are_found_by_key() {
     assert_eq!(uevent_value(text, "PCI_ID"), Some("1002:7550"));
     assert_eq!(uevent_value(text, "PCI"), None);
     assert_eq!(uevent_value("", "DRIVER"), None);
+}
+
+#[test]
+fn an_intel_gpu_reports_its_sustained_limit() {
+    let mut reader = GpuReader::new(&intel_desktop());
+    let gpu = &reader.sample().unwrap()[0];
+    assert_eq!(gpu.driver(), Ok(Some("i915")));
+    assert_eq!(
+        gpu.name(),
+        Some(Ok(&GpuName {
+            name: "DG2 [Arc A770]".to_owned(),
+            source: NameSource::PciDevice,
+        })),
+        "no `product_name`: named from the database"
+    );
+    assert_eq!(gpu.power_limit(), Some(Ok(225.0)), "power1_max, PL1");
+    assert_eq!(gpu.power_limit_max(), None, "i915 has no power1_cap_max");
+    assert!(gpu.power().is_none(), "i915 reports energy, not power");
+    assert_eq!(gpu.busy(), None, "gpu_busy_percent is amdgpu's");
+    assert_eq!(gpu.vram(), None);
+    assert_eq!(gpu.temperatures().count(), 0);
+}
+
+#[test]
+fn a_gpu_with_no_pci_ids_or_hwmon_reports_nothing_it_lacks() {
+    let mut reader = GpuReader::new(&vm());
+    let gpus = reader.sample().unwrap();
+    assert_eq!(gpus.len(), 1, "its connector is not a card");
+    let gpu = &gpus[0];
+    assert_eq!(gpu.driver(), Ok(Some("virtio_gpu")));
+    assert_eq!(gpu.pci_id(), Ok(None));
+    assert_eq!(gpu.name(), None);
+    assert_eq!(gpu.hwmon_chip(), None);
+    assert_eq!(gpu.sensors(), Ok(&[][..]));
+    assert_eq!(gpu.power_limit(), None);
+    assert_eq!(gpu.power_limit_max(), None);
 }

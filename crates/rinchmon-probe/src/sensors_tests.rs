@@ -2,7 +2,7 @@ use std::io::ErrorKind;
 
 use super::*;
 use crate::hwmon::{ValueFile, parse_input_name};
-use crate::test_support::{desktop, scratch, write};
+use crate::test_support::{desktop, intel_desktop, scratch, write};
 
 const A_DIRECTORY: Unavailable = Unavailable::Unreadable(ErrorKind::IsADirectory);
 
@@ -399,4 +399,29 @@ fn an_unreadable_limit_is_unavailable_and_tried_again() {
         sensor(chip, SensorKind::Temperature, 1).limit_value(),
         Some(Ok(95.0))
     );
+}
+
+#[test]
+fn chips_of_another_machine_report_their_own_limits() {
+    let mut reader = SensorsReader::new(&intel_desktop());
+    let chips = reader.sample().unwrap();
+    let names: Vec<_> = chips.iter().map(|c| c.name().unwrap().unwrap()).collect();
+    assert_eq!(names, ["coretemp", "nct6798", "i915"]);
+    assert_eq!(
+        temperature_limits(chips, 0),
+        [Some((LimitKind::Critical, 100.0))]
+    );
+    assert_eq!(
+        temperature_limits(chips, 1),
+        [Some((LimitKind::Max, 80.0))],
+        "no temp1_crit: its maximum"
+    );
+    assert_eq!(
+        sensor(&chips[1], SensorKind::Fan, 1).limit,
+        None,
+        "fan1_min is not a limit"
+    );
+    let i915 = chips[2].sensors().unwrap();
+    assert_eq!(i915.len(), 1, "in0 only: energy1 is not a reading");
+    assert_eq!(i915[0].limit, None);
 }

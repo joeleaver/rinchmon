@@ -2,10 +2,12 @@
 //! it is, its memory, and from its hwmon chip, its temperatures, power and
 //! power limit, fan and clocks.
 //!
-//! The attributes read are the ones amdgpu writes. The types are not tied
-//! to that driver: a card whose driver writes none of them (i915, nouveau,
-//! nvidia today) is still listed, with its driver's name, and reports each
-//! of them as not available.
+//! Busy time and memory are read from the attributes amdgpu writes; the
+//! sensors and power limit from the card's hwmon chip, by the hwmon ABI
+//! every driver follows; the name from the card or the system's PCI ID
+//! database. The types are not tied to any driver: a card whose driver
+//! writes none of them (nvidia today) is still listed, with its driver's
+//! name, and reports each of them as not available.
 
 use std::path::{Path, PathBuf};
 
@@ -43,15 +45,29 @@ struct GpuPaths {
     vram_total: PathBuf,
     gtt_used: PathBuf,
     gtt_total: PathBuf,
-    /// The hwmon chip's power limit and the most it can be raised to;
-    /// `None` when the card has no chip.
-    power_cap: Option<(PathBuf, PathBuf)>,
+    /// The hwmon chip's power limit, and when it has one, the most it can
+    /// be raised to; `None` when the card has no chip, or its chip neither.
+    power_limit: Option<(PathBuf, Option<PathBuf>)>,
+}
+
+/// Which of a hwmon chip's attributes in `dir` hold its power limit, by the
+/// hwmon ABI: `power1_cap` with its `power1_cap_max` (amdgpu, and nouveau
+/// on some boards), or else `power1_max` (i915 and xe: the sustained limit,
+/// PL1). A chip that cannot say whether it has a cap is read for it, so the
+/// failure shows.
+fn power_limit_files(dir: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
+    let cap = dir.join("power1_cap");
+    if sysfs::exists(&cap).unwrap_or(true) {
+        return Some((cap, Some(dir.join("power1_cap_max"))));
+    }
+    let max = dir.join("power1_max");
+    sysfs::exists(&max).unwrap_or(true).then_some((max, None))
 }
 
 impl GpuPaths {
     fn new(device: &Path, hwmon_dir: Option<&Path>) -> Self {
         Self {
-            power_cap: hwmon_dir.map(|dir| (dir.join("power1_cap"), dir.join("power1_cap_max"))),
+            power_limit: hwmon_dir.and_then(power_limit_files),
             runtime_status: device.join("power/runtime_status"),
             busy_percent: device.join("gpu_busy_percent"),
             vram_used: device.join("mem_info_vram_used"),
@@ -238,16 +254,19 @@ impl Gpu {
 
     /// Its power limit in watts: what the card holds the power it draws
     /// ([`power`](Self::power)) to, as the board sets it or the user changed
-    /// it (amdgpu's `power1_cap`). Read on every sample, since it can be
-    /// changed at any time. `None` when the driver reports none (an
-    /// integrated GPU), or the card was not read.
+    /// it. From its hwmon chip's `power1_cap` (amdgpu), or else its
+    /// `power1_max` (i915 and xe: the sustained limit, PL1). Read on every
+    /// sample, since it can be changed at any time. `None` when the driver
+    /// reports neither (amdgpu's integrated GPUs, a GPU with no hwmon
+    /// chip), or the card was not read.
     #[must_use]
     pub fn power_limit(&self) -> Option<Result<f64, Unavailable>> {
         self.power_limit
     }
 
     /// The most its [`power_limit`](Self::power_limit) can be raised to, in
-    /// watts (amdgpu's `power1_cap_max`), read as the limit is.
+    /// watts (`power1_cap_max`), read as the limit is. `None` when the
+    /// limit is not a `power1_cap`, or the driver gives no maximum for it.
     #[must_use]
     pub fn power_limit_max(&self) -> Option<Result<f64, Unavailable>> {
         self.power_limit_max
@@ -334,8 +353,11 @@ impl Gpu {
             self.busy = busy;
             self.vram = read_memory(&self.paths.vram_used, &self.paths.vram_total, buf);
             self.gtt = read_memory(&self.paths.gtt_used, &self.paths.gtt_total, buf);
-            (self.power_limit, self.power_limit_max) = match &self.paths.power_cap {
-                Some((cap, cap_max)) => (read_watts(cap, buf), read_watts(cap_max, buf)),
+            (self.power_limit, self.power_limit_max) = match &self.paths.power_limit {
+                Some((limit, max)) => (
+                    read_watts(limit, buf),
+                    max.as_ref().and_then(|max| read_watts(max, buf)),
+                ),
                 None => (None, None),
             };
         } else {
