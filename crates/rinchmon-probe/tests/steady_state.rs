@@ -72,6 +72,11 @@ fn steady_samples_allocate_nothing() {
         "a steady sample of the sampler's collectors, with rates, allocated"
     );
     assert_eq!(
+        allocations_in_second(gpus_of_every_driver()),
+        0,
+        "a steady sample of the GPUs of each driver allocated"
+    );
+    assert_eq!(
         allocations_in_second(processes_and_apps_on_the_fixture()),
         0,
         "a steady sample of every process, read in full, and its apps allocated"
@@ -124,6 +129,33 @@ fn every_reader_on_the_fixture() -> impl FnMut() {
         assert_eq!(hostname.sample().unwrap(), Some("desktop"));
         assert_eq!(schedstat.sample().unwrap().cpus.len(), 32);
         assert_eq!(online.sample().unwrap(), 32);
+    }
+}
+
+/// Samples the GPUs of the machines built from each driver's documents:
+/// an Intel iGPU whose busy share comes from its DRM clients, scanned for
+/// again on every sample; an Intel dGPU whose power comes from its energy
+/// counter; and an NVIDIA card on a system without NVML.
+#[cfg(test)]
+fn gpus_of_every_driver() -> impl FnMut() {
+    let fixture = |name: &str| {
+        Source::at(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures")
+                .join(name),
+        )
+    };
+    let mut laptop = gpu::GpuReader::new(&fixture("doc-intel-laptop"));
+    let mut desktop = gpu::GpuReader::new(&fixture("doc-intel-desktop"));
+    let mut nvidia = gpu::GpuReader::new(&fixture("doc-nvidia-desktop"));
+    let mut at = Instant::now();
+    move || {
+        // Past the client scan's period, so each sample scans again.
+        at += Duration::from_secs(11);
+        let igpu = &laptop.sample(at).unwrap()[0];
+        assert_eq!(igpu.busy_source(), Some(gpu::BusySource::Clients));
+        assert!(desktop.sample(at).unwrap()[0].core_clock().is_some());
+        assert!(matches!(nvidia.sample(at).unwrap()[0].busy(), Some(Err(_))));
     }
 }
 

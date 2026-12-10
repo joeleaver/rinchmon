@@ -202,6 +202,24 @@ impl Client {
         }
     }
 
+    /// Reads `text`, its `fdinfo` at `at`, in place of the older read.
+    /// When there is no read before it, the other place is given the same
+    /// classes, so that neither allocates once the client is known.
+    fn read(&mut self, at: Instant, text: &str) {
+        self.latest = 1 - self.latest;
+        let [first, second] = &mut self.reads;
+        let (read, other) = if self.latest == 0 {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        read.0 = Some(at);
+        parse_fdinfo(text, &mut read.1);
+        if other.0.is_none() {
+            other.1.clone_from(&read.1);
+        }
+    }
+
     /// The last read, and the one before it with when each was taken, once
     /// there are two.
     fn last_two(&self) -> (&Usage, Option<(Instant, &Usage, Instant)>) {
@@ -311,15 +329,13 @@ impl Clients {
                 self.files.swap_remove(index);
                 continue;
             }
-            client.latest = 1 - client.latest;
-            let read = &mut client.reads[client.latest];
-            read.0 = Some(at);
-            parse_fdinfo(&self.buf, &mut read.1);
+            client.read(at, &self.buf);
             let card = client.card;
             let (now, pair) = client.last_two();
             if !now.engines.is_empty() {
                 self.reports[card] = true;
             }
+            add_classes(&mut self.shares[card], now);
             let id = now.client_id;
             let counted = id.is_some_and(|id| self.counted.contains(&(card, id)));
             if let (Some((then, before, at)), false) = (pair, counted) {
@@ -411,8 +427,23 @@ impl Clients {
     }
 }
 
-/// Adds one client's shares between two reads to its card's.
-fn add_shares(into: &mut Vec<ClassShare>, before: &Usage, then: Instant, now: &Usage, at: Instant) {
+/// Gives a card's shares a place for each class of a client, so that the
+/// client's first read makes them and a steady sample allocates nothing.
+fn add_classes(into: &mut Vec<ClassShare>, usage: &Usage) {
+    for engine in &usage.engines {
+        if !into.iter().any(|c| c.class == engine.class) {
+            into.push(ClassShare {
+                class: engine.class.clone(),
+                capacity: engine.capacity,
+                share: 0.0,
+            });
+        }
+    }
+}
+
+/// Adds one client's shares between two reads to its card's, whose
+/// classes [`add_classes`] has made.
+fn add_shares(into: &mut [ClassShare], before: &Usage, then: Instant, now: &Usage, at: Instant) {
     for engine in &now.engines {
         let Some(earlier) = before.engines.iter().find(|e| e.class == engine.class) else {
             continue;
@@ -420,16 +451,9 @@ fn add_shares(into: &mut Vec<ClassShare>, before: &Usage, then: Instant, now: &U
         let Some(share) = share(earlier, then, engine, at) else {
             continue;
         };
-        match into.iter_mut().find(|c| c.class == engine.class) {
-            Some(class) => {
-                class.share += share;
-                class.capacity = engine.capacity;
-            }
-            None => into.push(ClassShare {
-                class: engine.class.clone(),
-                capacity: engine.capacity,
-                share,
-            }),
+        if let Some(class) = into.iter_mut().find(|c| c.class == engine.class) {
+            class.share += share;
+            class.capacity = engine.capacity;
         }
     }
 }
