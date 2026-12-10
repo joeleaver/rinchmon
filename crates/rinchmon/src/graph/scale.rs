@@ -10,6 +10,10 @@ pub enum Scale {
     /// The visible samples' peak, rounded up to a round number.
     #[default]
     Auto,
+    /// The visible samples' peak itself, for stacked series that always add
+    /// up to a whole known only at run time, such as memory's bands adding
+    /// up to the RAM there is.
+    Peak,
 }
 
 impl Scale {
@@ -21,8 +25,9 @@ impl Scale {
     pub fn top(self, peak: f64, unit: Unit) -> f64 {
         match self {
             Self::Fixed(max) if max.is_finite() && max > 0.0 => max,
-            Self::Fixed(_) => 1.0,
             Self::Auto => unit.nice_ceiling(peak),
+            Self::Peak if peak.is_finite() && peak > 0.0 => peak,
+            Self::Fixed(_) | Self::Peak => 1.0,
         }
     }
 }
@@ -58,6 +63,10 @@ pub enum Unit {
     Bytes,
     /// A rate in bytes per second, written in binary units.
     BytesPerSecond,
+    /// A temperature in degrees Celsius.
+    Celsius,
+    /// Power in watts.
+    Watts,
 }
 
 impl Unit {
@@ -67,7 +76,7 @@ impl Unit {
     #[must_use]
     pub fn nice_ceiling(self, value: f64) -> f64 {
         match self {
-            Self::Plain | Self::Percent => nice_ceiling(value),
+            Self::Plain | Self::Percent | Self::Celsius | Self::Watts => nice_ceiling(value),
             Self::Bytes | Self::BytesPerSecond => binary_nice_ceiling(value),
         }
     }
@@ -102,6 +111,8 @@ impl fmt::Display for Shown {
             Unit::Percent => write!(f, "{value:.1}%"),
             Unit::Bytes => write_binary(f, value, ""),
             Unit::BytesPerSecond => write_binary(f, value, "/s"),
+            Unit::Celsius => write!(f, "{value:.0} °C"),
+            Unit::Watts => write!(f, "{value:.1} W"),
         }
     }
 }
@@ -178,6 +189,10 @@ mod tests {
         assert_eq!(Scale::Auto.top(260.0, Unit::Percent), 500.0);
         assert_eq!(Scale::Auto.top(0.0, Unit::Plain), 1.0);
         assert_eq!(Scale::Auto.top(4.2 * MIB, Unit::BytesPerSecond), 5.0 * MIB);
+        assert_eq!(Scale::Peak.top(31.2 * MIB, Unit::Bytes), 31.2 * MIB);
+        assert_eq!(Scale::Peak.top(0.0, Unit::Bytes), 1.0);
+        assert_eq!(Scale::Peak.top(f64::NAN, Unit::Bytes), 1.0);
+        assert_eq!(Scale::Auto.top(83.0, Unit::Celsius), 100.0);
     }
 
     const KIB: f64 = 1024.0;
@@ -214,6 +229,8 @@ mod tests {
             Unit::BytesPerSecond.show(2.5 * 1024.0 * 1024.0).to_string(),
             "2.5 MiB/s"
         );
+        assert_eq!(Unit::Celsius.show(41.6).to_string(), "42 °C");
+        assert_eq!(Unit::Watts.show(11.04).to_string(), "11.0 W");
         assert_eq!(Unit::Percent.show(f64::NAN).to_string(), "–");
     }
 }

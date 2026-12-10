@@ -53,6 +53,13 @@ impl Samples {
         Ok(())
     }
 
+    /// Appends a missing sample to every series, drawn as a gap.
+    pub fn push_gap(&mut self) {
+        for history in &mut self.series {
+            history.push(f64::NAN);
+        }
+    }
+
     /// The histories, one per series.
     #[must_use]
     pub fn series(&self) -> &[History<f64>] {
@@ -100,6 +107,20 @@ mod tests {
         let series = samples.series();
         assert_eq!(series[0].iter().collect::<Vec<_>>(), [1.0, 2.0]);
         assert_eq!(series[1].iter().collect::<Vec<_>>(), [10.0, 20.0]);
+    }
+
+    #[test]
+    fn a_gap_is_missing_in_every_series() {
+        let mut samples = Samples::new(2, 3);
+        samples.push(&[1.0, 10.0]).unwrap();
+        samples.push_gap();
+        assert_eq!(samples.len(), 2);
+        assert!(
+            samples
+                .series()
+                .iter()
+                .all(|s| s.latest().unwrap().is_nan())
+        );
     }
 
     #[test]

@@ -1,10 +1,9 @@
 //! rinchmon: a Linux system monitor built on rinch.
 //!
-//! The window ([`app`]) shows graphs ([`graph`]) of statistics kept in
-//! fixed-size histories ([`history`]). Until the probe's collectors are wired
-//! in, the samples come from a made-up source ([`demo`]).
+//! The window ([`app`]) shows the [`overview`]: graphs ([`graph`]) of what
+//! the probe's sampler reads, kept in fixed-size histories ([`history`]).
 
 pub mod app;
-pub mod demo;
 pub mod graph;
 pub mod history;
+pub mod overview;

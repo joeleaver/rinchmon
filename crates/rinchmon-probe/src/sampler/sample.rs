@@ -1,0 +1,131 @@
+//! What one sample holds: every collector's reading at one moment, with the
+//! rates since the sample before.
+
+use std::time::Instant;
+
+use crate::cpu::{CoreTimes, CpuUsage, KernelStat};
+use crate::disk::{Disk, DiskRates};
+use crate::error::Unavailable;
+use crate::gpu::Gpu;
+use crate::load::LoadAvg;
+use crate::memory::MemInfo;
+use crate::net::{Interface, NetRates};
+use crate::pressure::SystemPressure;
+use crate::sensors::HwmonChip;
+use crate::swap::SwapDevice;
+use crate::vmstat::{VmRates, VmStat};
+use crate::zram::ZramDevice;
+
+/// Every collector's reading at one moment.
+///
+/// It borrows the collectors' own buffers, so taking one allocates nothing
+/// once the system is steady; copy out what is to be kept. A collector that
+/// could not take its reading is [`Unavailable`], and the others are not
+/// affected. A rate is `None` when there is no earlier reading of the same
+/// item to take it from: on the first sample, for an item that has just
+/// appeared, and on the sample after its collector failed.
+#[derive(Debug, Clone, Copy)]
+pub struct Sample<'a> {
+    /// When the readings were taken.
+    pub taken: Instant,
+    /// CPU time, from `/proc/stat`.
+    pub cpu: Result<Cpu<'a>, Unavailable>,
+    /// Memory, from `/proc/meminfo`.
+    pub memory: Result<&'a MemInfo, Unavailable>,
+    /// Paging and swapping, from `/proc/vmstat`.
+    pub paging: Result<Paging<'a>, Unavailable>,
+    /// Stalls on CPU, memory and I/O, each resource on its own.
+    pub pressure: &'a SystemPressure,
+    /// The load averages, from `/proc/loadavg`.
+    pub load: Result<&'a LoadAvg, Unavailable>,
+    /// The swap areas in use, from `/proc/swaps`.
+    pub swaps: Result<&'a [SwapDevice], Unavailable>,
+    /// The zram devices, each with its own stats.
+    pub zram: Result<&'a [ZramDevice], Unavailable>,
+    /// Every block device, with its transfer rates.
+    pub disks: Result<WithRates<'a, Disk, DiskRates>, Unavailable>,
+    /// Every network interface, with its traffic rates. An interface's
+    /// rates are taken only against an earlier reading of the same index,
+    /// so one made again under the same name starts afresh.
+    pub interfaces: Result<WithRates<'a, Interface, NetRates>, Unavailable>,
+    /// Every GPU.
+    pub gpus: Result<&'a [Gpu], Unavailable>,
+    /// Every hwmon chip's sensors, on the samples that read them: they are
+    /// slow to read, so they have a cadence of their own. `None` on the
+    /// samples in between.
+    pub sensors: Option<Result<&'a [HwmonChip], Unavailable>>,
+}
+
+/// CPU time: the counters since boot, and how the time since the sample
+/// before was spent.
+#[derive(Debug, Clone, Copy)]
+pub struct Cpu<'a> {
+    /// What `/proc/stat` says now.
+    pub stat: &'a KernelStat,
+    /// How all CPUs together spent the time since the sample before.
+    pub usage: Option<CpuUsage>,
+    /// Each online core, with how it spent that time.
+    pub cores: WithRates<'a, CoreTimes, CpuUsage>,
+}
+
+/// The paging counters since boot, and how fast they grew since the sample
+/// before.
+#[derive(Debug, Clone, Copy)]
+pub struct Paging<'a> {
+    /// What `/proc/vmstat` says now.
+    pub counters: &'a VmStat,
+    /// How fast each counter grew since the sample before.
+    pub rates: Option<VmRates>,
+}
+
+/// Items of a collector, each with its rate since the sample before.
+#[derive(Debug)]
+pub struct WithRates<'a, T, R> {
+    items: &'a [T],
+    rates: &'a [Option<R>],
+}
+
+// Derived `Clone` and `Copy` would ask the same of `T` and `R`; the fields
+// are shared references, which are always both.
+impl<T, R> Clone for WithRates<'_, T, R> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T, R> Copy for WithRates<'_, T, R> {}
+
+impl<'a, T, R: Copy> WithRates<'a, T, R> {
+    /// `items`, with `rates[i]` the rate of `items[i]`.
+    ///
+    /// # Panics
+    ///
+    /// When the two are not the same length.
+    pub(crate) fn new(items: &'a [T], rates: &'a [Option<R>]) -> Self {
+        assert_eq!(items.len(), rates.len(), "one rate per item");
+        Self { items, rates }
+    }
+
+    /// The items, in their collector's order.
+    #[must_use]
+    pub fn items(&self) -> &'a [T] {
+        self.items
+    }
+
+    /// Each item with its rate.
+    pub fn iter(&self) -> impl Iterator<Item = (&'a T, Option<R>)> + use<'a, T, R> {
+        self.items.iter().zip(self.rates.iter().copied())
+    }
+
+    /// How many items there are.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    /// Whether there are none.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+}

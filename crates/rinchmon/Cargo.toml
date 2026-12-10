@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 rinch = { workspace = true, features = ["theme"] }
+rinchmon-probe.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

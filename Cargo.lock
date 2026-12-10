@@ -2368,6 +2368,7 @@ name = "rinchmon"
 version = "0.1.0"
 dependencies = [
  "rinch",
+ "rinchmon-probe",
  "thiserror 2.0.21",
 ]
 

@@ -13,6 +13,7 @@ mod scale;
 use std::fmt;
 
 use rinch::prelude::*;
+use rinchmon_probe::Unavailable;
 
 use crate::history::History;
 
@@ -100,6 +101,11 @@ pub struct GraphSpec {
     pub series: Vec<SeriesSpec>,
 }
 
+/// Why each series of a graph has no value now, in the graph's series
+/// order: `None` for a series that has one, or that simply is not reported.
+/// A series past its end has nothing to say.
+pub type Reasons = Vec<Option<Unavailable>>;
+
 /// The gridlines, in percent of the height from the top.
 const GRIDLINES: [u8; 3] = [25, 50, 75];
 
@@ -107,11 +113,14 @@ const GRIDLINES: [u8; 3] = [25, 50, 75];
 ///
 /// `samples` must hold one series per entry of `spec.series`; a series it
 /// lacks is drawn empty. Its capacity is read once, for the `viewBox`: a
-/// graph's samples keep the capacity they were made with.
+/// graph's samples keep the capacity they were made with. A series whose
+/// value is missing shows a dash, and when `unavailable` says why, the dash
+/// has the reason as its tooltip.
 #[component]
 pub fn Graph(
     #[doc = "What the graph shows and how."] spec: GraphSpec,
     #[doc = "The samples, one series per entry of `spec.series`."] samples: Signal<Samples>,
+    #[doc = "Why each series has no value now, if it is unavailable."] unavailable: Signal<Reasons>,
 ) -> NodeHandle {
     let kind = spec.kind;
     let scale = spec.scale;
@@ -156,7 +165,10 @@ pub fn Graph(
                 span { class: "rinchmon-graph-value", style: "margin-right: 14px; white-space: nowrap",
                     span { style: {swatch.clone()} }
                     {series.label.clone()} " "
-                    span { style: "font-weight: 600",
+                    span {
+                        class: "rinchmon-graph-reading",
+                        style: "font-weight: 600",
+                        title: {move || Reason { unavailable, which }},
                         {move || Latest { samples, which, unit }}
                     }
                 }
@@ -292,6 +304,28 @@ impl fmt::Display for Band {
             }
             write_stacked_area_path(f, series, self.which, top)
         })
+    }
+}
+
+/// Why a series has no value now, for its tooltip; nothing when it has one
+/// or no reason is known.
+#[derive(Clone, Copy)]
+struct Reason {
+    /// Why each series of the graph has no value.
+    unavailable: Signal<Reasons>,
+    /// The series.
+    which: usize,
+}
+
+impl fmt::Display for Reason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let reason = self
+            .unavailable
+            .with(|reasons| reasons.get(self.which).copied().flatten());
+        match reason {
+            Some(reason) => write!(f, "Not available: {reason}"),
+            None => Ok(()),
+        }
     }
 }
 

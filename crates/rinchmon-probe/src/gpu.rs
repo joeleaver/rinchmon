@@ -78,6 +78,7 @@ pub struct Gpu {
     busy: Option<Result<f32, Unavailable>>,
     vram: Option<Result<MemoryUse, Unavailable>>,
     gtt: Option<Result<MemoryUse, Unavailable>>,
+    hwmon_chip: Option<String>,
     hwmon: HwmonInputs,
     paths: GpuPaths,
 }
@@ -129,6 +130,16 @@ impl Gpu {
     /// As for [`driver`](Self::driver).
     pub fn pci_slot(&self) -> Result<Option<&str>, Unavailable> {
         self.identity(|identity| &identity.pci_slot)
+    }
+
+    /// The kernel's name for the card's hwmon chip (`hwmon3`), the same as
+    /// [`HwmonChip::id`](crate::sensors::HwmonChip::id) gives for it, so
+    /// the chip can be told apart from the others
+    /// [`SensorsReader`](crate::sensors::SensorsReader) lists. `None` when
+    /// the card has no chip, or its chips could not be listed.
+    #[must_use]
+    pub fn hwmon_chip(&self) -> Option<&str> {
+        self.hwmon_chip.as_deref()
     }
 
     /// Whether the card was runtime suspended at the last sample. A
@@ -224,12 +235,15 @@ impl Gpu {
             }
         };
         let hwmon_dir = device.join("hwmon");
-        let hwmon = match sysfs::list_dir(&hwmon_dir) {
-            Ok(chips) => match chips.iter().find(|name| name.starts_with("hwmon")) {
-                Some(chip) => HwmonInputs::discover(&hwmon_dir.join(chip)),
-                None => HwmonInputs::empty(Ok(())),
+        let (hwmon_chip, hwmon) = match sysfs::list_dir(&hwmon_dir) {
+            Ok(chips) => match chips.into_iter().find(|name| name.starts_with("hwmon")) {
+                Some(chip) => {
+                    let inputs = HwmonInputs::discover(&hwmon_dir.join(&chip));
+                    (Some(chip), inputs)
+                }
+                None => (None, HwmonInputs::empty(Ok(()))),
             },
-            Err(error) => HwmonInputs::empty(Err(Unavailable::from(&error))),
+            Err(error) => (None, HwmonInputs::empty(Err(Unavailable::from(&error)))),
         };
         Self {
             card,
@@ -238,6 +252,7 @@ impl Gpu {
             busy: None,
             vram: None,
             gtt: None,
+            hwmon_chip,
             hwmon,
             paths: GpuPaths::new(&device),
         }
