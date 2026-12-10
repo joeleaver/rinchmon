@@ -31,6 +31,47 @@ pub(crate) fn vm() -> Source {
     fixture("doc-vm")
 }
 
+/// A laptop built from kernel documentation: an Intel iGPU on i915 and an
+/// NVIDIA dGPU on nouveau, asleep (see its README).
+pub(crate) fn intel_laptop() -> Source {
+    fixture("doc-intel-laptop")
+}
+
+/// A desktop built from documentation: an NVIDIA GPU on NVIDIA's
+/// proprietary driver, which writes no hwmon chip (see its README).
+pub(crate) fn nvidia_desktop() -> Source {
+    fixture("doc-nvidia-desktop")
+}
+
+/// A copy of the fixture `name` in a fresh directory, to change files in.
+/// Symbolic links are copied as links.
+pub(crate) fn copy_fixture(name: &str) -> (tempfile::TempDir, Source) {
+    fn copy(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).expect("a directory");
+        for entry in std::fs::read_dir(from).expect("a listing") {
+            let entry = entry.expect("an entry");
+            let target = to.join(entry.file_name());
+            let kind = entry.file_type().expect("a file type");
+            if kind.is_symlink() {
+                let link = std::fs::read_link(entry.path()).expect("a link");
+                std::os::unix::fs::symlink(link, target).expect("a copied link");
+            } else if kind.is_dir() {
+                copy(&entry.path(), &target);
+            } else {
+                std::fs::copy(entry.path(), target).expect("a copied file");
+            }
+        }
+    }
+    let (dir, source) = scratch();
+    copy(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name),
+        dir.path(),
+    );
+    (dir, source)
+}
+
 /// A fresh directory laid out as a `Source` root, for files written by hand.
 pub(crate) fn scratch() -> (tempfile::TempDir, Source) {
     let dir = tempfile::tempdir().expect("a temporary directory");

@@ -119,7 +119,7 @@ fn every_reader_on_the_fixture() -> impl FnMut() {
         assert_eq!(zram.sample().unwrap().len(), 1);
         assert_eq!(disks.sample().unwrap().len(), 28);
         assert_eq!(interfaces.sample().unwrap().len(), 7);
-        assert!(gpus.sample().unwrap()[1].busy().is_some());
+        assert!(gpus.sample(Instant::now()).unwrap()[1].busy().is_some());
         assert_eq!(chips.sample().unwrap().len(), 8);
         assert_eq!(hostname.sample().unwrap(), Some("desktop"));
         assert_eq!(schedstat.sample().unwrap().cpus.len(), 32);
@@ -275,7 +275,7 @@ fn items_that_keep_failing() -> impl FnMut() {
         let interfaces = interfaces.sample().unwrap();
         assert!(interfaces[..2].iter().all(|i| i.state.is_err()));
         assert!(matches!(interfaces[2].link_speed, Some(Err(_))));
-        let gpu = &gpus.sample().unwrap()[0];
+        let gpu = &gpus.sample(Instant::now()).unwrap()[0];
         assert!(matches!(gpu.busy(), Some(Err(_))));
         assert!(matches!(gpu.vram(), Some(Err(_))));
         assert!(matches!(gpu.power_limit(), Some(Err(_))));

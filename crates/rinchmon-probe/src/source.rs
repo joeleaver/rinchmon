@@ -26,6 +26,14 @@ impl Source {
         Self::at("/")
     }
 
+    /// Whether this is the live system, rooted at `/`: what is read from
+    /// elsewhere than its files (a vendor's library asking the hardware)
+    /// describes it, and no other source.
+    #[must_use]
+    pub fn is_live(&self) -> bool {
+        self.root == Path::new("/")
+    }
+
     /// A tree rooted at `root`, holding `proc/` and `sys/` as the kernel lays
     /// them out.
     #[must_use]

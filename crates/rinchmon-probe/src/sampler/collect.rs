@@ -187,7 +187,7 @@ impl Collectors {
             zram: self.zram.sample().map_err(|e| Unavailable::from(&e)),
             disks,
             interfaces,
-            gpus: self.gpus.sample().map_err(|e| Unavailable::from(&e)),
+            gpus: self.gpus.sample(at).map_err(|e| Unavailable::from(&e)),
             sensors: read_sensors.then(|| self.sensors.sample().map_err(|e| Unavailable::from(&e))),
         }
     }

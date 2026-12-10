@@ -2,23 +2,38 @@
 //! it is, its memory, and from its hwmon chip, its temperatures, power and
 //! power limit, fan and clocks.
 //!
-//! Busy time and memory are read from the attributes amdgpu writes; the
-//! sensors and power limit from the card's hwmon chip, by the hwmon ABI
-//! every driver follows; the name from the card or the system's PCI ID
-//! database. The types are not tied to any driver: a card whose driver
-//! writes none of them (nvidia today) is still listed, with its driver's
-//! name, and reports each of them as not available.
+//! Each value comes from where its driver reports it:
+//!
+//! - **amdgpu:** busy time and memory from the device's attributes; the
+//!   sensors, clocks, power and power limit from its hwmon chip.
+//! - **i915 and xe** (Intel): the actual frequency from the driver's sysfs
+//!   files, power from the hwmon chip's energy counter, and the power limit
+//!   and any sensors from the same chip ([`readings`]).
+//! - **nvidia** (NVIDIA's proprietary driver and its open kernel modules):
+//!   everything through NVML, opened at run time only if installed
+//!   ([`nvml`]).
+//! - **nouveau** and any other driver: whatever its hwmon chip reports.
+//!
+//! The name comes from the card or the system's PCI ID database. The types
+//! are not tied to any driver: a card whose driver reports none of them is
+//! still listed, with its driver's name, and each value it lacks is `None`.
+
+mod name;
+mod nvml;
+mod readings;
 
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use crate::error::{ProbeError, Unavailable};
-use crate::gpu_name::{self, PciIds};
-pub use crate::gpu_name::{GpuName, NameSource};
-use crate::gpu_readings::{GpuPaths, Readings};
 use crate::hwmon::HwmonInputs;
 use crate::sensors::{Sensor, SensorKind};
 use crate::source::Source;
 use crate::sysfs;
+use name::PciIds;
+pub use name::{GpuName, NameSource};
+use nvml::{LibraryCard, LibraryState, Opener};
+use readings::{GpuPaths, Readings};
 
 /// Memory in use out of a total, in bytes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -62,8 +77,14 @@ pub struct Gpu {
     readings: Readings,
     hwmon_chip: Option<String>,
     hwmon: HwmonInputs,
+    /// For a card read through a vendor's library (NVML), the card to the
+    /// library, and why the library gave nothing at the last sample.
+    library: Option<(LibraryCard, Option<Unavailable>)>,
     paths: GpuPaths,
 }
+
+/// The driver whose cards are read through NVML.
+const NVIDIA: &str = "nvidia";
 
 impl Gpu {
     /// The kernel's name for the card (`card1`). Numbers are handed out as
@@ -185,8 +206,16 @@ impl Gpu {
     /// # Errors
     ///
     /// Why its hwmon chip could not be listed when the card was found.
+    ///
+    /// A card read through NVML has its die's temperature, labelled by
+    /// nothing, with the temperature where it starts to throttle as its
+    /// critical limit.
     pub fn sensors(&self) -> Result<&[Sensor], Unavailable> {
-        self.hwmon.sensors()
+        match &self.library {
+            Some((_, Some(reason))) => Err(*reason),
+            Some((card, None)) => Ok(card.sensors()),
+            None => self.hwmon.sensors(),
+        }
     }
 
     /// Its temperatures, labelled by the driver (amdgpu: `edge`,
@@ -195,23 +224,41 @@ impl Gpu {
         self.of_kind(SensorKind::Temperature)
     }
 
-    /// Its clocks, labelled by the driver (amdgpu: `sclk` for the shader
-    /// core, `mclk` for memory).
+    /// Its hwmon chip's clocks, labelled by the driver (amdgpu: `sclk` for
+    /// the shader core, `mclk` for memory).
     pub fn clocks(&self) -> impl Iterator<Item = &Sensor> {
         self.of_kind(SensorKind::Frequency)
     }
 
-    /// The power the card draws: its first power sensor.
+    /// The clock its cores run at now, in hertz: its hwmon chip's first
+    /// clock (amdgpu's `sclk`), or else the actual frequency the driver
+    /// writes (i915, xe: 0 while the GPU idles), or NVML's graphics clock.
     #[must_use]
-    pub fn power(&self) -> Option<&Sensor> {
-        self.of_kind(SensorKind::Power).next()
+    pub fn core_clock(&self) -> Option<Result<f64, Unavailable>> {
+        match self.clocks().next() {
+            Some(sensor) => sensor.value(),
+            None => self.readings.clock,
+        }
+    }
+
+    /// The power the card draws now, in watts: its hwmon chip's first power
+    /// input (amdgpu, nouveau), or else the power taken from its chip's
+    /// energy counter over the last sample (i915 and xe; `None` on the
+    /// first sample), or NVML's.
+    #[must_use]
+    pub fn power(&self) -> Option<Result<f64, Unavailable>> {
+        match self.of_kind(SensorKind::Power).next() {
+            Some(sensor) => sensor.value(),
+            None => self.readings.power,
+        }
     }
 
     /// Its power limit in watts: what the card holds the power it draws
     /// ([`power`](Self::power)) to, as the board sets it or the user changed
     /// it. From its hwmon chip's `power1_cap` (amdgpu), or else its
     /// `power1_max` (i915, and xe where its card channel has one: the
-    /// sustained limit, PL1; nouveau: the board's maximum). Read on every
+    /// sustained limit, PL1; nouveau: the board's maximum), or NVML's
+    /// enforced limit. Read on every
     /// sample, since it can be changed at any time. `None` when the driver
     /// reports neither (amdgpu's integrated GPUs, a GPU with no hwmon
     /// chip), when i915 or xe has the limit switched off (`power1_max` of
@@ -261,14 +308,14 @@ impl Gpu {
             }
         };
         let name = match &identity {
-            Ok(identity) => gpu_name::find(
+            Ok(identity) => name::find(
                 &device,
                 identity.pci_id.as_deref(),
                 identity.subsystem_id.as_deref(),
                 pci_ids,
             ),
             // Without its ids, only the name the card carries can be found.
-            Err(error) => gpu_name::find(&device, None, None, pci_ids).or(Some(Err(*error))),
+            Err(error) => name::find(&device, None, None, pci_ids).or(Some(Err(*error))),
         };
         let hwmon_dir = device.join("hwmon");
         let (hwmon_chip, hwmon) = match sysfs::list_dir(&hwmon_dir) {
@@ -282,27 +329,55 @@ impl Gpu {
             Err(error) => (None, HwmonInputs::empty(Err(Unavailable::from(&error)))),
         };
         let chip_dir = hwmon_chip.as_ref().map(|chip| hwmon_dir.join(chip));
+        let library = match &identity {
+            Ok(Identity {
+                driver: Some(driver),
+                pci_slot,
+                ..
+            }) if driver == NVIDIA => {
+                let slot = pci_slot.clone().ok_or(Unavailable::NotProvided);
+                Some((LibraryCard::new(slot), None))
+            }
+            _ => None,
+        };
         Self {
             card,
             identity,
             name,
             suspended: Ok(false),
             readings: Readings::default(),
-            paths: GpuPaths::new(&device, chip_dir.as_deref()),
+            paths: GpuPaths::new(card_dir, &device, chip_dir.as_deref()),
             hwmon_chip,
             hwmon,
+            library,
         }
     }
 
-    /// Reads the card's attributes now, unless it sleeps or cannot say
-    /// whether it does. Its hwmon chip's device is the card, so the chip
-    /// is told the card's state rather than reading it again.
-    fn sample(&mut self, buf: &mut String) {
+    /// Reads the card now, `at`, unless it sleeps or cannot say whether it
+    /// does. Its hwmon chip's device is the card, so the chip is told the
+    /// card's state rather than reading it again. A card read through NVML
+    /// opens it, with `open`, the first time one is awake.
+    fn sample(&mut self, at: Instant, library: &mut LibraryState, open: Opener, buf: &mut String) {
         self.suspended = sysfs::is_suspended(&self.paths.runtime_status, buf);
-        self.readings = if self.suspended == Ok(false) {
-            self.paths.read(buf)
-        } else {
-            Readings::default()
+        let awake = self.suspended == Ok(false);
+        self.readings = match (&mut self.library, awake) {
+            (_, false) => {
+                self.paths.sleep();
+                if let Some((card, why)) = &mut self.library {
+                    card.clear();
+                    *why = None;
+                }
+                Readings::default()
+            }
+            (None, true) => self.paths.read(at, buf),
+            (Some((card, why)), true) => {
+                let read = library.get(open).and_then(|library| card.read(library));
+                *why = read.as_ref().err().copied();
+                if why.is_some() {
+                    card.clear();
+                }
+                read.unwrap_or_else(Readings::all)
+            }
         };
         self.hwmon.sample_awake(self.suspended, buf);
     }
@@ -329,19 +404,46 @@ pub struct GpuReader {
     buf: String,
     gpus: Vec<Gpu>,
     scanned: bool,
+    /// NVML, for the cards bound to `nvidia`.
+    library: LibraryState,
+    /// How NVML is opened: not at all for a source other than the live
+    /// system, since it reads the hardware rather than the source's files.
+    open: Opener,
+}
+
+/// The opener for a source that is not the live system: there is no
+/// library to read it with.
+fn no_library() -> Result<Box<dyn nvml::Library>, Unavailable> {
+    Err(Unavailable::NoLibrary(nvml::NVML))
 }
 
 impl GpuReader {
     /// A reader of `source`'s `sys/class/drm`, naming cards from its PCI ID
     /// database under `usr/share/` when they do not name themselves.
+    ///
+    /// The cards bound to `nvidia` are read through NVML, only for the live
+    /// system ([`Source::live`]); in any other source they report each
+    /// reading as [`Unavailable::NoLibrary`], as on a system without it.
     #[must_use]
     pub fn new(source: &Source) -> Self {
+        let open = if source.is_live() {
+            nvml::open_nvml
+        } else {
+            no_library
+        };
+        Self::with_opener(source, open)
+    }
+
+    /// A reader that opens its management library with `open`.
+    fn with_opener(source: &Source, open: Opener) -> Self {
         Self {
             dir: source.sys_path("class/drm"),
             source: source.clone(),
             buf: String::new(),
             gpus: Vec::new(),
             scanned: false,
+            library: LibraryState::default(),
+            open,
         }
     }
 
@@ -356,6 +458,7 @@ impl GpuReader {
     /// listed.
     pub fn rescan(&mut self) -> Result<(), ProbeError> {
         self.gpus.clear();
+        self.library.retry();
         let mut pci_ids = PciIds::new(&self.source);
         for name in sysfs::list_dir(&self.dir)? {
             if is_card(&name) {
@@ -367,24 +470,30 @@ impl GpuReader {
         Ok(())
     }
 
-    /// Reads every card now, in the order of their numbers.
+    /// Reads every card now, `at`, in the order of their numbers. Power
+    /// taken from an energy counter is the power over the time since the
+    /// last sample.
     ///
     /// # Errors
     ///
     /// The errors of [`rescan`](Self::rescan) on the first sample. A card
     /// attribute or sensor that cannot be read or parsed is
     /// [`Unavailable`]; the rest are read as usual.
-    pub fn sample(&mut self) -> Result<&[Gpu], ProbeError> {
+    pub fn sample(&mut self, at: Instant) -> Result<&[Gpu], ProbeError> {
         if !self.scanned {
             self.rescan()?;
         }
         for gpu in &mut self.gpus {
-            gpu.sample(&mut self.buf);
+            gpu.sample(at, &mut self.library, self.open, &mut self.buf);
         }
         Ok(&self.gpus)
     }
 }
 
 #[cfg(test)]
-#[path = "gpu_tests.rs"]
+#[path = "tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "drivers_tests.rs"]
+mod drivers_tests;

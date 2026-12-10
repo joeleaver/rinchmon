@@ -188,5 +188,5 @@ pub(crate) fn lookup(
 }
 
 #[cfg(test)]
-#[path = "gpu_name_tests.rs"]
+#[path = "name_tests.rs"]
 mod tests;

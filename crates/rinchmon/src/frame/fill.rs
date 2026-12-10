@@ -220,7 +220,7 @@ pub(super) fn gpus(into: &mut Items<GpuValues>, gpus: Result<&[Gpu], Unavailable
             let mut changed = match gpu.sensors() {
                 Ok(sensors) => {
                     values.sensors_why = None;
-                    values.power = gpu.power().map_or(Err(None), reading);
+                    values.power = optional(gpu.power());
                     temperatures(&mut values.temperatures, sensors)
                 }
                 Err(reason) => {

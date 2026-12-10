@@ -1,0 +1,7 @@
+#
+#	List of PCI ID's (excerpt for this fixture)
+#
+8086  Intel Corporation
+	46a6  Alder Lake-P GT2 [Iris Xe Graphics]
+10de  NVIDIA Corporation
+	25a0  GA107M [GeForce RTX 3050 Ti Mobile]
