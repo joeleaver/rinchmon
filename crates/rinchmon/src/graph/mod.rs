@@ -3,7 +3,7 @@
 //! [`Graph`] builds its elements once: an `<svg>` with its gridlines and one
 //! shape per series, a title, the scale's top, and each series' current
 //! value. A new sample changes only reactive attributes and text — the
-//! series' `points` and `d`, and the values written — never the elements, so
+//! series' `d`, and the values written — never the elements, so
 //! rinch restyles and repaints just those nodes.
 
 mod geometry;
@@ -17,8 +17,8 @@ use rinch::prelude::*;
 use crate::history::History;
 
 pub use geometry::{
-    VIEW_HEIGHT, line_peak, stack_band, stacked_peak, view_box, view_width, write_line_points,
-    write_stacked_area_path, write_stacked_top_points, x_of, y_of,
+    VIEW_HEIGHT, line_peak, stack_band, stacked_peak, view_box, view_width, write_line_path,
+    write_stacked_area_path, write_stacked_top_path, x_of, y_of,
 };
 pub use samples::{Samples, WidthMismatch};
 pub use scale::{Scale, Shown, Unit, nice_ceiling};
@@ -167,8 +167,8 @@ pub fn Graph(
     // The shapes are `for` loops over lists fixed here, never changed: rsx
     // inserts a loop's elements straight into the `<svg>`, where an embedded
     // `Vec<NodeHandle>` would come wrapped in an HTML `<div>` that SVG paint
-    // does not enter. The bands go under every line; only `points` and `d`
-    // are reactive.
+    // does not enter. The bands go under every line; only `d` is reactive.
+    // The lines are paths, not polylines, so a missing sample can break one.
     rsx! {
         div {
             class: "rinchmon-graph",
@@ -209,15 +209,16 @@ pub fn Graph(
                     }
                 }
                 for edge in edges.clone() {
-                    polyline {
+                    path {
                         key: edge.which,
                         class: "rinchmon-series",
                         fill: "none",
                         stroke: {edge.colour.css()},
                         stroke-width: "1.5",
                         stroke-linejoin: "round",
+                        stroke-linecap: "round",
                         vector-effect: "non-scaling-stroke",
-                        points: {move || Edge { samples, which: edge.which, top, kind }},
+                        d: {move || Edge { samples, which: edge.which, top, kind }},
                     }
                 }
             }
@@ -240,7 +241,7 @@ fn gridline_y(percent: u8) -> f64 {
     f64::from(percent) / 100.0 * VIEW_HEIGHT
 }
 
-/// A series' line as `points`, written when rinch reads the reactive
+/// A series' line as a path `d`, written when rinch reads the reactive
 /// attribute, so the samples are tracked and formatted in one pass.
 #[derive(Clone, Copy)]
 struct Edge {
@@ -263,8 +264,8 @@ impl fmt::Display for Edge {
                 return Ok(());
             }
             match self.kind {
-                GraphKind::Line => write_line_points(f, &series[self.which], top),
-                GraphKind::StackedArea => write_stacked_top_points(f, series, self.which, top),
+                GraphKind::Line => write_line_path(f, &series[self.which], top),
+                GraphKind::StackedArea => write_stacked_top_path(f, series, self.which, top),
             }
         })
     }

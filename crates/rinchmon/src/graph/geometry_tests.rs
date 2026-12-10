@@ -1,6 +1,6 @@
 use super::{
-    VIEW_HEIGHT, line_peak, stack_band, stacked_peak, view_box, view_width, write_line_points,
-    write_stacked_area_path, write_stacked_top_points, x_of, y_of,
+    VIEW_HEIGHT, line_peak, stack_band, stacked_peak, view_box, view_width, write_line_path,
+    write_stacked_area_path, write_stacked_top_path, x_of, y_of,
 };
 use crate::history::History;
 
@@ -46,25 +46,56 @@ fn values_outside_the_scale_are_clamped_to_it() {
     assert_eq!(y_of(10.0, 0.0), VIEW_HEIGHT);
 }
 
+/// A line's path.
+fn line(capacity: usize, samples: &[f64], top: f64) -> String {
+    let mut d = String::new();
+    write_line_path(&mut d, &history(capacity, samples), top).unwrap();
+    d
+}
+
 #[test]
 fn a_line_is_one_point_per_sample_oldest_first() {
-    let mut points = String::new();
-    write_line_points(&mut points, &history(4, &[0.0, 50.0, 100.0]), 100.0).unwrap();
-    assert_eq!(points, "1,100.00 2,50.00 3,0.00 ");
+    assert_eq!(
+        line(4, &[0.0, 50.0, 100.0], 100.0),
+        "M1,100.00 L2,50.00 L3,0.00 "
+    );
 }
 
 #[test]
 fn a_line_follows_the_ring_around() {
-    let mut points = String::new();
-    write_line_points(&mut points, &history(3, &[10.0, 20.0, 30.0, 40.0]), 40.0).unwrap();
-    assert_eq!(points, "0,50.00 1,25.00 2,0.00 ");
+    assert_eq!(
+        line(3, &[10.0, 20.0, 30.0, 40.0], 40.0),
+        "M0,50.00 L1,25.00 L2,0.00 "
+    );
 }
 
 #[test]
-fn an_empty_line_has_no_points() {
-    let mut points = String::new();
-    write_line_points(&mut points, &history(4, &[]), 1.0).unwrap();
-    assert_eq!(points, "");
+fn an_empty_line_has_no_path() {
+    assert_eq!(line(4, &[], 1.0), "");
+}
+
+#[test]
+fn a_missing_sample_breaks_a_line() {
+    let nan = f64::NAN;
+    assert_eq!(
+        line(5, &[10.0, 20.0, nan, 30.0, 40.0], 40.0),
+        "M0,75.00 L1,50.00 M3,25.00 L4,0.00 "
+    );
+    // Not drawn at 0, whatever kind of not finite it is.
+    assert_eq!(
+        line(3, &[f64::INFINITY, 40.0, f64::NEG_INFINITY], 40.0),
+        "M1,0.00 L1,0.00 "
+    );
+    assert_eq!(line(3, &[nan, nan], 1.0), "");
+}
+
+#[test]
+fn a_lone_sample_between_gaps_is_a_dot() {
+    let nan = f64::NAN;
+    assert_eq!(
+        line(4, &[nan, 20.0, nan, 40.0], 40.0),
+        "M1,50.00 L1,50.00 M3,0.00 L3,0.00 "
+    );
 }
 
 #[test]
@@ -74,46 +105,82 @@ fn bands_stack_in_series_order() {
         history(3, &[10.0, 20.0]),
         history(3, &[5.0, 5.0]),
     ];
-    assert_eq!(stack_band(&series, 0, 0), (0.0, 1.0));
-    assert_eq!(stack_band(&series, 1, 0), (1.0, 11.0));
-    assert_eq!(stack_band(&series, 2, 1), (22.0, 27.0));
+    assert_eq!(stack_band(&series, 0, 0), Some((0.0, 1.0)));
+    assert_eq!(stack_band(&series, 1, 0), Some((1.0, 11.0)));
+    assert_eq!(stack_band(&series, 2, 1), Some((22.0, 27.0)));
+    assert_eq!(stack_band(&series, 0, 2), None);
 }
 
 #[test]
-fn a_band_counts_unusable_values_as_nothing() {
-    let series = [
-        history(2, &[f64::NAN]),
-        history(2, &[-4.0]),
-        history(2, &[3.0]),
-    ];
-    assert_eq!(stack_band(&series, 2, 0), (0.0, 3.0));
+fn a_band_counts_values_below_zero_as_nothing() {
+    let series = [history(2, &[-4.0]), history(2, &[3.0])];
+    assert_eq!(stack_band(&series, 1, 0), Some((0.0, 3.0)));
+}
+
+#[test]
+fn a_missing_sample_is_a_gap_in_its_band_and_those_above() {
+    let nan = f64::NAN;
+    let series = [history(2, &[1.0]), history(2, &[nan]), history(2, &[3.0])];
+    assert_eq!(stack_band(&series, 0, 0), Some((0.0, 1.0)));
+    assert_eq!(stack_band(&series, 1, 0), None);
+    assert_eq!(stack_band(&series, 2, 0), None);
+}
+
+/// A stacked band's area path.
+fn area(series: &[History<f64>], which: usize, top: f64) -> String {
+    let mut d = String::new();
+    write_stacked_area_path(&mut d, series, which, top).unwrap();
+    d
 }
 
 #[test]
 fn a_stacked_band_is_closed_along_its_top_then_its_bottom() {
     let series = [history(2, &[25.0, 50.0]), history(2, &[25.0, 50.0])];
-    let mut bottom = String::new();
-    write_stacked_area_path(&mut bottom, &series, 0, 100.0).unwrap();
-    assert_eq!(bottom, "M0,75.00 L1,50.00 L1,100.00 L0,100.00 Z");
-    let mut upper = String::new();
-    write_stacked_area_path(&mut upper, &series, 1, 100.0).unwrap();
-    assert_eq!(upper, "M0,50.00 L1,0.00 L1,50.00 L0,75.00 Z");
+    assert_eq!(
+        area(&series, 0, 100.0),
+        "M0,75.00 L1,50.00 L1,100.00 L0,100.00 Z"
+    );
+    assert_eq!(
+        area(&series, 1, 100.0),
+        "M0,50.00 L1,0.00 L1,50.00 L0,75.00 Z"
+    );
+}
+
+#[test]
+fn a_stacked_band_is_one_closed_shape_per_run() {
+    let nan = f64::NAN;
+    let series = [
+        history(5, &[10.0, 10.0, 10.0, 10.0, 10.0]),
+        history(5, &[10.0, 10.0, nan, 10.0, nan]),
+    ];
+    assert_eq!(
+        area(&series, 1, 40.0),
+        "M0,50.00 L1,50.00 L1,75.00 L0,75.00 ZM3,50.00 L3,75.00 Z"
+    );
+    // The band under the gap is whole.
+    assert_eq!(
+        area(&series, 0, 40.0),
+        "M0,75.00 L1,75.00 L2,75.00 L3,75.00 L4,75.00 \
+         L4,100.00 L3,100.00 L2,100.00 L1,100.00 L0,100.00 Z"
+    );
 }
 
 #[test]
 fn a_stacked_line_traces_its_bands_top() {
-    let series = [history(3, &[25.0, 50.0]), history(3, &[25.0, 50.0])];
-    let mut points = String::new();
-    write_stacked_top_points(&mut points, &series, 1, 100.0).unwrap();
-    assert_eq!(points, "1,50.00 2,0.00 ");
+    let nan = f64::NAN;
+    let series = [
+        history(4, &[25.0, 50.0, 25.0]),
+        history(4, &[25.0, 50.0, nan]),
+    ];
+    let mut d = String::new();
+    write_stacked_top_path(&mut d, &series, 1, 100.0).unwrap();
+    assert_eq!(d, "M1,50.00 L2,0.00 ");
 }
 
 #[test]
 fn an_empty_stack_has_no_path() {
     let series = [history(3, &[]), history(3, &[])];
-    let mut path = String::new();
-    write_stacked_area_path(&mut path, &series, 1, 1.0).unwrap();
-    assert_eq!(path, "");
+    assert_eq!(area(&series, 1, 1.0), "");
 }
 
 #[test]
@@ -128,4 +195,24 @@ fn a_stacked_graph_peaks_at_its_largest_total() {
     let series = [history(3, &[1.0, 9.0, 2.0]), history(3, &[8.0, 1.0, 3.0])];
     assert_eq!(stacked_peak(&series), 10.0);
     assert_eq!(stacked_peak(&[]), 0.0);
+}
+
+#[test]
+fn a_stacked_graph_peaks_below_its_gaps() {
+    let nan = f64::NAN;
+    let series = [history(3, &[4.0, 6.0]), history(3, &[nan, 1.0])];
+    // 4 at the first sample, where the upper band is a gap; 7 at the second.
+    assert_eq!(stacked_peak(&series), 7.0);
+    let series = [history(3, &[50.0, 6.0]), history(3, &[nan, 1.0])];
+    assert_eq!(stacked_peak(&series), 50.0);
+    // A gap low in the stack hides every band above it, however high.
+    let series = [history(3, &[nan, 1.0]), history(3, &[50.0, 2.0])];
+    assert_eq!(stacked_peak(&series), 3.0);
+}
+
+#[test]
+fn a_band_of_one_sample_has_no_area() {
+    let nan = f64::NAN;
+    let series = [history(3, &[nan, 40.0, nan])];
+    assert_eq!(area(&series, 0, 40.0), "M1,0.00 L1,100.00 Z");
 }

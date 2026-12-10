@@ -13,9 +13,9 @@ fn mount() -> TestApp {
         .mount()
 }
 
-/// The number of points in a `points` attribute.
-fn point_count(points: &str) -> usize {
-    points.split_whitespace().count()
+/// The number of points in a line's path `d` of a single run (no gaps).
+fn point_count(d: &str) -> usize {
+    d.split_whitespace().count()
 }
 
 /// The nodes' ids, to tell whether two queries found the same elements.
@@ -29,6 +29,7 @@ fn the_window_is_rinchmon() {
     let props = app.window_props();
     assert_eq!(props.title, TITLE);
     assert_eq!(props.app_id.as_deref(), Some(APP_ID));
+    assert_eq!(APP_ID, "io.github.joeleaver.rinchmon");
     assert!(app.is_visible());
 }
 
@@ -63,19 +64,19 @@ fn the_window_renders_its_graphs() {
     // wrapper, so a shape put in one would not be drawn.
     assert!(app.query_all("svg div").is_empty());
     assert_eq!(app.query_all("svg > line.rinchmon-gridline").len(), 3 * 3);
-    assert_eq!(app.query_all("svg > polyline").len(), 4 + 3 + 2);
-    assert_eq!(app.query_all("svg > path").len(), 3);
+    assert_eq!(app.query_all("svg > path.rinchmon-series").len(), 4 + 3 + 2);
+    assert_eq!(app.query_all("svg > path.rinchmon-band").len(), 3);
 
     // Four CPU lines, three memory bands with their edges, two network lines,
     // each with half a history of samples.
     assert_eq!(app.query_all(".rinchmon-series").len(), 4 + 3 + 2);
-    let lines = app.query_all("polyline");
-    assert_eq!(lines.len(), 4 + 3 + 2);
+    let lines = app.query_all(".rinchmon-series");
     for line in &lines {
-        let points = app.attribute(line, "points").unwrap_or_default();
-        assert_eq!(point_count(&points), HISTORY_CAPACITY / 2, "{points}");
+        let d = app.attribute(line, "d").unwrap_or_default();
+        assert!(d.starts_with('M') && !d[1..].contains('M'), "{d}");
+        assert_eq!(point_count(&d), HISTORY_CAPACITY / 2, "{d}");
     }
-    let bands = app.query_all("path");
+    let bands = app.query_all(".rinchmon-band");
     assert_eq!(bands.len(), 3);
     for band in &bands {
         let d = app.attribute(band, "d").unwrap_or_default();
@@ -106,12 +107,9 @@ fn the_window_renders_its_graphs() {
 #[test]
 fn a_sample_changes_attributes_not_elements() {
     let mut app = mount();
-    let lines = app.query_all("polyline");
-    let bands = app.query_all("path");
-    let before: Vec<Option<String>> = lines
-        .iter()
-        .map(|line| app.attribute(line, "points"))
-        .collect();
+    let lines = app.query_all(".rinchmon-series");
+    let bands = app.query_all(".rinchmon-band");
+    let before: Vec<Option<String>> = lines.iter().map(|line| app.attribute(line, "d")).collect();
     let bands_before: Vec<Option<String>> =
         bands.iter().map(|band| app.attribute(band, "d")).collect();
     let values_before: Vec<String> = app
@@ -126,11 +124,11 @@ fn a_sample_changes_attributes_not_elements() {
     )));
 
     // The same elements, each holding one more sample.
-    assert_eq!(ids(&app.query_all("polyline")), ids(&lines));
-    assert_eq!(ids(&app.query_all("path")), ids(&bands));
+    assert_eq!(ids(&app.query_all(".rinchmon-series")), ids(&lines));
+    assert_eq!(ids(&app.query_all(".rinchmon-band")), ids(&bands));
     assert_eq!(app.query_all("*").len(), element_count);
     for (line, before) in lines.iter().zip(&before) {
-        let after = app.attribute(line, "points").unwrap_or_default();
+        let after = app.attribute(line, "d").unwrap_or_default();
         assert_ne!(Some(&after), before.as_ref());
         assert_eq!(point_count(&after), HISTORY_CAPACITY / 2 + 1);
     }
