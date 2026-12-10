@@ -72,6 +72,12 @@ pub enum Unavailable {
     /// can tell this from a passing failure, so only such a reader says it.
     #[error("not provided by this kernel")]
     NotProvided,
+    /// It is read through a vendor's library, which is not installed or
+    /// could not be loaded: NVIDIA's proprietary driver reports its GPUs
+    /// only through NVML (`libnvidia-ml.so.1`), part of the driver's
+    /// user-space package.
+    #[error("needs the {0} library")]
+    NoLibrary(&'static str),
 }
 
 impl Unavailable {

@@ -280,3 +280,38 @@ fn waiting_a_kernel_never_provides_is_said_to_be_permanent() {
     let waiting = collectors.take(start, false).waiting.unwrap_err();
     assert!(!waiting.is_permanent(), "{waiting:?}");
 }
+
+#[test]
+fn a_gpus_hwmon_chip_is_left_to_the_gpu_reader() {
+    // Reading amdgpu's chip takes the card's runtime-PM reference: the
+    // sensors reader, every 5 s, would keep a card with a 10 s delay
+    // awake. The GPU reader reads it at the card's pace.
+    let (dir, source) = crate::test_support::copy_fixture("desktop-32-threads");
+    let power = "sys/class/drm/card0/device/power";
+    write(&dir, &format!("{power}/control"), "auto\n");
+    write(&dir, &format!("{power}/autosuspend_delay_ms"), "10000\n");
+    write(&dir, &format!("{power}/runtime_status"), "active\n");
+    let mut collectors = Collectors::new(&source);
+    let start = Instant::now();
+    for second in [0, 5, 10] {
+        let sample = collectors.take(start + Duration::from_secs(second), true);
+        let gpus = sample.gpus.unwrap();
+        let chip = gpus[0].hwmon_chip().unwrap().to_owned();
+        assert!(
+            gpus[0]
+                .sensors()
+                .unwrap()
+                .iter()
+                .all(|s| s.value().is_some())
+        );
+        let chips = sample.sensors.unwrap().unwrap();
+        let left = chips.iter().find(|c| c.id() == chip).unwrap();
+        assert!(left.sensors().unwrap().iter().all(|s| s.value().is_none()));
+        let others = chips.iter().filter(|c| c.name() == Some(Ok("k10temp")));
+        assert!(
+            others
+                .flat_map(|c| c.sensors().unwrap())
+                .all(|s| s.value().is_some())
+        );
+    }
+}

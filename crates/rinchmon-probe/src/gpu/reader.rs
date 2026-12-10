@@ -1,0 +1,201 @@
+//! [`GpuReader`]: finds the cards and reads them all on each sample,
+//! taking the busy share of a card whose driver gives none from its DRM
+//! clients.
+
+use std::path::PathBuf;
+use std::time::Instant;
+
+use super::clients::{Clients, Want};
+use super::name::PciIds;
+use super::nvml::{self, LibraryState, Opener};
+use super::{Gpu, is_card};
+use crate::error::{ProbeError, Unavailable};
+use crate::source::Source;
+use crate::sysfs;
+
+/// Reads every GPU on each [`sample`](Self::sample).
+///
+/// The cards and their hwmon chips are found on the first sample and kept:
+/// a steady sample reads only the value files, into one reused buffer, and
+/// allocates nothing. Call [`rescan`](Self::rescan) to find them again after
+/// a card is added or its driver reloaded.
+#[derive(Debug)]
+pub struct GpuReader {
+    dir: PathBuf,
+    /// The source, for its PCI ID database, read again on each rescan.
+    source: Source,
+    buf: String,
+    gpus: Vec<Gpu>,
+    scanned: bool,
+    /// NVML, for the cards bound to `nvidia`.
+    library: LibraryState,
+    /// How NVML is opened: not at all for a source other than the live
+    /// system, since it reads the hardware rather than the source's files.
+    open: Opener,
+    /// The cards' DRM clients, for the busy share of a card whose driver
+    /// gives none.
+    clients: Clients,
+    /// What this sample does with each card's clients.
+    wants: Vec<Want>,
+    /// The `power/runtime_status` of each card read through NVML, read
+    /// again just before it is opened.
+    served: Vec<PathBuf>,
+    /// The buffer those are read into.
+    check_buf: String,
+}
+
+/// The opener for a source that is not the live system: there is no
+/// library to read it with.
+fn no_library() -> Result<Box<dyn nvml::Library>, Unavailable> {
+    Err(Unavailable::NoLibrary(nvml::NVML))
+}
+
+impl GpuReader {
+    /// A reader of `source`'s `sys/class/drm`, naming cards from its PCI ID
+    /// database under `usr/share/` when they do not name themselves.
+    ///
+    /// The cards bound to `nvidia` are read through NVML, only for the live
+    /// system ([`Source::live`]); in any other source they report each
+    /// reading as [`Unavailable::NoLibrary`], as on a system without it.
+    #[must_use]
+    pub fn new(source: &Source) -> Self {
+        let open = if source.is_live() {
+            nvml::open_nvml
+        } else {
+            no_library
+        };
+        Self::with_opener(source, open)
+    }
+
+    /// A reader that opens its management library with `open`.
+    pub(super) fn with_opener(source: &Source, open: Opener) -> Self {
+        Self {
+            dir: source.sys_path("class/drm"),
+            source: source.clone(),
+            buf: String::new(),
+            gpus: Vec::new(),
+            scanned: false,
+            library: LibraryState::default(),
+            open,
+            clients: Clients::new(source),
+            wants: Vec::new(),
+            served: Vec::new(),
+            check_buf: String::new(),
+        }
+    }
+
+    /// Finds the cards again; the next sample reads them.
+    ///
+    /// A card whose files cannot be read is kept, those of its readings
+    /// [`Unavailable`].
+    ///
+    /// # Errors
+    ///
+    /// [`ProbeError::Read`] when the class directory exists but cannot be
+    /// listed.
+    pub fn rescan(&mut self) -> Result<(), ProbeError> {
+        self.gpus.clear();
+        let mut pci_ids = PciIds::new(&self.source);
+        for name in sysfs::list_dir(&self.dir)? {
+            if is_card(&name) {
+                let card_dir = self.dir.join(&name);
+                self.gpus.push(Gpu::discover(name, &card_dir, &mut pci_ids));
+            }
+        }
+        self.clients.reset(self.gpus.len());
+        self.served.clear();
+        for gpu in self.gpus.iter().filter(|gpu| gpu.has_library()) {
+            self.served.push(gpu.runtime_status().to_path_buf());
+        }
+        self.scanned = true;
+        Ok(())
+    }
+
+    /// Reads every card now, `at`, in the order of their numbers. Power
+    /// taken from an energy counter is the power over the time since it
+    /// was last read.
+    ///
+    /// Nothing is read that would keep a card awake (`gpu/pace.rs`): a
+    /// card under runtime PM has its values held between reads made no
+    /// more often than its autosuspend delay allows
+    /// ([`Gpu::read_every`]), and NVML is open only while every card bound
+    /// to `nvidia` is awake, and kept open after a read only while none of
+    /// them can runtime suspend.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`rescan`](Self::rescan) on the first sample. A card
+    /// attribute or sensor that cannot be read or parsed is
+    /// [`Unavailable`]; the rest are read as usual.
+    pub fn sample(&mut self, at: Instant) -> Result<&[Gpu], ProbeError> {
+        if !self.scanned {
+            self.rescan()?;
+        }
+        self.check(at);
+        self.read(at);
+        Ok(&self.gpus)
+    }
+
+    /// Reads, `at`, which cards sleep and their runtime-PM policies.
+    pub(super) fn check(&mut self, at: Instant) {
+        for gpu in &mut self.gpus {
+            gpu.check(at, &mut self.buf);
+        }
+    }
+
+    /// Reads, `at`, what each card's sleep and pace allow.
+    pub(super) fn read(&mut self, at: Instant) {
+        let served = || self.gpus.iter().filter(|gpu| gpu.has_library());
+        let checked = served().all(Gpu::may_open_library);
+        let may_hold = served().all(Gpu::may_hold_library);
+        let library_every = if may_hold {
+            None
+        } else {
+            served().filter_map(Gpu::pace_every).max()
+        };
+        for gpu in self.gpus.iter_mut().filter(|gpu| gpu.has_library()) {
+            gpu.set_library_every(library_every);
+        }
+        let (paths, buf) = (&self.served, &mut self.check_buf);
+        let mut may_open = || {
+            checked
+                && paths
+                    .iter()
+                    .all(|path| sysfs::is_suspended(path, buf) == Ok(false))
+        };
+        self.wants.clear();
+        for gpu in &mut self.gpus {
+            gpu.read(
+                at,
+                &mut self.library,
+                self.open,
+                &mut may_open,
+                &mut self.buf,
+            );
+            self.wants.push(gpu.clients_want());
+        }
+        if !may_hold && self.library.is_open() {
+            self.library.close();
+            for gpu in &mut self.gpus {
+                gpu.library_closed();
+            }
+        }
+        let gpus = &self.gpus;
+        self.clients.sample(at, &self.wants, |node| {
+            gpus.iter()
+                .position(|gpu| gpu.nodes.iter().any(|n| n == node))
+        });
+        for (index, gpu) in self.gpus.iter_mut().enumerate() {
+            if self.wants[index] == Want::Read {
+                gpu.set_client_busy(self.clients.busy(index));
+            }
+            gpu.finish(at, self.wants[index]);
+        }
+    }
+
+    /// Whether its library is open.
+    #[cfg(test)]
+    pub(super) fn library_is_open(&self) -> bool {
+        self.library.is_open()
+    }
+}

@@ -113,6 +113,12 @@ pub struct NetValues {
 pub struct GpuValues {
     /// How busy it is, in percent.
     pub busy: Reading,
+    /// Whether `busy` was taken from this user's processes' GPU time
+    /// ([`BusySource::Clients`](rinchmon_probe::gpu::BusySource::Clients)),
+    /// which leaves out other users' work.
+    pub busy_of_clients: bool,
+    /// Its core clock, in hertz.
+    pub clock: Reading,
     /// Its VRAM in use and its size, in bytes.
     pub vram: Result<(u64, u64), Option<Unavailable>>,
     /// The power it draws, in watts.
@@ -126,6 +132,16 @@ pub struct GpuValues {
     pub sensors_why: Option<Unavailable>,
     /// Whether it was runtime suspended, and so not read.
     pub asleep: bool,
+    /// How often, in seconds, its values other than `busy` are read while
+    /// it is awake, when not every sample: reading them more often would
+    /// keep it from runtime suspending.
+    pub read_every: Option<u32>,
+    /// How often, in seconds, `busy` is read while it is awake, when not
+    /// every sample.
+    pub busy_read_every: Option<u32>,
+    /// How long ago, in whole seconds, its values were read, when they are
+    /// held from an earlier sample.
+    pub age: Option<u32>,
 }
 
 impl Clone for GpuValues {
@@ -138,12 +154,17 @@ impl Clone for GpuValues {
     /// Copies into the buffers `self` already has.
     fn clone_from(&mut self, source: &Self) {
         self.busy = source.busy;
+        self.busy_of_clients = source.busy_of_clients;
+        self.clock = source.clock;
         self.vram = source.vram;
         self.power = source.power;
         self.power_limit = source.power_limit;
         self.temperatures.clone_from(&source.temperatures);
         self.sensors_why = source.sensors_why;
         self.asleep = source.asleep;
+        self.read_every = source.read_every;
+        self.busy_read_every = source.busy_read_every;
+        self.age = source.age;
     }
 }
 
@@ -151,12 +172,17 @@ impl Default for GpuValues {
     fn default() -> Self {
         Self {
             busy: Err(None),
+            busy_of_clients: false,
+            clock: Err(None),
             vram: Err(None),
             power: Err(None),
             power_limit: Err(None),
             temperatures: Vec::new(),
             sensors_why: None,
             asleep: false,
+            read_every: None,
+            busy_read_every: None,
+            age: None,
         }
     }
 }
@@ -280,7 +306,7 @@ impl Frame {
         self.pressure = fill::pressure(sample.pressure);
         fill::disks(&mut self.disks, sample);
         fill::interfaces(&mut self.interfaces, sample);
-        fill::gpus(&mut self.gpus, sample.gpus);
+        fill::gpus(&mut self.gpus, sample.gpus, sample.taken);
         self.online = system::online(sample);
         self.waiting = system::waiting(sample);
         system::host(&mut self.host, sample);

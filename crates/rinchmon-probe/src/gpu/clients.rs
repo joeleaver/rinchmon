@@ -1,0 +1,412 @@
+//! How busy a GPU is, from the engine time of its DRM clients: each open
+//! DRM file reports, in its `/proc/<pid>/fdinfo/<fd>`, the time its work
+//! ran on each engine (`Documentation/gpu/drm-usage-stats.rst`). This is
+//! how a driver that writes no busy share of its own (i915, xe, and the
+//! drivers of ARM GPUs: panfrost, msm, v3d, etc.) can still say how busy
+//! it is, with no privilege.
+//!
+//! It covers only the clients this user may see: a process's `fdinfo` can
+//! be read by its owner (and root). Work by other users' processes (a
+//! display server run as root, another user's session) is not counted, so
+//! the figure is a lower bound, and is reported as
+//! [`BusySource::Clients`](super::BusySource::Clients).
+//!
+//! The keys read are described in `gpu/fdinfo.rs`.
+//!
+//! A card's busy share is its busiest class's: the sum over its clients of
+//! each one's share of the time since the last sample, divided by the
+//! class's engines. No table of class names is kept: every class counts.
+//!
+//! Finding which descriptors are DRM files means reading every link in
+//! every process's `fd/`, so that is done every [`SCAN_EVERY`], and a new
+//! client is counted from the scan after it starts; each sample between
+//! reads only the `fdinfo` of the clients already found.
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use super::fdinfo::{Usage, parse_fdinfo, share};
+use crate::process::listing::Lister;
+use crate::source::Source;
+
+/// How often every process's descriptors are looked through for DRM files.
+pub(crate) const SCAN_EVERY: Duration = Duration::from_secs(10);
+
+/// One open DRM file, and its last two reads.
+#[derive(Debug)]
+struct Client {
+    pid: u32,
+    fd: u32,
+    /// Which card, by its place in the reader's list.
+    card: usize,
+    fdinfo: PathBuf,
+    /// The last two reads, and when each was taken: the one at `latest`
+    /// is the last. A new read replaces the older, so reads allocate
+    /// nothing once its classes are known.
+    reads: [(Option<Instant>, Usage); 2],
+    latest: usize,
+    /// Whether the last scan found it.
+    found: bool,
+}
+
+impl Client {
+    /// Forgets both reads: the next has nothing to be taken against.
+    fn forget(&mut self) {
+        for read in &mut self.reads {
+            read.0 = None;
+        }
+    }
+
+    /// Reads `text`, its `fdinfo` at `at`, in place of the older read.
+    /// When there is no read before it, the other place is given the same
+    /// classes, so that neither allocates once the client is known.
+    fn read(&mut self, at: Instant, text: &str) {
+        self.latest = 1 - self.latest;
+        let [first, second] = &mut self.reads;
+        let (read, other) = if self.latest == 0 {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        read.0 = Some(at);
+        parse_fdinfo(text, &mut read.1);
+        if other.0.is_none() {
+            other.1.clone_from(&read.1);
+        }
+    }
+
+    /// The last read, and the one before it with when each was taken, once
+    /// there are two.
+    fn last_two(&self) -> (&Usage, Option<(Instant, &Usage, Instant)>) {
+        let (at, now) = &self.reads[self.latest];
+        let (then, before) = &self.reads[1 - self.latest];
+        let pair = match (then, at) {
+            (Some(then), Some(at)) => Some((*then, before, *at)),
+            _ => None,
+        };
+        (now, pair)
+    }
+}
+
+/// One class's share on one card in a sample, summed over its clients.
+#[derive(Debug, Clone)]
+struct ClassShare {
+    class: String,
+    capacity: u32,
+    share: f64,
+}
+
+/// The DRM clients of every card, and the cards' busy shares from them.
+#[derive(Debug)]
+pub(crate) struct Clients {
+    proc_dir: PathBuf,
+    lister: Lister,
+    pids: Vec<u32>,
+    fds: Vec<u32>,
+    path: String,
+    buf: String,
+    files: Vec<Client>,
+    next_scan: Option<Instant>,
+    /// The clients counted in this sample, by card and id.
+    counted: Vec<(usize, u64)>,
+    /// Each card's class shares in this sample.
+    shares: Vec<Vec<ClassShare>>,
+    /// Each card's state.
+    cards: Vec<Card>,
+}
+
+/// What a sample does with one card's clients.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Want {
+    /// Leave them alone and forget their reads: the card is asleep, or
+    /// gives its own busy share.
+    Skip,
+    /// Leave them alone and keep their last reads: a read is not due yet
+    /// (reading them takes the card's runtime-PM reference, see
+    /// `gpu/pace.rs`). The next read's share spans the time since.
+    Hold,
+    /// Read them.
+    Read,
+}
+
+/// How long a card whose clients wrote no usage at a scan is left before
+/// its clients are looked for and read again. A driver that writes none
+/// (nouveau) costs a scan only this often; one whose clients start to
+/// write some (panthor once profiling is switched on, a card's first
+/// client) is found within it.
+pub(crate) const SILENT_FOR: Duration = Duration::from_secs(60);
+
+/// What is known of one card's clients.
+#[derive(Debug, Clone, Copy, Default)]
+struct Card {
+    /// Whether one of its clients has ever written engine usage, which
+    /// says its driver writes it.
+    writes: bool,
+    /// Until when its clients are left alone, when none wrote usage at
+    /// the last scan and none ever has.
+    silent_until: Option<Instant>,
+    /// Whether a share was taken in its last sample read: one of its
+    /// clients had two reads to take it between.
+    paired: bool,
+    /// What this sample does with its clients.
+    now: Now,
+}
+
+/// What a sample does with one card's clients.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Now {
+    /// Leaves them alone.
+    #[default]
+    Unread,
+    /// Reads them; none has written usage yet.
+    Reading,
+    /// Reads them; one has written usage.
+    Wrote,
+}
+
+impl Clients {
+    pub(crate) fn new(source: &Source) -> Self {
+        Self {
+            proc_dir: source.proc_path(""),
+            lister: Lister::new(),
+            pids: Vec::new(),
+            fds: Vec::new(),
+            path: String::new(),
+            buf: String::new(),
+            files: Vec::new(),
+            next_scan: None,
+            counted: Vec::new(),
+            shares: Vec::new(),
+            cards: Vec::new(),
+        }
+    }
+
+    /// Forgets every client and card: the cards were found again.
+    pub(crate) fn reset(&mut self, cards: usize) {
+        self.files.clear();
+        self.next_scan = None;
+        self.shares.clear();
+        self.shares.resize(cards, Vec::new());
+        self.cards.clear();
+        self.cards.resize(cards, Card::default());
+    }
+
+    /// Reads the clients of the cards whose `wants` say to, `at`, looking
+    /// through every process's descriptors first when a scan is due.
+    /// `card_of` names the card of a DRM device node (`renderD128`,
+    /// `card0`). A card that is not read has its clients left alone:
+    /// reading them can wake it, or keep it awake. So has a card whose
+    /// clients wrote no usage at the last scan, for [`SILENT_FOR`].
+    pub(crate) fn sample(
+        &mut self,
+        at: Instant,
+        wants: &[Want],
+        card_of: impl Fn(&str) -> Option<usize>,
+    ) {
+        let mut any = false;
+        for (index, card) in self.cards.iter_mut().enumerate() {
+            let want = wants.get(index).copied().unwrap_or(Want::Skip);
+            let silent = card.silent_until.is_some_and(|until| at < until);
+            card.now = if want == Want::Read && !silent {
+                Now::Reading
+            } else {
+                Now::Unread
+            };
+            any |= card.now != Now::Unread;
+        }
+        if !any {
+            // No card's clients are read: none are looked for.
+            for client in &mut self.files {
+                if wants.get(client.card).copied().unwrap_or(Want::Skip) == Want::Skip {
+                    client.forget();
+                }
+            }
+            return;
+        }
+        let scanned = self.next_scan.is_none_or(|due| at >= due);
+        if scanned {
+            self.scan(&card_of);
+            self.next_scan = Some(at + SCAN_EVERY);
+        }
+        self.counted.clear();
+        for (shares, card) in self.shares.iter_mut().zip(&mut self.cards) {
+            if card.now != Now::Unread {
+                card.paired = false;
+                for class in shares.iter_mut() {
+                    class.share = 0.0;
+                }
+            }
+        }
+        let mut index = 0;
+        while index < self.files.len() {
+            let client = &mut self.files[index];
+            let card = client.card;
+            if self.cards[card].now == Now::Unread {
+                if wants.get(card).copied().unwrap_or(Want::Skip) == Want::Skip {
+                    client.forget();
+                }
+                index += 1;
+                continue;
+            }
+            if Source::read_raw(&client.fdinfo, &mut self.buf).is_err() {
+                // The process ended, or closed the file.
+                self.files.remove(index);
+                continue;
+            }
+            client.read(at, &self.buf);
+            let (now, pair) = client.last_two();
+            let state = &mut self.cards[card];
+            if !now.engines.is_empty() {
+                state.now = Now::Wrote;
+            }
+            add_classes(&mut self.shares[card], now);
+            let id = now.client_id;
+            let counted = id.is_some_and(|id| self.counted.contains(&(card, id)));
+            // A descriptor reused for another client is a new client.
+            if let (Some((then, before, at)), false) = (pair, counted)
+                && before.client_id == id
+                && add_shares(&mut self.shares[card], before, then, now, at)
+            {
+                state.paired = true;
+                // Counted once it gave a share: a twin descriptor with no
+                // earlier read does not hide one that has one.
+                if let Some(id) = id {
+                    self.counted.push((card, id));
+                }
+            }
+            index += 1;
+        }
+        for card in &mut self.cards {
+            if card.now == Now::Unread {
+                continue;
+            }
+            card.writes |= card.now == Now::Wrote;
+            // Silent only from a whole scan's reads: some clients of a
+            // driver that writes usage may write none (amdgpu leaves out
+            // engines a client never used).
+            card.silent_until = (scanned && !card.writes).then(|| at + SILENT_FOR);
+        }
+    }
+
+    /// The busy share of card `card` from its clients' last two reads: its
+    /// busiest class's, from 0 to 1. `None` until its driver is known to
+    /// write usage keys, since one that writes none says nothing of how
+    /// busy it is, and when its last sample read had no two reads to take
+    /// a share between (the first, or the first after it woke).
+    pub(crate) fn busy(&self, card: usize) -> Option<f32> {
+        let state = self.cards.get(card)?;
+        if !state.writes || !state.paired {
+            return None;
+        }
+        let busiest = self.shares[card]
+            .iter()
+            .map(|class| class.share / f64::from(class.capacity))
+            .fold(0.0, f64::max);
+        #[expect(clippy::cast_possible_truncation, reason = "a share from 0 to 1")]
+        let busy = busiest.clamp(0.0, 1.0) as f32;
+        Some(busy)
+    }
+
+    /// Looks through every process's descriptors for DRM device nodes.
+    /// Processes and descriptors that cannot be read (another user's, or
+    /// gone) are skipped.
+    fn scan(&mut self, card_of: &impl Fn(&str) -> Option<usize>) {
+        for client in &mut self.files {
+            client.found = false;
+        }
+        if self.lister.numbers(&self.proc_dir, &mut self.pids).is_err() {
+            self.files.clear();
+            return;
+        }
+        for &pid in &self.pids {
+            self.path.clear();
+            let _ = write!(self.path, "{}/{pid}/fd", self.proc_dir.display());
+            if self
+                .lister
+                .numbers(Path::new(&self.path), &mut self.fds)
+                .is_err()
+            {
+                continue;
+            }
+            for &fd in &self.fds {
+                self.path.clear();
+                let _ = write!(self.path, "{}/{pid}/fd/{fd}", self.proc_dir.display());
+                let Ok(target) = self.lister.read_link(Path::new(&self.path)) else {
+                    continue;
+                };
+                let Some(node) = target
+                    .strip_prefix(b"/dev/dri/")
+                    .and_then(|node| std::str::from_utf8(node).ok())
+                else {
+                    continue;
+                };
+                let Some(card) = card_of(node) else {
+                    continue;
+                };
+                match self.files.iter_mut().find(|c| c.pid == pid && c.fd == fd) {
+                    Some(client) if client.card == card => client.found = true,
+                    Some(client) => {
+                        client.card = card;
+                        client.forget();
+                        client.found = true;
+                    }
+                    None => self.files.push(Client {
+                        pid,
+                        fd,
+                        card,
+                        fdinfo: self.proc_dir.join(format!("{pid}/fdinfo/{fd}")),
+                        reads: Default::default(),
+                        latest: 0,
+                        found: true,
+                    }),
+                }
+            }
+        }
+        self.files.retain(|client| client.found);
+    }
+}
+
+/// Gives a card's shares a place for each class of a client, so that the
+/// client's first read makes them and a steady sample allocates nothing.
+fn add_classes(into: &mut Vec<ClassShare>, usage: &Usage) {
+    for engine in &usage.engines {
+        if !into.iter().any(|c| c.class == engine.class) {
+            into.push(ClassShare {
+                class: engine.class.clone(),
+                capacity: engine.capacity,
+                share: 0.0,
+            });
+        }
+    }
+}
+
+/// Adds one client's shares between two reads to its card's, whose
+/// classes [`add_classes`] has made. Whether there was a share to add.
+fn add_shares(
+    into: &mut [ClassShare],
+    before: &Usage,
+    then: Instant,
+    now: &Usage,
+    at: Instant,
+) -> bool {
+    let mut added = false;
+    for engine in &now.engines {
+        let Some(earlier) = before.engines.iter().find(|e| e.class == engine.class) else {
+            continue;
+        };
+        let Some(share) = share(earlier, then, engine, at) else {
+            continue;
+        };
+        if let Some(class) = into.iter_mut().find(|c| c.class == engine.class) {
+            class.share += share;
+            class.capacity = engine.capacity;
+            added = true;
+        }
+    }
+    added
+}
+
+#[cfg(test)]
+#[path = "clients_tests.rs"]
+mod tests;

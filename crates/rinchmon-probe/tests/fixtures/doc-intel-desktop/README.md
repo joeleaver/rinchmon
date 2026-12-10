@@ -5,10 +5,13 @@ capture machine (`desktop-32-threads`, AMD only) can't show. Values are
 plausible, not measured.
 
 - `sys/class/drm/card0`: an Intel Arc A770 on `i915`. No `product_name`
-  (that is amdgpu's); its hwmon chip writes the attributes in
+  (that is amdgpu's). Its actual frequency is `gt_act_freq_mhz` on the
+  card (`drivers/gpu/drm/i915/gt/intel_gt_sysfs_pm.c`). Its hwmon chip
+  writes the attributes in
   `Documentation/ABI/testing/sysfs-driver-intel-i915-hwmon`: `power1_max`
   (the sustained limit, PL1), `power1_rated_max`, `power1_max_interval`,
-  `power1_crit`, `energy1_input` and `in0_input`, and no power reading.
+  `power1_crit`, `energy1_input` and `in0_input`, and no power reading:
+  power is taken from the energy counter's rise between samples.
 - `sys/class/hwmon`: `coretemp` (`temp1_crit` and `temp1_max`), an
   `nct6775`-family Super I/O chip whose temperature has `temp1_max` and
   `temp1_max_hyst` but no `temp1_crit` (`Documentation/hwmon/nct6775.rst`),

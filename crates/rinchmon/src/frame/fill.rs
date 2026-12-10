@@ -1,8 +1,10 @@
 //! How each collector's reading fills its part of a [`Frame`](super::Frame).
 
+use std::time::{Duration, Instant};
+
 use rinchmon_probe::Unavailable;
 use rinchmon_probe::disk::{Disk, DiskKind, DiskRates};
-use rinchmon_probe::gpu::Gpu;
+use rinchmon_probe::gpu::{BusySource, Gpu};
 use rinchmon_probe::memory::MemInfo;
 use rinchmon_probe::net::{Interface, NetKind, NetRates};
 use rinchmon_probe::pressure::{ResourcePressure, SystemPressure};
@@ -200,8 +202,8 @@ fn temperatures(into: &mut Vec<Labelled>, sensors: &[Sensor]) -> bool {
     })
 }
 
-/// Each GPU.
-pub(super) fn gpus(into: &mut Items<GpuValues>, gpus: Result<&[Gpu], Unavailable>) {
+/// Each GPU, from a sample `taken` then.
+pub(super) fn gpus(into: &mut Items<GpuValues>, gpus: Result<&[Gpu], Unavailable>, taken: Instant) {
     into.fill(
         gpus.map(<[Gpu]>::iter),
         |gpu, item: &mut Item<GpuValues>| {
@@ -210,17 +212,25 @@ pub(super) fn gpus(into: &mut Items<GpuValues>, gpus: Result<&[Gpu], Unavailable
                 Some(busy) => busy.map(percent).map_err(Some),
                 None => Err(None),
             };
+            values.busy_of_clients = gpu.busy_source() == Some(BusySource::Clients);
+            values.clock = optional(gpu.core_clock());
             values.vram = match gpu.vram() {
                 Some(Ok(vram)) => Ok((vram.used.min(vram.total), vram.total)),
                 Some(Err(reason)) => Err(Some(reason)),
                 None => Err(None),
             };
             values.asleep = gpu.is_suspended() == Ok(true);
+            // A card asleep, or not read yet since it woke, has no values to
+            // be held: nothing says how old they are.
+            let read_at = gpu.read_at();
+            values.read_every = read_at.and(gpu.read_every()).map(seconds);
+            values.busy_read_every = read_at.and(gpu.busy_read_every()).map(seconds);
+            values.age = read_at.map(|at| seconds(taken.saturating_duration_since(at)));
             values.power_limit = optional(gpu.power_limit());
             let mut changed = match gpu.sensors() {
                 Ok(sensors) => {
                     values.sensors_why = None;
-                    values.power = gpu.power().map_or(Err(None), reading);
+                    values.power = optional(gpu.power());
                     temperatures(&mut values.temperatures, sensors)
                 }
                 Err(reason) => {
@@ -299,4 +309,10 @@ pub(super) fn chips(
         changed |= set_joined(&mut item.head.name, chip.disks().unwrap_or_default());
         changed | set_str(&mut item.head.label, name)
     });
+}
+
+/// A duration in whole seconds, rounded to the nearest.
+fn seconds(duration: Duration) -> u32 {
+    let rounded = duration + Duration::from_millis(500);
+    u32::try_from(rounded.as_secs()).unwrap_or(u32::MAX)
 }

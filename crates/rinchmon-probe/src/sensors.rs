@@ -286,11 +286,32 @@ impl SensorsReader {
     ///
     /// The errors of [`rescan`](Self::rescan) on the first sample.
     pub fn sample(&mut self) -> Result<&[HwmonChip], ProbeError> {
+        self.sample_leaving(|_| false)
+    }
+
+    /// Reads every chip's sensors now, as [`sample`](Self::sample) does,
+    /// but those of each chip whose [`id`](HwmonChip::id) `leave` names,
+    /// which have no value. A GPU's chip is left to the
+    /// [`GpuReader`](crate::gpu::GpuReader), which reads it only as often
+    /// as the card's runtime PM allows: many GPU drivers take the card's
+    /// runtime-PM reference to read their chip, which would keep it awake.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`rescan`](Self::rescan) on the first sample.
+    pub fn sample_leaving(
+        &mut self,
+        leave: impl Fn(&str) -> bool,
+    ) -> Result<&[HwmonChip], ProbeError> {
         if !self.scanned {
             self.rescan()?;
         }
         for chip in &mut self.chips {
-            chip.inputs.sample(&mut self.buf);
+            if leave(&chip.id) {
+                chip.inputs.leave();
+            } else {
+                chip.inputs.sample(&mut self.buf);
+            }
         }
         Ok(&self.chips)
     }

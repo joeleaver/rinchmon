@@ -31,25 +31,32 @@ fn card(data: Data, gpu: &Head) -> NodeHandle {
         }
     };
     let busy = read(|gpu| gpu.busy);
-    let power = read(|gpu| gpu.power);
-    let power_limit = read(|gpu| gpu.power_limit);
-    let limit = Memo::new(move || power_limit.get().ok().filter(|limit| *limit > 0.0));
-    // Why the power, or else its limit, could not be read.
-    let power_why = Memo::new(move || {
-        power
-            .get()
-            .err()
-            .flatten()
-            .or_else(|| power_limit.get().err().flatten())
-    });
-    let power_share = Memo::new(move || share(power.get().ok(), limit.get()));
     let vram_used = read(|gpu| gpu.vram.map(|(used, _)| bytes(used)));
     let vram_size = read(|gpu| gpu.vram.map(|(_, size)| bytes(size)));
     let asleep = read(|gpu| if gpu.asleep { Ok(1.0) } else { Err(None) });
+    let of_clients = read(|gpu| {
+        if gpu.busy_of_clients {
+            Ok(1.0)
+        } else {
+            Err(None)
+        }
+    });
     let vram_used = Memo::new(move || vram_used.get().ok());
     let vram_why = Memo::new(move || vram_size.get().err().flatten());
     let vram_size = Memo::new(move || vram_size.get().ok());
     let vram_share = Memo::new(move || share(vram_used.get(), vram_size.get()));
+    let pace = Memo::new({
+        let key = Rc::clone(&key);
+        move || {
+            latest.with(|frame: &Frame| {
+                frame.gpus.find(&key).map_or(Pace::default(), |gpu| Pace {
+                    every: gpu.values.read_every,
+                    busy_every: gpu.values.busy_read_every,
+                    age: gpu.values.age,
+                })
+            })
+        }
+    });
     let spec = PlotSpec {
         graphed: Graphed::Gpu(Rc::clone(&key)),
         kind: PlotKind::Lines,
@@ -75,7 +82,8 @@ fn card(data: Data, gpu: &Head) -> NodeHandle {
                     span { class: "rinchmon-unit", "%" }
                     span {
                         class: "rinchmon-readout-note",
-                        {move || if asleep.get().is_ok() { "asleep, not read" } else { "busy" }}
+                        title: {move || BusyAbout(of_clients.get().is_ok(), pace.get().busy_every)},
+                        {move || BusyNote(asleep.get().is_ok(), of_clients.get().is_ok(), pace.get().busy_every)}
                     }
                 }
                 {plot(__scope, &spec, data.store, Memo::new(|| 100.0), Memo::new(|| None))}
@@ -91,23 +99,169 @@ fn card(data: Data, gpu: &Head) -> NodeHandle {
                             div { class: "rinchmon-meter-fill", style: {move || Segment(vram_share.get(), Colour::Gpu.css())} }
                         }
                     }
-                    // Power has no level: a GPU at its power cap is working
-                    // as meant, not in trouble.
-                    div { class: "rinchmon-meter rinchmon-gpu-power",
-                        div { class: "rinchmon-meter-head",
-                            span { class: "rinchmon-meter-label", "Power" }
-                            span { class: "rinchmon-meter-value", title: {move || Why(power_why.get())},
-                                {move || Value(power.get().ok(), Unit::Watts)}
-                                {move || OfLimit(limit.get())}
-                            }
-                        }
-                        div { class: "rinchmon-meter-track",
-                            style: {move || if limit.get().is_some() { "" } else { "display: none" }},
-                            div { class: "rinchmon-meter-fill", style: {move || Segment(power_share.get(), Colour::Gpu.css())} }
-                        }
-                    }
+                    {clock_line(__scope, read(|gpu| gpu.clock))}
+                    {power_meter(__scope, read(|gpu| gpu.power), read(|gpu| gpu.power_limit))}
+                }
+                div { class: "rinchmon-gpu-pace",
+                    style: {move || if pace.get().every.is_some() { "" } else { "display: none" }},
+                    title: {move || PaceAbout(pace.get().every)},
+                    {move || PaceNote(pace.get())}
                 }
             }
+        }
+    }
+}
+
+/// A GPU's power meter: its draw, against its limit when it has one.
+#[component]
+fn power_meter(power: Memo<Reading>, power_limit: Memo<Reading>) -> NodeHandle {
+    let limit = Memo::new(move || power_limit.get().ok().filter(|limit| *limit > 0.0));
+    // Why the power, or else its limit, could not be read.
+    let power_why = Memo::new(move || {
+        power
+            .get()
+            .err()
+            .flatten()
+            .or_else(|| power_limit.get().err().flatten())
+    });
+    let power_share = Memo::new(move || share(power.get().ok(), limit.get()));
+    rsx! {
+        // Power has no level: a GPU at its power cap is working
+        // as meant, not in trouble.
+        div { class: "rinchmon-meter rinchmon-gpu-power",
+            div { class: "rinchmon-meter-head",
+                span { class: "rinchmon-meter-label", "Power" }
+                span { class: "rinchmon-meter-value", title: {move || Why(power_why.get())},
+                    {move || Value(power.get().ok(), Unit::Watts)}
+                    {move || OfLimit(limit.get())}
+                }
+            }
+            div { class: "rinchmon-meter-track",
+                style: {move || if limit.get().is_some() { "" } else { "display: none" }},
+                div { class: "rinchmon-meter-fill", style: {move || Segment(power_share.get(), Colour::Gpu.css())} }
+            }
+        }
+    }
+}
+
+/// A GPU's core clock line; hidden for a driver that reports none.
+#[component]
+fn clock_line(clock: Memo<Reading>) -> NodeHandle {
+    rsx! {
+        div { class: "rinchmon-meter rinchmon-gpu-clock",
+            style: {move || if clock.get() == Err(None) { "display: none" } else { "" }},
+            div { class: "rinchmon-meter-head",
+                span { class: "rinchmon-meter-label", "Clock" }
+                span { class: "rinchmon-meter-value", title: {move || Why(clock.get().err().flatten())},
+                    {move || Clock(clock.get().ok())}
+                }
+            }
+        }
+    }
+}
+
+/// The tooltip of a busy share taken from this user's processes.
+const CLIENTS_ONLY: &str = "From the GPU time of your own processes: \
+    work by other users' processes, a display server run as root among them, \
+    is not counted";
+
+/// How often a GPU's values are read, when not every sample.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Pace {
+    /// Its values other than the busy share, in seconds.
+    every: Option<u32>,
+    /// Its busy share, in seconds.
+    busy_every: Option<u32>,
+    /// How long ago its values were read, in seconds; `None` when it has
+    /// none (asleep, or not read since it woke).
+    age: Option<u32>,
+}
+
+/// What a GPU's busy figure is: not read while it sleeps, only this
+/// user's work when taken from its clients, and read only so often under
+/// runtime PM.
+struct BusyNote(bool, bool, Option<u32>);
+
+impl fmt::Display for BusyNote {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self(asleep, of_clients, every) = *self;
+        if asleep {
+            return f.write_str("asleep, not read");
+        }
+        f.write_str(if of_clients {
+            "busy, your processes"
+        } else {
+            "busy"
+        })?;
+        match every {
+            Some(every) => write!(f, ", every {every} s"),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The tooltip of a GPU's busy figure.
+struct BusyAbout(bool, Option<u32>);
+
+impl fmt::Display for BusyAbout {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self(of_clients, every) = *self;
+        if of_clients {
+            f.write_str(CLIENTS_ONLY)?;
+        }
+        if let Some(every) = every {
+            if of_clients {
+                f.write_str(". ")?;
+            }
+            PaceAbout(Some(every)).fmt(f)?;
+        }
+        Ok(())
+    }
+}
+
+/// The line that says a GPU's values are held between reads.
+struct PaceNote(Pace);
+
+impl fmt::Display for PaceNote {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Some(every) = self.0.every else {
+            return Ok(());
+        };
+        write!(f, "Updated every {every} s")?;
+        match self.0.age {
+            Some(0) => f.write_str(" \u{b7} now"),
+            Some(age) => write!(f, " \u{b7} {age} s ago"),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Why a GPU's values are read only so often.
+struct PaceAbout(Option<u32>);
+
+impl fmt::Display for PaceAbout {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some(every) => write!(
+                f,
+                "Read every {every} s while the GPU is awake: reading it more \
+                 often would keep it from sleeping"
+            ),
+            None => Ok(()),
+        }
+    }
+}
+
+/// A clock frequency, from hertz: `2.52 GHz`, `650 MHz`; a dash when there
+/// is none.
+struct Clock(Option<f64>);
+
+impl fmt::Display for Clock {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some(hertz) if hertz >= 1e9 => write!(f, "{:.2} GHz", hertz / 1e9),
+            Some(hertz) if hertz.is_finite() => write!(f, "{:.0} MHz", hertz / 1e6),
+            _ => f.write_str("–"),
         }
     }
 }
