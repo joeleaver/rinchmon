@@ -22,7 +22,7 @@
 //! heap seen in it. A window longer than a tooth reaches the heap the app
 //! keeps, and most windows' floors lie within about 9 kB (one standard
 //! deviation) of each other; a leak raises every floor after it. But about
-//! one window in five (one in three in a release build) holds a dip, and
+//! one window in four (23%; 30% in a release build) holds a dip, and
 //! its floor is that much lower, and about one in twenty holds only
 //! shallow drops, and its floor is up to 170 kB higher. These are not
 //! noise around a line but outliers, mostly on one side.
@@ -30,7 +30,9 @@
 //! The growth is the slope through the floors, in bytes a round, taken as
 //! the median of the slopes between every two windows (the Theil–Sen
 //! estimator), which ignores outliers as long as they are under about 29%
-//! of the windows and do not crowd one end. A leak raises every pair's
+//! of the windows and do not crowd one end. A release build's dips come
+//! near that; they still cannot carry the slope far, because a dip is at
+//! most 140 kB deep. A leak raises every pair's
 //! slope alike, so the median sees it in full. How many windows it needs
 //! is the whole question: with 12, a few dips at one end tilted the slope
 //! past the limit in about one run in a thousand (simulated, and seen: 3
@@ -163,7 +165,7 @@ fn memory_stays_flat_while_sampling() {
 
 /// The floors' slope in bytes a round: the median of the slopes between
 /// every two windows (Theil–Sen), so outlying floors cannot tilt it unless
-/// they are near a third of the windows or crowd one end.
+/// they are over about 29% of the windows or crowd one end.
 #[expect(
     clippy::cast_precision_loss,
     reason = "window numbers and heap sizes are far below f64's 2^53 exact range"
