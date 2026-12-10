@@ -32,9 +32,15 @@ fn card(data: Data, gpu: &Head) -> NodeHandle {
     };
     let busy = read(|gpu| gpu.busy);
     let power = read(|gpu| gpu.power);
-    let limit = Memo::new({
-        let limit = read(|gpu| gpu.power_limit);
-        move || limit.get().ok().filter(|limit| *limit > 0.0)
+    let power_limit = read(|gpu| gpu.power_limit);
+    let limit = Memo::new(move || power_limit.get().ok().filter(|limit| *limit > 0.0));
+    // Why the power, or else its limit, could not be read.
+    let power_why = Memo::new(move || {
+        power
+            .get()
+            .err()
+            .flatten()
+            .or_else(|| power_limit.get().err().flatten())
     });
     let power_share = Memo::new(move || share(power.get().ok(), limit.get()));
     let vram_used = read(|gpu| gpu.vram.map(|(used, _)| bytes(used)));
@@ -85,10 +91,10 @@ fn card(data: Data, gpu: &Head) -> NodeHandle {
                             div { class: "rinchmon-meter-fill", style: {move || Segment(vram_share.get(), Colour::Gpu.css())} }
                         }
                     }
-                    div { class: "rinchmon-meter", "data-level": {move || level(power_share.get())},
+                    div { class: "rinchmon-meter rinchmon-gpu-power", "data-level": {move || level(power_share.get())},
                         div { class: "rinchmon-meter-head",
                             span { class: "rinchmon-meter-label", "Power" }
-                            span { class: "rinchmon-meter-value", title: {move || Why(power.get().err().flatten())},
+                            span { class: "rinchmon-meter-value", title: {move || Why(power_why.get())},
                                 {move || Value(power.get().ok(), Unit::Watts)}
                                 {move || OfLimit(limit.get())}
                             }

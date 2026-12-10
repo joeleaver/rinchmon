@@ -231,6 +231,8 @@ impl HwmonChip {
 #[derive(Debug)]
 pub struct SensorsReader {
     dir: PathBuf,
+    /// `sys/class/nvme-subsystem`, where multipath NVM Express disks are.
+    nvme_subsystems: PathBuf,
     buf: String,
     chips: Vec<HwmonChip>,
     scanned: bool,
@@ -242,6 +244,7 @@ impl SensorsReader {
     pub fn new(source: &Source) -> Self {
         Self {
             dir: source.sys_path("class/hwmon"),
+            nvme_subsystems: source.sys_path("class/nvme-subsystem"),
             buf: String::new(),
             chips: Vec::new(),
             scanned: false,
@@ -264,7 +267,7 @@ impl SensorsReader {
             let parent = ChipParent::read(&dir);
             self.chips.push(HwmonChip {
                 name: sysfs::read_text(&dir.join("name")),
-                disks: disks_of(&dir, &parent),
+                disks: disks_of(&dir, &parent, &self.nvme_subsystems),
                 parent,
                 inputs: HwmonInputs::discover(&dir),
                 id,

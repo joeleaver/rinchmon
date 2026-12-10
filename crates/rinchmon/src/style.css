@@ -198,8 +198,8 @@
 .rinchmon-glance-item[data-target=disk] .rinchmon-glance-side,.rinchmon-glance-item[data-target=net] .rinchmon-glance-side{flex:1;min-width:0}
 /* the sparklines take the strip's spare width, so it fits narrower windows too */
 .rinchmon-glance-spark{display:block;flex:1;min-width:48px;max-width:160px;height:50px}
-/* temperatures: each sensor's name and reading; no bar, as no sensor's own
-   limit is known yet */
+/* temperatures: each sensor's name and reading, and a bar against its own
+   limit when it reports one */
 .rinchmon-temps{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 .rinchmon-temp-column{display:flex;flex-direction:column;gap:6px}
 .rinchmon-temp-group{display:flex;flex-direction:column;gap:2px}
@@ -237,12 +237,13 @@
 .rinchmon-dialog-error{color:var(--rinchmon-color-gauge-hot);font-size:var(--rinch-font-size-xs)}
 
 /* Compact cards, in a short window: secondary detail goes first.
-   Temperatures keeps its graphed sensors and warm or hot ones; Network and the GPUs drop their
-   facts line. */
+   Temperatures keeps its graphed sensors and warm or hot ones; Network drops its facts line, and
+   the GPUs their power meter. */
 @media (max-height: 1180px) {
   .rinchmon .rinchmon-temp-row:not([data-graphed=yes]):not([data-level=warm]):not([data-level=hot]){display:none}
   .rinchmon .rinchmon-temp-group[data-quiet=yes]{display:none}
-  .rinchmon :is([data-area=net],[data-area=gpu]) .rinchmon-facts{display:none}
+  .rinchmon [data-area=net] .rinchmon-facts{display:none}
+  .rinchmon [data-area=gpu] .rinchmon-gpu-power{display:none}
 }
 /* swap, one part per device in proportion to its size, each filled as far as it is used */
 .rinchmon-capbar-part{display:flex;height:100%}

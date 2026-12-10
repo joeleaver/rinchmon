@@ -191,12 +191,9 @@ fn interface_item(latest: Signal<Frame>, head: &Head) -> NodeHandle {
     };
     rsx! {
         div {
+            title: {move || Why(speed.get().and_then(Result::err))},
             {item(__scope, head, traffic, Unit::BytesPerSecond)}
-            span {
-                class: "rinchmon-link-speed",
-                title: {move || Why(speed.get().and_then(Result::err))},
-                {move || LinkSpeed(speed.get().and_then(Result::ok))}
-            }
+            span { class: "rinchmon-link-speed", {move || LinkSpeed(speed.get().and_then(Result::ok))} }
         }
     }
 }

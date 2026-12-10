@@ -122,6 +122,52 @@ fn a_drive_names_its_disks() {
 }
 
 #[test]
+fn a_multipath_drive_names_its_disks_not_their_paths() {
+    // Namespaces shared across controllers: the controller holds only the
+    // hidden per-path disk; the disk itself is in the subsystem, which
+    // lists the controller.
+    let (root, mut reader) = hwmon_tree(&[
+        ("hwmon0/temp1_input", "30000\n"),
+        (
+            "hwmon0/device/uevent",
+            "MAJOR=239\nMINOR=0\nDEVNAME=nvme0\n",
+        ),
+        ("hwmon0/device/nvme0c0n1/queue/rotational", "0\n"),
+        ("hwmon0/device/nvme0c0n1/hidden", "1\n"),
+        ("hwmon0/device/ng0n1/dev", "238:0\n"),
+    ]);
+    link_subsystem(&root, "class/nvme");
+    for (path, contents) in [
+        ("nvme-subsys1/nvme1/dev", "239:1\n"),
+        ("nvme-subsys1/nvme1n1/queue/rotational", "0\n"),
+        ("nvme-subsys0/nvme0/dev", "239:0\n"),
+        ("nvme-subsys0/nvme0n1/queue/rotational", "0\n"),
+        ("nvme-subsys0/nvme0n1/hidden", "0\n"),
+        ("nvme-subsys0/nvme0n2/queue/rotational", "0\n"),
+    ] {
+        crate::test_support::write(&root, &format!("sys/class/nvme-subsystem/{path}"), contents);
+    }
+    let chips = reader.sample().unwrap();
+    assert_eq!(chips[0].parent(), &ChipParent::Nvme);
+    assert_eq!(
+        chips[0].disks(),
+        Ok(&["nvme0n1".to_owned(), "nvme0n2".to_owned()][..])
+    );
+}
+
+#[test]
+fn a_controller_with_only_hidden_disks_and_no_subsystem_lists_none() {
+    let (root, mut reader) = hwmon_tree(&[
+        ("hwmon0/temp1_input", "30000\n"),
+        ("hwmon0/device/uevent", "DEVNAME=nvme0\n"),
+        ("hwmon0/device/nvme0c0n1/queue/rotational", "0\n"),
+        ("hwmon0/device/nvme0c0n1/hidden", "1\n"),
+    ]);
+    link_subsystem(&root, "class/nvme");
+    assert_eq!(reader.sample().unwrap()[0].disks(), Ok(&[][..]));
+}
+
+#[test]
 fn only_a_scsi_disk_holds_disks() {
     // A SCSI device of another type (5, a CD-ROM drive) is not a drive,
     // even with a block device under it.

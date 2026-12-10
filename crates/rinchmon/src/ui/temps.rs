@@ -88,7 +88,7 @@ impl Row {
 /// One group of sensors under one heading.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Group {
-    /// The key it is listed by.
+    /// The key it is listed by: its own, then its rows' names.
     key: String,
     /// Its heading.
     title: String,
@@ -184,6 +184,14 @@ fn groups(frame: &Frame) -> [Vec<Group>; 2] {
         );
         group.add(&from, &gpu.values.temperatures, str::to_owned);
         columns[1].insert(0, group);
+    }
+    // A group is keyed by its rows too, so one whose rows change is drawn
+    // again rather than keeping rows it no longer has.
+    for group in columns.iter_mut().flatten() {
+        for row in &group.rows {
+            group.key.push('/');
+            group.key.push_str(&row.label);
+        }
     }
     columns
 }

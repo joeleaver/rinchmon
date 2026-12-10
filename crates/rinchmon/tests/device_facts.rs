@@ -122,7 +122,11 @@ fn gpus_are_named_and_a_power_meter_shows_only_against_a_known_limit() {
     // The GPU and VRAM dials name the GPUs they stand for.
     let named = "card0: Granite Ridge [Radeon Graphics]\n\
                  card1: Navi 48 [Radeon RX 9070/9070 XT/9070 GRE]";
-    let dials = attributes(&app, "[data-target=gpu] .rinchmon-glance-body > div", "title");
+    let dials = attributes(
+        &app,
+        "[data-target=gpu] .rinchmon-glance-body > div",
+        "title",
+    );
     assert_eq!(dials, [Some(named.to_owned()), Some(named.to_owned())]);
 }
 
