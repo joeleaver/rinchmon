@@ -1,0 +1,8 @@
+24 1 0:22 / /proc rw,nosuid,nodev,noexec,relatime shared:12 - proc proc rw
+1 0 0:25 / / rw,relatime shared:1 - zfs rpool/ROOT/ubuntu_abc123 rw,xattr,posixacl,casesensitive
+28 1 0:26 / /tmp rw,nosuid,nodev shared:14 - tmpfs tmpfs rw,size=8126464k
+40 1 0:41 / /boot rw,nodev,relatime shared:22 - zfs bpool/BOOT/ubuntu_abc123 rw,xattr,posixacl,casesensitive
+42 40 259:1 / /boot/efi rw,relatime shared:24 - vfat /dev/nvme0n1p1 rw,fmask=0022,dmask=0022,codepage=437,iocharset=iso8859-1,shortname=mixed,errors=remount-ro
+44 1 0:43 / /home rw,nodev,relatime shared:26 - zfs rpool/USERDATA/home_abc123 rw,xattr,posixacl,casesensitive
+46 1 0:44 / /var/lib/docker rw,relatime shared:28 - zfs rpool/ROOT/ubuntu_abc123/var/lib/docker rw,xattr,posixacl,casesensitive
+48 1 230:16 / /srv/vm rw,relatime shared:30 - ext4 /dev/zd16 rw

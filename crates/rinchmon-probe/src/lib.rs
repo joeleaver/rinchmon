@@ -15,18 +15,24 @@
 //! hands each sample to a callback.
 
 pub mod cpu;
+pub mod cpu_online;
 pub mod disk;
 mod error;
 mod file;
 pub mod gpu;
+pub mod host;
 mod hwmon;
 pub mod load;
+pub mod load_figures;
 pub mod memory;
+mod mountinfo;
+pub mod mounts;
 pub mod net;
 mod parse;
 pub mod pressure;
 mod rate;
 pub mod sampler;
+pub mod schedstat;
 pub mod sensors;
 mod source;
 pub mod swap;

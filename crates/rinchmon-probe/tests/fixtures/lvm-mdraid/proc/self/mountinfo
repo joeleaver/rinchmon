@@ -1,0 +1,11 @@
+22 1 0:21 / /proc rw,nosuid,nodev,noexec,relatime shared:12 - proc proc rw
+23 1 0:22 / /sys rw,nosuid,nodev,noexec,relatime shared:2 - sysfs sysfs rw
+24 1 0:5 / /dev rw,nosuid shared:8 - devtmpfs devtmpfs rw,size=4013212k,nr_inodes=1003303,mode=755
+1 0 253:0 / / rw,relatime shared:1 - ext4 /dev/mapper/vg0-root rw
+26 1 0:23 / /run rw,nosuid,nodev shared:13 - tmpfs tmpfs rw,size=1609248k,mode=755
+30 1 9:127 / /home rw,relatime shared:28 - xfs /dev/md127 rw,attr2,inode64,logbufs=8,logbsize=32k,noquota
+31 1 8:1 / /boot rw,relatime shared:29 - ext4 /dev/disk/by-uuid/0b7d4e5c-3a1f-4c09-9d1e-6f2a8b5c4d3e rw
+32 1 0:45 / /srv/nfs rw,relatime shared:30 - nfs4 fileserver:/export rw,vers=4.2,rsize=1048576,wsize=1048576,hard,proto=tcp,timeo=600
+33 1 0:46 / /mnt/remote rw,nosuid,nodev,relatime shared:31 - fuse.sshfs me@host:/data rw,user_id=1000,group_id=1000
+40 1 9:127 /user/shared /var/lib/container/shared rw,relatime shared:28 - xfs /dev/md127 rw,attr2,inode64,logbufs=8,logbsize=32k,noquota
+41 1 9:127 / /srv/home-backup ro,relatime shared:28 - xfs /dev/md127 rw,attr2,inode64,logbufs=8,logbsize=32k,noquota
