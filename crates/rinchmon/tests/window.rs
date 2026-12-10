@@ -4,12 +4,14 @@
 //! unavailable or of unknown type shows a dash with the reason, and a
 //! sleeping GPU says so.
 
+mod fixture;
 mod support;
 
 use std::io::ErrorKind;
 use std::path::Path;
 use std::time::Duration;
 
+use fixture::{DESKTOP, copy_tree};
 use rinch::core::dom::NodeId;
 use rinch::prelude::*;
 use rinch::testing::TestApp;
@@ -18,7 +20,7 @@ use rinchmon::graph::Unit;
 use rinchmon::settings::Settings;
 use rinchmon_probe::Unavailable;
 use rinchmon_probe::sampler::Config;
-use support::{DESKTOP, attributes, copy_tree, has_rates, mount, mount_with, texts, wait_for};
+use support::{attributes, has_rates, mount, mount_with, texts, wait_for};
 
 /// The nodes' ids, to tell whether two queries found the same elements.
 fn ids(nodes: &[NodeHandle]) -> Vec<NodeId> {

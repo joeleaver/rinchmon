@@ -1,0 +1,79 @@
+//! A copy of a machine fixture whose readings move: each [`Churn::step`]
+//! rewrites the files the overview samples as a busy machine's would read a
+//! moment later. Counters grow by a varying amount, gauges wander, and
+//! temperatures and GPU load take new values, so every graph moves and
+//! every figure changes text, as on a live machine. A test that ran on the
+//! still fixture would never see a cost that follows changing values: a new
+//! string kept per value, a cache keyed by text.
+//!
+//! Each kind of reading is moved by a [`Mover`] of its own: [`Counters`]
+//! for the system's counters, [`Memory`] for its memory gauges and
+//! [`Sensors`] for the hardware's readings. A kind the fixture lacks (no
+//! GPU, no pressure stall information) has nothing to move, so any fixture
+//! machine can churn.
+//! Another kind of churn (processes starting and exiting, say) is another
+//! `Mover`, added to the list in [`Churn::new`].
+//!
+//! Each file is written whole to a temporary name and renamed over the old
+//! one ([`files::replace`]), so the sampler, reading on its own thread,
+//! sees the old file or the new one and never half of either. The numbers
+//! come from a fixed seed ([`Random`]), so every run moves the same way.
+
+mod counters;
+mod files;
+mod memory;
+mod random;
+mod sensors;
+
+use std::io;
+use std::path::Path;
+
+pub(crate) use counters::Counters;
+pub(crate) use memory::Memory;
+pub(crate) use random::Random;
+pub(crate) use sensors::Sensors;
+
+/// One kind of reading in the copy, moved on a sample at a time.
+pub(crate) trait Mover {
+    /// Rewrites this kind's files under `root` as they would read a sample
+    /// later, drawing any numbers from `random`.
+    fn step(&mut self, root: &Path, random: &mut Random) -> io::Result<()>;
+}
+
+/// A fixture copied to a temporary directory, with readings that move.
+pub(crate) struct Churn {
+    dir: tempfile::TempDir,
+    random: Random,
+    movers: Vec<Box<dyn Mover>>,
+}
+
+impl Churn {
+    /// A moving copy of the fixture at `fixture`.
+    pub(crate) fn new(fixture: &str) -> io::Result<Self> {
+        let dir = tempfile::tempdir()?;
+        crate::fixture::copy_tree(Path::new(fixture), dir.path())?;
+        let movers: Vec<Box<dyn Mover>> = vec![
+            Box::new(Counters),
+            Box::new(Memory::capture(dir.path())?),
+            Box::new(Sensors::find(dir.path())?),
+        ];
+        Ok(Self {
+            dir,
+            random: Random::new(),
+            movers,
+        })
+    }
+
+    /// The copy, for the window to sample.
+    pub(crate) fn path(&self) -> &Path {
+        self.dir.path()
+    }
+
+    /// Moves every reading on by one sample.
+    pub(crate) fn step(&mut self) -> io::Result<()> {
+        for mover in &mut self.movers {
+            mover.step(self.dir.path(), &mut self.random)?;
+        }
+        Ok(())
+    }
+}

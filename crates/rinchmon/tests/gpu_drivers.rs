@@ -4,12 +4,14 @@
 //! each say what they need; and a card under runtime PM, whose values are
 //! read only so often.
 
+mod fixture;
 mod support;
 
 use std::path::Path;
 
+use fixture::{DESKTOP, copy_tree};
 use rinch::testing::TestApp;
-use support::{DESKTOP, attributes, copy_tree, has_rates, mount, texts, wait_for};
+use support::{attributes, has_rates, mount, texts, wait_for};
 
 /// The probe's fixture machine `name`.
 fn fixture(name: &str) -> std::path::PathBuf {

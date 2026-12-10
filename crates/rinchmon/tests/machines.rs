@@ -12,6 +12,7 @@
     dead_code,
     reason = "the window tests' shared support; this one mounts its own table of machines, never a copied tree"
 )]
+mod fixture;
 mod support;
 
 use rinch::testing::TestApp;

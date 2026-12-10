@@ -77,3 +77,10 @@ unnecessary_safety_comment = "warn"
 multiple_unsafe_ops_per_block = "warn"
 clone_on_ref_ptr = "warn"
 
+# Dependencies are built optimized in dev and test builds too. Unoptimized,
+# rinch's layout and tiny-skia's painting make each frame several times
+# slower, and the window tests that run hundreds of frames (the heap budget
+# above all) would take minutes. The workspace's own crates stay
+# unoptimized, for quick rebuilds and full debugging.
+[profile.dev.package."*"]
+opt-level = 2
