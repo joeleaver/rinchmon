@@ -1,6 +1,6 @@
 //! Time threads spent running and waiting on each CPU's run queue, from
-//! `/proc/schedstat`, and from two samples, how many threads ran and how
-//! many waited for a CPU on average.
+//! `/proc/schedstat`, and from two samples, how many threads waited for a
+//! CPU on average.
 //!
 //! The file exists on kernels built with `CONFIG_SCHEDSTATS`, as
 //! distribution kernels are. The two counters read here come from the
@@ -8,10 +8,6 @@
 //! whether or not `kernel.sched_schedstats` is on; the line's other fields
 //! need that switch, read zero while it is off, and are not used. Reading
 //! the file needs no privilege.
-//!
-//! The kernel adds a thread's time to these counters when it leaves the CPU
-//! (running) or reaches it (waiting), not as it passes, so a rate over one
-//! short interval can lead or lag the moment by a time slice or so.
 
 use std::time::Duration;
 
@@ -21,10 +17,12 @@ use crate::parse;
 use crate::rate::per_second;
 use crate::source::Source;
 
-/// The oldest format whose `cpu` lines this parser reads (Linux 4.x on).
-/// Versions after it changed only the `domain` lines, which are not read,
-/// so later versions are read the same way.
-const OLDEST_VERSION: u64 = 15;
+/// The format versions whose `cpu` lines this parser knows: the field
+/// order is documented for each (`Documentation/scheduler/sched-stats.rst`),
+/// and is the same in all three. Versions 16 and 17 changed only the
+/// `domain` lines, which are not read. Any other version is refused rather
+/// than guessed at.
+const KNOWN_VERSIONS: std::ops::RangeInclusive<u64> = 15..=17;
 
 /// One CPU's line of `/proc/schedstat`: counters since boot.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -45,41 +43,33 @@ pub struct CpuSched {
 /// kernel's order (ascending CPU number).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SchedStat {
-    /// The format's version, from the file's first line.
+    /// The format's version, from the file's first line: one of those
+    /// whose fields are known, or the file is refused.
     pub version: u64,
     /// Each online CPU's counters.
     pub cpus: Vec<CpuSched>,
 }
 
-/// How busy the run queues were over an interval, counted in threads.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct RunQueueRates {
-    /// Threads running on a CPU, on average: a thread that ran for the
-    /// whole interval is 1.0. At most the number of CPUs.
-    pub running: f32,
-    /// Threads runnable but waiting for a CPU, on average: a thread that
-    /// sat on a run queue for the whole interval is 1.0. It has no upper
-    /// bound.
-    pub waiting: f32,
-}
-
 impl SchedStat {
-    /// How busy the run queues were between `earlier` and `self`, taken
-    /// `interval` apart.
+    /// Threads runnable but waiting for a CPU, on average, between `earlier`
+    /// and `self`, taken `interval` apart: a thread that sat on a run queue
+    /// for the whole interval is 1.0, and there is no upper bound.
+    ///
+    /// The kernel adds a thread's wait when it reaches a CPU, not while it
+    /// waits, so one interval can show a wait that began in the one before;
+    /// over a few intervals the figure is exact.
     ///
     /// Only CPUs in both samples count, so a CPU taken offline or brought
     /// online in between adds nothing for that interval rather than a jump.
     /// A counter that went backwards adds nothing, and with no time between
-    /// the two everything is zero.
+    /// the two the figure is zero.
     #[must_use]
-    pub fn rates_since(&self, earlier: &SchedStat, interval: Duration) -> RunQueueRates {
-        let mut running = 0.0;
+    pub fn waiting_since(&self, earlier: &SchedStat, interval: Duration) -> f32 {
         let mut waiting = 0.0;
         let mut before = earlier.cpus.iter().peekable();
         for now in &self.cpus {
             while before.next_if(|then| then.cpu < now.cpu).is_some() {}
             if let Some(then) = before.next_if(|then| then.cpu == now.cpu) {
-                running += per_second(now.running_ns, then.running_ns, interval);
                 waiting += per_second(now.waiting_ns, then.waiting_ns, interval);
             }
         }
@@ -87,10 +77,8 @@ impl SchedStat {
             clippy::cast_possible_truncation,
             reason = "a count of threads needs no more than f32's precision"
         )]
-        RunQueueRates {
-            running: (running / NANOS_PER_SECOND) as f32,
-            waiting: (waiting / NANOS_PER_SECOND) as f32,
-        }
+        let threads = (waiting / NANOS_PER_SECOND) as f32;
+        threads
     }
 }
 
@@ -104,7 +92,7 @@ const NANOS_PER_SECOND: f64 = 1e9;
 /// # Errors
 ///
 /// A [`ParseError`] naming the line, when the first line is not a
-/// `version` this parser reads, a `cpu` line has fewer than nine fields or
+/// `version` this parser knows, a `cpu` line has fewer than nine fields or
 /// a field is not a count, or the CPUs are not in ascending order.
 pub fn parse_schedstat(text: &str, into: &mut SchedStat) -> Result<(), ParseError> {
     let mut lines = text.lines();
@@ -113,10 +101,10 @@ pub fn parse_schedstat(text: &str, into: &mut SchedStat) -> Result<(), ParseErro
         .strip_prefix("version ")
         .ok_or_else(|| ParseError::new(1, format!("expected `version N`: {first:?}")))?;
     let version = parse::counter(Some(version), 1, "version")?;
-    if version < OLDEST_VERSION {
+    if !KNOWN_VERSIONS.contains(&version) {
         return Err(ParseError::new(
             1,
-            format!("version {version} is older than {OLDEST_VERSION}, the oldest this reads"),
+            format!("version {version} is not one whose fields this knows (15 to 17)"),
         ));
     }
     into.version = version;

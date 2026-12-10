@@ -23,6 +23,10 @@ pub fn parse_hostname(text: &str, into: &mut String) -> Result<(), ParseError> {
     Ok(())
 }
 
+/// What the kernel writes while no host name is set, early in boot or in a
+/// bare container.
+const UNSET: &str = "(none)";
+
 /// Reads the host name again on each [`sample`](Self::sample), reusing its
 /// buffers, so a steady sample allocates nothing. The name can change while
 /// the system runs (`hostnamectl hostname`), so it is not read only once.
@@ -40,14 +44,16 @@ impl HostnameReader {
         }
     }
 
-    /// Reads and parses the file now.
+    /// Reads and parses the file now: the host name, or `None` while none
+    /// is set (the kernel writes `(none)` then).
     ///
     /// # Errors
     ///
     /// [`ProbeError::Read`] when the file cannot be read, and
     /// [`ProbeError::Parse`] when it holds no name.
-    pub fn sample(&mut self) -> Result<&str, ProbeError> {
-        self.file.sample(parse_hostname).map(String::as_str)
+    pub fn sample(&mut self) -> Result<Option<&str>, ProbeError> {
+        let name = self.file.sample(parse_hostname)?;
+        Ok((name != UNSET).then_some(name.as_str()))
     }
 }
 
@@ -64,7 +70,7 @@ mod tests {
     #[test]
     fn reads_a_real_hostname() {
         let mut reader = HostnameReader::new(&desktop());
-        assert_eq!(reader.sample().unwrap(), "desktop");
+        assert_eq!(reader.sample().unwrap(), Some("desktop"));
     }
 
     #[test]
@@ -94,9 +100,11 @@ mod tests {
         let (dir, source) = scratch();
         write(&dir, "proc/sys/kernel/hostname", "before\n");
         let mut reader = HostnameReader::new(&source);
-        assert_eq!(reader.sample().unwrap(), "before");
+        assert_eq!(reader.sample().unwrap(), Some("before"));
         write(&dir, "proc/sys/kernel/hostname", "after\n");
-        assert_eq!(reader.sample().unwrap(), "after");
+        assert_eq!(reader.sample().unwrap(), Some("after"));
+        write(&dir, "proc/sys/kernel/hostname", "(none)\n");
+        assert_eq!(reader.sample().unwrap(), None);
     }
 
     #[test]

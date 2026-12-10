@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use super::*;
-use crate::test_support::{desktop, scratch, write};
+use crate::test_support::{desktop, fixture, scratch, write};
 
 fn schedstat(text: &str) -> Result<SchedStat, ParseError> {
     let mut stat = SchedStat::default();
@@ -82,16 +82,53 @@ fn domain_and_timestamp_lines_are_skipped() {
 }
 
 #[test]
-fn later_versions_are_read_and_earlier_ones_refused() {
-    assert_eq!(schedstat("version 15\n").unwrap().version, 15);
-    assert_eq!(schedstat("version 18\n").unwrap().version, 18);
+fn a_two_cpu_machine_on_version_15() {
+    let mut reader = SchedStatReader::new(&fixture("two-cpus"));
+    let stat = reader.sample().unwrap();
+    assert_eq!(stat.version, 15);
     assert_eq!(
-        schedstat("version 14\n"),
-        Err(ParseError::new(
-            1,
-            "version 14 is older than 15, the oldest this reads"
-        ))
+        stat.cpus,
+        [
+            CpuSched {
+                cpu: 0,
+                running_ns: 1_048_395_561_412,
+                waiting_ns: 98_204_415_532,
+                timeslices: 6_203_152,
+            },
+            CpuSched {
+                cpu: 1,
+                running_ns: 1_003_852_911_287,
+                waiting_ns: 102_563_112_904,
+                timeslices: 5_984_020,
+            },
+        ]
     );
+}
+
+#[test]
+fn only_the_versions_whose_fields_are_known_are_read() {
+    for version in 15..=17 {
+        let text = format!("version {version}\ncpu0 0 0 0 0 0 0 1 2 3\n");
+        assert_eq!(schedstat(&text).unwrap().cpus[0].waiting_ns, 2);
+    }
+    for version in [14, 18, 0, 99] {
+        let text = format!("version {version}\ncpu0 0 0 0 0 0 0 1 2 3\n");
+        let message = format!("version {version} is not one whose fields this knows (15 to 17)");
+        assert_eq!(schedstat(&text), Err(ParseError::new(1, message)));
+    }
+}
+
+#[test]
+fn an_unknown_version_on_disk_is_a_parse_error() {
+    let (dir, source) = scratch();
+    // Version 14 (Linux 2.6.x) had twelve fields to a `cpu` line.
+    write(
+        &dir,
+        "proc/schedstat",
+        "version 14\ntimestamp 1\ncpu0 0 0 0 0 0 0 0 0 0 1 2 3\n",
+    );
+    let mut reader = SchedStatReader::new(&source);
+    assert!(matches!(reader.sample(), Err(ProbeError::Parse { .. })));
 }
 
 #[test]
@@ -156,20 +193,14 @@ fn a_shorter_file_drops_the_cpus_it_lost() {
 }
 
 #[test]
-fn rates_count_threads() {
+fn waiting_counts_threads() {
     let second = 1_000_000_000;
     let earlier = stat(&[cpu(0, 0, 0), cpu(1, 0, 0)]);
-    // Over two seconds: CPU 0 ran a thread throughout while two more waited
-    // throughout; CPU 1 was busy half the time with nothing waiting.
-    let later = stat(&[cpu(0, 2 * second, 4 * second), cpu(1, second, 0)]);
-    let rates = later.rates_since(&earlier, Duration::from_secs(2));
-    assert_eq!(
-        rates,
-        RunQueueRates {
-            running: 1.5,
-            waiting: 2.0
-        }
-    );
+    // Over two seconds: two threads waited throughout on CPU 0, and one
+    // for half the time on CPU 1.
+    let later = stat(&[cpu(0, 2 * second, 4 * second), cpu(1, second, second)]);
+    let waiting = later.waiting_since(&earlier, Duration::from_secs(2));
+    assert!((waiting - 2.5).abs() < f32::EPSILON);
 }
 
 #[test]
@@ -178,28 +209,16 @@ fn only_cpus_in_both_samples_count() {
     // CPU 1 went offline and CPU 2 came online between the two.
     let earlier = stat(&[cpu(0, 0, 0), cpu(1, 50 * second, 50 * second)]);
     let later = stat(&[cpu(0, second, second), cpu(2, 90 * second, 90 * second)]);
-    let rates = later.rates_since(&earlier, Duration::from_secs(1));
-    assert_eq!(
-        rates,
-        RunQueueRates {
-            running: 1.0,
-            waiting: 1.0
-        }
-    );
+    let waiting = later.waiting_since(&earlier, Duration::from_secs(1));
+    assert!((waiting - 1.0).abs() < f32::EPSILON);
 }
 
 #[test]
 fn counters_going_backwards_or_no_interval_give_nothing() {
     let earlier = stat(&[cpu(0, 100, 100)]);
     let later = stat(&[cpu(0, 50, 50)]);
-    assert_eq!(
-        later.rates_since(&earlier, Duration::from_secs(1)),
-        RunQueueRates::default()
-    );
-    assert_eq!(
-        earlier.rates_since(&later, Duration::ZERO),
-        RunQueueRates::default()
-    );
+    assert!(later.waiting_since(&earlier, Duration::from_secs(1)).abs() < f32::EPSILON);
+    assert!(earlier.waiting_since(&later, Duration::ZERO).abs() < f32::EPSILON);
 }
 
 #[test]
@@ -224,15 +243,9 @@ fn a_changed_file_is_read_again() {
         "proc/schedstat",
         "version 17\ncpu0 0 0 0 0 0 0 1000000001 2000000002 3\n",
     );
-    let rates = reader
+    let waiting = reader
         .sample()
         .unwrap()
-        .rates_since(&earlier, Duration::from_secs(1));
-    assert_eq!(
-        rates,
-        RunQueueRates {
-            running: 1.0,
-            waiting: 2.0
-        }
-    );
+        .waiting_since(&earlier, Duration::from_secs(1));
+    assert!((waiting - 2.0).abs() < f32::EPSILON);
 }

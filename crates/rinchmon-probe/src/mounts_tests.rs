@@ -1,264 +1,306 @@
 use std::io::ErrorKind;
 
 use super::*;
-use crate::test_support::{desktop, scratch, write};
+use crate::test_support::{desktop, fixture, scratch, write};
 
-fn mounts(text: &str) -> Result<Vec<Mount>, ParseError> {
-    let mut mounts = Vec::new();
-    parse_mountinfo(text, &mut mounts).map(|()| mounts)
+/// A reader of `source` that finds block devices in `table` (source path,
+/// major, minor) rather than with `stat`.
+fn reader(source: &Source, table: &[(&'static str, u32, u32)]) -> MountsReader {
+    MountsReader::with_lookup(source, Lookup::Table(table.to_vec()))
 }
 
-/// Each mount's point, source and type, to compare in one go.
-fn summary(mounts: &[Mount]) -> Vec<(&str, &str, &str)> {
+/// Each mount's point, source and device, to compare in one go.
+fn rows(mounts: &[Mount]) -> Vec<(&str, &str, MountDevice)> {
     mounts
         .iter()
-        .map(|m| {
-            (
-                m.mount_point.as_str(),
-                m.source.as_str(),
-                m.fs_type.as_str(),
-            )
-        })
+        .map(|m| (m.mount_point.as_str(), m.source.as_str(), m.device.clone()))
         .collect()
 }
 
-/// A `mountinfo` line, with an optional field before the separator.
-fn line(id: u32, device: &str, root: &str, point: &str, fs_type: &str, source: &str) -> String {
-    format!("{id} 1 {device} {root} {point} rw,relatime shared:{id} - {fs_type} {source} rw\n")
+const fn block(major: u32, minor: u32) -> MountDevice {
+    MountDevice::Block { major, minor }
+}
+
+fn pool(name: &str) -> MountDevice {
+    MountDevice::ZfsPool(name.to_owned())
+}
+
+/// The block devices of the dev machine: two `NVMe` drives and the loop
+/// devices its snaps are mounted from.
+fn desktop_devices() -> Vec<(&'static str, u32, u32)> {
+    const LOOPS: [&str; 23] = [
+        "/dev/loop0",
+        "/dev/loop1",
+        "/dev/loop2",
+        "/dev/loop3",
+        "/dev/loop4",
+        "/dev/loop5",
+        "/dev/loop6",
+        "/dev/loop7",
+        "/dev/loop8",
+        "/dev/loop9",
+        "/dev/loop10",
+        "/dev/loop11",
+        "/dev/loop12",
+        "/dev/loop13",
+        "/dev/loop14",
+        "/dev/loop15",
+        "/dev/loop16",
+        "/dev/loop17",
+        "/dev/loop18",
+        "/dev/loop19",
+        "/dev/loop20",
+        "/dev/loop21",
+        "/dev/loop22",
+    ];
+    let mut table = vec![
+        ("/dev/nvme0n1p1", 259, 2),
+        ("/dev/nvme0n1p2", 259, 3),
+        ("/dev/nvme1n1p1", 259, 4),
+    ];
+    table.extend((0..).zip(LOOPS).map(|(minor, name)| (name, 7, minor)));
+    table
 }
 
 #[test]
 fn reads_the_real_mount_table() {
-    let mut reader = MountsReader::new(&desktop());
+    let mut reader = reader(&desktop(), &desktop_devices());
     let mounts = reader.sample().unwrap();
-    // Of 68 lines, three are filesystems on a device: the claude-code bind
-    // mounts share `/`'s device, `/var/lib/containerd` shares `/mnt/data`'s,
-    // and the snaps are squashfs.
+    // The claude-code bind mounts share `/`'s device and
+    // `/var/lib/containerd` shares `/mnt/data`'s; tmpfs, overlay and FUSE
+    // have no device. Each snap is a device of its own.
+    let fixed: Vec<_> = rows(mounts)
+        .into_iter()
+        .filter(|(point, ..)| !point.starts_with("/snap/"))
+        .collect();
     assert_eq!(
-        summary(mounts),
+        fixed,
         [
-            ("/", "/dev/nvme0n1p2", "xfs"),
-            ("/mnt/data", "/dev/nvme1n1p1", "xfs"),
-            ("/boot/efi", "/dev/nvme0n1p1", "vfat"),
+            ("/", "/dev/nvme0n1p2", block(259, 3)),
+            ("/boot/efi", "/dev/nvme0n1p1", block(259, 2)),
+            ("/mnt/data", "/dev/nvme1n1p1", block(259, 4)),
         ]
     );
-    assert_eq!((mounts[0].major, mounts[0].minor), (259, 3));
-    assert_eq!((mounts[2].major, mounts[2].minor), (259, 2));
-    assert!(mounts.iter().all(|m| !m.read_only));
+    assert_eq!(mounts.len(), 3 + 23);
+    assert!(
+        mounts
+            .iter()
+            .filter(|m| m.fs_type == "squashfs")
+            .all(|m| m.read_only)
+    );
     // The fixture holds no mount points but its own root, which stands for
     // `/`; the others have nothing to `statvfs`.
     assert!(mounts[0].usage.is_ok());
-    for mount in &mounts[1..] {
-        assert_eq!(
-            mount.usage,
-            Err(Unavailable::Unreadable(ErrorKind::NotFound))
-        );
-    }
+    assert_eq!(
+        mounts[1].usage,
+        Err(Unavailable::Unreadable(ErrorKind::NotFound))
+    );
 }
 
 #[test]
-fn usage_is_read_at_each_mount_point() {
+fn lvm_mdraid_and_a_bind_mount_of_home() {
+    let devices = [
+        ("/dev/mapper/vg0-root", 253, 0),
+        ("/dev/md127", 9, 127),
+        // A link to the partition, as udev makes it.
+        (
+            "/dev/disk/by-uuid/0b7d4e5c-3a1f-4c09-9d1e-6f2a8b5c4d3e",
+            8,
+            1,
+        ),
+    ];
+    let mut reader = reader(&fixture("lvm-mdraid"), &devices);
+    let mounts = reader.sample().unwrap();
+    // NFS and sshfs drop out; the bind mounts of the RAID are its one row,
+    // named by `/home`, the shortest of its three mount points.
+    assert_eq!(
+        rows(mounts),
+        [
+            ("/", "/dev/mapper/vg0-root", block(253, 0)),
+            (
+                "/boot",
+                "/dev/disk/by-uuid/0b7d4e5c-3a1f-4c09-9d1e-6f2a8b5c4d3e",
+                block(8, 1)
+            ),
+            ("/home", "/dev/md127", block(9, 127)),
+        ]
+    );
+    assert!(mounts.iter().all(|m| !m.read_only));
+}
+
+#[test]
+fn zfs_is_one_row_per_pool() {
+    let devices = [("/dev/nvme0n1p1", 259, 1), ("/dev/zd16", 230, 16)];
+    let mut reader = reader(&fixture("zfs-root"), &devices);
+    let mounts = reader.sample().unwrap();
+    // rpool's three datasets are one row at `/`; a zvol is a block device
+    // of its own.
+    assert_eq!(
+        rows(mounts),
+        [
+            ("/", "rpool/ROOT/ubuntu_abc123", pool("rpool")),
+            ("/boot", "bpool/BOOT/ubuntu_abc123", pool("bpool")),
+            ("/boot/efi", "/dev/nvme0n1p1", block(259, 1)),
+            ("/srv/vm", "/dev/zd16", block(230, 16)),
+        ]
+    );
+}
+
+#[test]
+fn a_container_with_only_its_root() {
+    let mut reader = reader(&fixture("root-only"), &[("/dev/vda1", 252, 1)]);
+    let mounts = reader.sample().unwrap();
+    // The bind-mounted `/etc/resolv.conf` and `/etc/hostname` are files of
+    // the root's device.
+    assert_eq!(rows(mounts), [("/", "/dev/vda1", block(252, 1))]);
+}
+
+#[test]
+fn the_shortest_mount_point_names_the_device_whatever_the_order() {
     let (dir, source) = scratch();
-    let table = line(1, "259:3", "/", "/", "xfs", "/dev/nvme0n1p2")
-        + &line(2, "259:4", "/", "/mnt/data", "xfs", "/dev/nvme1n1p1");
-    write(&dir, "proc/self/mountinfo", &table);
-    std::fs::create_dir_all(dir.path().join("mnt/data")).unwrap();
+    let table = "1 0 0:1 / / rw - ext4 /dev/sda1 rw\n\
+                 2 1 0:34 /@home /home rw - btrfs /dev/sdb1 rw\n\
+                 3 1 0:35 /@data /data rw - btrfs /dev/sdb1 rw\n\
+                 4 1 0:36 /@ /b rw - btrfs /dev/sdb1 rw\n\
+                 5 1 0:36 /@ /a rw - btrfs /dev/sdb1 rw\n";
+    write(&dir, "proc/self/mountinfo", table);
+    let devices = [("/dev/sda1", 8, 1), ("/dev/sdb1", 8, 17)];
+    let mut reader = reader(&source, &devices);
+    assert_eq!(
+        rows(reader.sample().unwrap()),
+        [
+            ("/", "/dev/sda1", block(8, 1)),
+            ("/a", "/dev/sdb1", block(8, 17))
+        ]
+    );
+}
+
+#[test]
+fn a_hidden_mount_does_not_name_its_device() {
+    let (dir, source) = scratch();
+    // sdb1 is mounted at `/mnt` and `/srv/b`; a tmpfs then covers `/mnt`.
+    let table = "1 0 8:1 / / rw - ext4 /dev/sda1 rw\n\
+                 2 1 8:17 / /mnt rw - ext4 /dev/sdb1 rw\n\
+                 3 1 8:17 / /srv/b rw - ext4 /dev/sdb1 rw\n\
+                 4 2 0:40 / /mnt rw - tmpfs tmpfs rw\n";
+    write(&dir, "proc/self/mountinfo", table);
+    let mut reader = reader(&source, &[("/dev/sda1", 8, 1), ("/dev/sdb1", 8, 17)]);
+    assert_eq!(
+        rows(reader.sample().unwrap()),
+        [
+            ("/", "/dev/sda1", block(8, 1)),
+            ("/srv/b", "/dev/sdb1", block(8, 17))
+        ]
+    );
+}
+
+#[test]
+fn escaped_and_non_utf8_names() {
+    let (dir, source) = scratch();
+    let mut table = b"1 0 8:1 / / rw - ext4 /dev/sda1 rw\n".to_vec();
+    table
+        .extend_from_slice(b"2 1 8:2 / /mnt/my\\040disk rw - ext4 /dev/disk/by-label/a\\040b rw\n");
+    table.extend_from_slice(b"3 1 8:3 / /mnt/caf\xe9 rw - ext4 /dev/sdc1 rw\n");
+    std::fs::create_dir_all(dir.path().join("proc/self")).unwrap();
+    std::fs::write(dir.path().join("proc/self/mountinfo"), table).unwrap();
+    let devices = [
+        ("/dev/sda1", 8, 1),
+        ("/dev/disk/by-label/a b", 8, 2),
+        ("/dev/sdc1", 8, 3),
+    ];
+    let mut reader = reader(&source, &devices);
+    let mounts = reader.sample().unwrap();
+    assert_eq!(
+        rows(mounts),
+        [
+            ("/", "/dev/sda1", block(8, 1)),
+            ("/mnt/caf\u{fffd}", "/dev/sdc1", block(8, 3)),
+            ("/mnt/my disk", "/dev/disk/by-label/a b", block(8, 2)),
+        ]
+    );
+}
+
+#[test]
+fn rows_follow_the_table_as_it_changes() {
+    let (dir, source) = scratch();
+    let devices = [("/dev/sda1", 8, 1), ("/dev/sdb1", 8, 17)];
+    let mut reader = reader(&source, &devices);
+    write(
+        &dir,
+        "proc/self/mountinfo",
+        "1 0 8:1 / / rw - ext4 /dev/sda1 rw\n2 1 8:17 / /media/usb rw - ext4 /dev/sdb1 rw\n",
+    );
+    assert_eq!(reader.sample().unwrap().len(), 2);
+    write(
+        &dir,
+        "proc/self/mountinfo",
+        "1 0 8:1 / / ro - ext4 /dev/sda1 rw\n",
+    );
+    let mounts = reader.sample().unwrap();
+    assert_eq!(rows(mounts), [("/", "/dev/sda1", block(8, 1))]);
+    assert!(mounts[0].read_only);
+}
+
+#[test]
+fn stat_finds_block_devices_and_nothing_else() {
+    // Any block device of the machine running the test, through a link
+    // under the source's root, as udev's `/dev/disk/by-*` links are.
+    let (name, major, minor) = host_block_device();
+    let (dir, source) = scratch();
+    std::fs::create_dir_all(dir.path().join("dev")).unwrap();
+    std::os::unix::fs::symlink(format!("/dev/{name}"), dir.path().join("dev/disk")).unwrap();
+    std::os::unix::fs::symlink("/dev/null", dir.path().join("dev/null")).unwrap();
+    write(&dir, "dev/file", "not a device");
+    let table = "1 0 0:1 / / rw - ext4 /dev/disk rw\n\
+                 2 1 0:2 / /a rw - ext4 /dev/null rw\n\
+                 3 1 0:3 / /b rw - ext4 /dev/file rw\n\
+                 4 1 0:4 / /c rw - ext4 /dev/missing rw\n";
+    write(&dir, "proc/self/mountinfo", table);
     let mut reader = MountsReader::new(&source);
     let mounts = reader.sample().unwrap();
-    assert_eq!(mounts.len(), 2);
-    for mount in mounts {
-        let usage = mount.usage.unwrap();
-        assert!(usage.total_bytes > 0, "{mount:?}");
-        assert!(usage.available_bytes <= usage.free_bytes);
-        assert!(usage.free_bytes <= usage.total_bytes);
+    assert_eq!(rows(mounts), [("/", "/dev/disk", block(major, minor))]);
+    let usage = mounts[0].usage.unwrap();
+    assert!(usage.total_bytes > 0 && usage.free_bytes <= usage.total_bytes);
+}
+
+/// The kernel name and numbers of a block device of this machine, from
+/// `/sys/class/block`, whose node is in `/dev`.
+fn host_block_device() -> (String, u32, u32) {
+    for entry in std::fs::read_dir("/sys/class/block").unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name().into_string().unwrap();
+        let Ok(numbers) = std::fs::read_to_string(entry.path().join("dev")) else {
+            continue;
+        };
+        let (major, minor) = numbers.trim().split_once(':').unwrap();
+        if Path::new("/dev").join(&name).exists() {
+            return (name, major.parse().unwrap(), minor.parse().unwrap());
+        }
     }
+    panic!("the machine running the tests has no block device in /dev");
 }
 
 #[test]
 fn usage_comes_from_statvfs_blocks() {
-    // `/` on the dev machine: 4 KiB fragments, nothing kept back for root.
-    let usage = MountUsage::from_blocks(4096, 499_778_185, 318_359_900, 318_359_900);
+    let usage = MountUsage::from_blocks(4096, 499_778_185, 318_359_900, 318_000_000);
     assert_eq!(usage.total_bytes, 2_047_091_445_760);
     assert_eq!(usage.free_bytes, 1_304_002_150_400);
-    assert_eq!(usage.available_bytes, 1_304_002_150_400);
+    assert_eq!(usage.available_bytes, 1_302_528_000_000);
     assert_eq!(usage.used_bytes(), 743_089_295_360);
-    assert!((usage.used_share() - 0.363).abs() < 0.001);
 }
 
 #[test]
-fn space_kept_for_root_counts_as_used_in_the_share() {
-    // 100 blocks, 10 free, all 10 kept back for root: full to a user.
-    let usage = MountUsage::from_blocks(1, 100, 10, 0);
-    assert_eq!(usage.used_bytes(), 90);
-    assert!((usage.used_share() - 1.0).abs() < f32::EPSILON);
-    assert!(MountUsage::default().used_share().abs() < f32::EPSILON);
-}
-
-#[test]
-fn only_filesystems_on_a_device_are_listed() {
-    let table = [
-        line(1, "259:3", "/", "/", "ext4", "/dev/sda2"),
-        line(2, "0:28", "/", "/run", "tmpfs", "tmpfs"),
-        line(3, "0:22", "/", "/proc", "proc", "proc"),
-        line(4, "7:0", "/", "/snap/core/1", "squashfs", "/dev/loop0"),
-        line(5, "0:53", "/", "/var/lib/docker/x", "overlay", "overlay"),
-        line(6, "0:60", "/", "/mnt/nas", "nfs4", "nas:/export"),
-        line(
-            7,
-            "0:61",
-            "/",
-            "/run/user/1000/doc",
-            "fuse.portal",
-            "portal",
-        ),
-        line(8, "8:17", "/", "/media/usb", "fuseblk", "/dev/sdb1"),
-        line(9, "11:0", "/", "/media/cdrom", "iso9660", "/dev/sr0"),
-    ]
-    .concat();
-    assert_eq!(
-        summary(&mounts(&table).unwrap()),
-        [
-            ("/", "/dev/sda2", "ext4"),
-            ("/media/usb", "/dev/sdb1", "fuseblk"),
-            ("/media/cdrom", "/dev/sr0", "iso9660"),
-        ]
-    );
-}
-
-#[test]
-fn each_device_is_listed_once() {
-    // btrfs subvolumes on `/` and `/home`, a bind mount of a directory of
-    // `/home`, and a snapshot directory: all one filesystem.
-    let table = [
-        line(1, "0:34", "/@", "/", "btrfs", "/dev/sda2"),
-        line(2, "0:35", "/@home", "/home", "btrfs", "/dev/sda2"),
-        line(3, "0:35", "/@home/me/src", "/srv/src", "btrfs", "/dev/sda2"),
-        line(
-            4,
-            "0:36",
-            "/@snapshots",
-            "/.snapshots",
-            "btrfs",
-            "/dev/sda2",
-        ),
-    ]
-    .concat();
-    let mounts = mounts(&table).unwrap();
-    assert_eq!(summary(&mounts), [("/", "/dev/sda2", "btrfs")]);
-    assert_eq!((mounts[0].major, mounts[0].minor), (0, 34));
-}
-
-#[test]
-fn the_mount_of_the_filesystems_root_is_preferred() {
-    // A directory of the data disk bound on first, then the disk itself.
-    let table = line(
-        1,
-        "8:1",
-        "/containerd",
-        "/var/lib/containerd",
-        "xfs",
-        "/dev/sdb1",
-    ) + &line(2, "8:1", "/", "/mnt/data", "xfs", "/dev/sdb1")
-        + &line(3, "8:1", "/", "/mnt/again", "xfs", "/dev/sdb1");
-    assert_eq!(
-        summary(&mounts(&table).unwrap()),
-        [("/mnt/data", "/dev/sdb1", "xfs")]
-    );
-}
-
-#[test]
-fn a_mount_hidden_under_a_later_one_is_left_out() {
-    let table = line(1, "8:1", "/", "/mnt/usb", "ext4", "/dev/sdb1")
-        + &line(2, "0:40", "/", "/mnt/usb", "tmpfs", "tmpfs")
-        + &line(3, "8:17", "/", "/mnt/other", "ext4", "/dev/sdc1")
-        + &line(4, "8:33", "/", "/mnt/other", "ext4", "/dev/sdd1");
-    assert_eq!(
-        summary(&mounts(&table).unwrap()),
-        [("/mnt/other", "/dev/sdd1", "ext4")]
-    );
-}
-
-#[test]
-fn escapes_are_undone() {
-    let table = line(
-        1,
-        "8:1",
-        "/",
-        r"/mnt/my\040disk\011\134x",
-        "ext4",
-        r"/dev/disk/by-label/a\040b",
-    ) + &line(
-        2,
-        "8:1",
-        "/",
-        "/mnt/second",
-        "ext4",
-        r"/dev/disk/by-label/a\040b",
-    );
-    let mounts = mounts(&table).unwrap();
-    assert_eq!(
-        summary(&mounts),
-        [("/mnt/my disk\t\\x", "/dev/disk/by-label/a b", "ext4")]
-    );
-    assert_eq!(unescaped(r"a\04").collect::<String>(), r"a\04");
-    assert_eq!(unescaped(r"\400\x").collect::<String>(), r"\400\x");
-    assert_eq!(unescaped("é\\040").collect::<String>(), "é ");
-}
-
-#[test]
-fn optional_fields_and_read_only_mounts() {
-    let table = "1 0 8:1 / / ro,relatime - ext4 /dev/sda1 ro\n\
-                 2 1 8:2 / /data rw shared:1 master:2 propagate_from:3 - xfs /dev/sda2 rw\n\n";
-    let mounts = mounts(table).unwrap();
-    assert_eq!(
-        summary(&mounts),
-        [("/", "/dev/sda1", "ext4"), ("/data", "/dev/sda2", "xfs")]
-    );
-    assert!(mounts[0].read_only);
-    assert!(!mounts[1].read_only);
-}
-
-#[test]
-fn malformed_lines_are_errors() {
-    let cases = [
-        ("1 0 8:1 / /\n", "`mount options` is missing"),
-        ("1 0 8:1 / / rw shared:1\n", "`-` is missing"),
-        ("1 0 8:1 / / rw -\n", "`filesystem type` is missing"),
-        ("1 0 8:1 / / rw - ext4\n", "`source` is missing"),
-        (
-            "1 0 81 / / rw - ext4 /dev/a rw\n",
-            "expected `major:minor`: \"81\"",
-        ),
-        (
-            "1 0 x:1 / / rw - ext4 /dev/a rw\n",
-            "`major` is not a count: \"x\"",
-        ),
-        (
-            "1 0 8:4294967296 / / rw - ext4 /dev/a rw\n",
-            "`minor` is too large",
-        ),
-    ];
-    for (text, message) in cases {
-        assert_eq!(mounts(text), Err(ParseError::new(1, message)), "{text:?}");
-    }
-    let second = "1 0 8:1 / / rw - ext4 /dev/a rw\n1 0 8:1\n";
-    assert_eq!(mounts(second), Err(ParseError::new(2, "`root` is missing")));
-}
-
-#[test]
-fn entries_are_reused_and_dropped() {
-    let mut list = Vec::new();
-    let two = line(1, "8:1", "/", "/a", "ext4", "/dev/sda1")
-        + &line(2, "8:2", "/", "/b", "ext4", "/dev/sda2");
-    parse_mountinfo(&two, &mut list).unwrap();
-    let one = line(1, "8:2", "/", "/b", "ext4", "/dev/sda2");
-    parse_mountinfo(&one, &mut list).unwrap();
-    assert_eq!(summary(&list), [("/b", "/dev/sda2", "ext4")]);
-}
-
-#[test]
-fn a_missing_mount_table_is_a_read_error() {
-    let (_dir, source) = scratch();
-    let mut reader = MountsReader::new(&source);
+fn malformed_tables_and_missing_ones_are_errors() {
+    let (dir, source) = scratch();
+    let mut reader = reader(&source, &[]);
     assert!(matches!(reader.sample(), Err(ProbeError::Read { .. })));
+    write(
+        &dir,
+        "proc/self/mountinfo",
+        "1 0 8:1 / / rw - ext4 /dev/a rw\n\n1 0 8:1\n",
+    );
+    let Err(ProbeError::Parse { source, .. }) = reader.sample() else {
+        panic!("expected a parse error");
+    };
+    assert_eq!(source, ParseError::new(3, "`root` is missing"));
 }

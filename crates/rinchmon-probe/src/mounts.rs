@@ -1,14 +1,18 @@
-//! Mounted filesystems from `/proc/self/mountinfo`, and how full each is,
-//! from `statvfs`.
+//! Mounted filesystems from `/proc/self/mountinfo`, one per device, and how
+//! full each is, from `statvfs`.
 //!
-//! Only filesystems on a block device are listed, each device once; see
-//! [`parse_mountinfo`] for the rules.
+//! A mount is listed when its source is a block device or a ZFS dataset;
+//! [`MountsReader::sample`] gives the rules. They are written in terms the
+//! kernel defines, with no list of filesystem types: pseudo filesystems
+//! (`proc`, `tmpfs`, `overlay`) and network filesystems (NFS, SMB, `sshfs`)
+//! have no block device for a source, so they drop out on their own. That
+//! matters for network filesystems: their `statvfs` can block for as long
+//! as the server is unreachable.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::error::{ParseError, ProbeError, Unavailable};
-use crate::file::ParsedFile;
-use crate::parse;
+use crate::mountinfo::{self, Fields, Node};
 use crate::source::Source;
 
 /// How much of a filesystem is used, from `statvfs`.
@@ -35,237 +39,67 @@ impl MountUsage {
         }
     }
 
-    /// Bytes in use.
+    /// Bytes in use: the size less the free bytes.
     #[must_use]
     pub fn used_bytes(&self) -> u64 {
         self.total_bytes.saturating_sub(self.free_bytes)
     }
+}
 
-    /// The share in use, from 0 to 1, as `df` gives it: used bytes out of
-    /// those a user could have, so a filesystem whose only free space is
-    /// kept back for root reads as full. An empty filesystem is 0.
-    #[must_use]
-    pub fn used_share(&self) -> f32 {
-        let used = self.used_bytes();
-        let usable = used.saturating_add(self.available_bytes);
-        if usable == 0 {
-            return 0.0;
-        }
-        #[expect(
-            clippy::cast_precision_loss,
-            clippy::cast_possible_truncation,
-            reason = "a share from 0 to 1 needs no more than f32's precision"
-        )]
-        let share = (used as f64 / usable as f64) as f32;
-        share
-    }
+/// What a listed mount is a filesystem of: the key that makes each device
+/// one row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MountDevice {
+    /// A block device, by the numbers of the device node its source names
+    /// (not the filesystem's `st_dev`, which btrfs makes up per subvolume).
+    Block {
+        /// The device's major number.
+        major: u32,
+        /// The device's minor number.
+        minor: u32,
+    },
+    /// A ZFS pool, by name: the datasets of a pool share its space.
+    ZfsPool(String),
 }
 
 /// A mounted filesystem, and how full it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mount {
     /// Where it is mounted (`/`, `/mnt/data`), with the kernel's escapes
-    /// undone.
+    /// undone. Bytes that are not UTF-8 read as U+FFFD.
     pub mount_point: String,
-    /// The device it is on (`/dev/nvme0n1p2`), with escapes undone.
+    /// What is mounted, as the mount point is: the device path
+    /// (`/dev/nvme0n1p2`, `/dev/mapper/vg-root`) or the ZFS dataset
+    /// (`rpool/ROOT/ubuntu`).
     pub source: String,
-    /// The filesystem type (`xfs`, `btrfs`, `vfat`).
+    /// The filesystem type (`xfs`, `btrfs`, `zfs`).
     pub fs_type: String,
-    /// The device numbers `mountinfo` gives. On btrfs these are an
-    /// anonymous number per subvolume, not the block device's.
-    pub major: u32,
-    /// See [`major`](Self::major).
-    pub minor: u32,
-    /// Whether this mount is read-only.
+    /// The device or pool this is a filesystem of.
+    pub device: MountDevice,
+    /// Whether the mount or its filesystem is read-only (an ext4 remounted
+    /// read-only after an error is).
     pub read_only: bool,
     /// How full it is: [`Unavailable`] when `statvfs` failed for it alone.
     pub usage: Result<MountUsage, Unavailable>,
-    /// Whether this mount shows the filesystem's own root rather than a
-    /// directory inside it (a bind mount or a btrfs subvolume).
-    at_fs_root: bool,
-    /// The mount point under the reader's [`Source`], kept to `statvfs`
-    /// without building a path on every sample.
+    /// The mount point's bytes, unescaped.
+    point: Vec<u8>,
+    /// For a ZFS pool, its name's bytes, unescaped.
+    pool: Vec<u8>,
+    /// Whether a line of this sample chose it.
+    seen: bool,
+    /// The mount point under the reader's [`Source`].
     path: PathBuf,
 }
 
-/// The fields of one `mountinfo` line, still escaped.
-struct Line<'a> {
-    major: u32,
-    minor: u32,
-    fs_root: &'a str,
-    mount_point: &'a str,
-    read_only: bool,
-    fs_type: &'a str,
-    source: &'a str,
-}
-
-/// Whether a mount of `fs_type` from `source` is a filesystem the probe
-/// lists: one on a block device (its source a path under `/dev/`), and not
-/// a read-only package image (`squashfs`, which snaps and live media mount
-/// and which always reads as full).
-///
-/// This leaves out what is held in memory (`tmpfs`, `devtmpfs`, `ramfs`),
-/// what the kernel makes up (`proc`, `sysfs`, `cgroup2` and the like),
-/// overlays (containers), FUSE filesystems without a device (portals,
-/// `lxcfs`, `sshfs`) and network filesystems (NFS, SMB), whose `statvfs`
-/// can block for as long as the server is unreachable.
-#[must_use]
-pub fn is_listed(fs_type: &str, source: &str) -> bool {
-    source.starts_with("/dev/") && fs_type != "squashfs"
-}
-
-/// Parses `/proc/self/mountinfo` into `into`, reusing its entries and their
-/// strings, and leaving each entry's [`usage`](Mount::usage) as it was.
-///
-/// The rules, in order:
-///
-/// 1. Only mounts [`is_listed`] accepts.
-/// 2. A mount that a later line mounts over (the same mount point) is
-///    hidden, and left out.
-/// 3. Each device once: of the mounts with the same source (bind mounts,
-///    btrfs subvolumes, snapshots), the first that shows the filesystem's
-///    own root is kept, or the first of them if none does.
-///
-/// # Errors
-///
-/// A [`ParseError`] naming the line, when a line lacks a field or its
-/// device numbers are not numbers.
-pub fn parse_mountinfo(text: &str, into: &mut Vec<Mount>) -> Result<(), ParseError> {
-    let mut count = 0;
-    let mut rest = text;
-    let mut number = 0;
-    while let Some(line) = next_line(&mut rest) {
-        number += 1;
-        if line.is_empty() {
-            continue;
-        }
-        let line = split_line(line, number)?;
-        if !is_listed(line.fs_type, line.source) || mounted_over(rest, line.mount_point) {
-            continue;
-        }
-        let same_device = into[..count]
-            .iter()
-            .position(|kept| unescaped(line.source).eq(kept.source.chars()));
-        let slot = match same_device {
-            Some(index) if line.fs_root == "/" && !into[index].at_fs_root => index,
-            Some(_) => continue,
-            None => {
-                count += 1;
-                count - 1
-            }
-        };
-        if let Some(entry) = into.get_mut(slot) {
-            fill(entry, &line);
-        } else {
-            let mut entry = Mount {
-                mount_point: String::new(),
-                source: String::new(),
-                fs_type: String::new(),
-                major: 0,
-                minor: 0,
-                read_only: false,
-                usage: Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound)),
-                at_fs_root: false,
-                path: PathBuf::new(),
-            };
-            fill(&mut entry, &line);
-            into.push(entry);
-        }
-    }
-    into.truncate(count);
-    Ok(())
-}
-
-/// Takes the next line off `rest`, without its newline.
-fn next_line<'a>(rest: &mut &'a str) -> Option<&'a str> {
-    if rest.is_empty() {
-        return None;
-    }
-    let (line, after) = rest.split_once('\n').unwrap_or((rest, ""));
-    *rest = after;
-    Some(line)
-}
-
-/// Whether a line of `rest` mounts something on `mount_point` (escaped).
-fn mounted_over(rest: &str, mount_point: &str) -> bool {
-    rest.lines()
-        .any(|line| line.split_ascii_whitespace().nth(4) == Some(mount_point))
-}
-
-/// Splits a line: `36 35 98:0 /mnt1 /mnt2 rw,noatime master:1 - ext3
-/// /dev/root rw,errors=continue`, with any number of optional fields before
-/// the `-`.
-fn split_line(line: &str, number: usize) -> Result<Line<'_>, ParseError> {
-    let mut fields = line.split_ascii_whitespace();
-    let mut next = |name: &str| {
-        fields
-            .next()
-            .ok_or_else(|| ParseError::new(number, format!("`{name}` is missing")))
-    };
-    next("mount id")?;
-    next("parent id")?;
-    let device = next("major:minor")?;
-    let fs_root = next("root")?;
-    let mount_point = next("mount point")?;
-    let options = next("mount options")?;
-    while next("-")? != "-" {}
-    let fs_type = next("filesystem type")?;
-    let source = next("source")?;
-    let (major, minor) = device
-        .split_once(':')
-        .ok_or_else(|| ParseError::new(number, format!("expected `major:minor`: {device:?}")))?;
-    let device_number = |field: &str, name: &str| {
-        let value = parse::counter(Some(field), number, name)?;
-        u32::try_from(value).map_err(|_| ParseError::new(number, format!("`{name}` is too large")))
-    };
-    Ok(Line {
-        major: device_number(major, "major")?,
-        minor: device_number(minor, "minor")?,
-        fs_root,
-        mount_point,
-        read_only: options.split(',').any(|option| option == "ro"),
-        fs_type,
-        source,
-    })
-}
-
-/// Writes `line` into `entry`, reusing its strings.
-fn fill(entry: &mut Mount, line: &Line<'_>) {
-    replace_unescaped(&mut entry.mount_point, line.mount_point);
-    replace_unescaped(&mut entry.source, line.source);
-    replace_unescaped(&mut entry.fs_type, line.fs_type);
-    entry.major = line.major;
-    entry.minor = line.minor;
-    entry.read_only = line.read_only;
-    entry.at_fs_root = line.fs_root == "/";
-}
-
-fn replace_unescaped(into: &mut String, field: &str) {
-    into.clear();
-    into.extend(unescaped(field));
-}
-
-/// `field` with the kernel's octal escapes undone: it writes a space, tab,
-/// newline or backslash in a path as `\040`, `\011`, `\012` or `\134`. A
-/// backslash not followed by three octal digits of an ASCII character is
-/// kept as it is.
-fn unescaped(field: &str) -> impl Iterator<Item = char> + '_ {
-    let mut rest = field;
-    std::iter::from_fn(move || {
-        let mut chars = rest.chars();
-        let first = chars.next()?;
-        if first == '\\'
-            && let Some(code) = rest.get(1..4)
-            && let Ok(byte) = u8::from_str_radix(code, 8)
-            && byte.is_ascii()
-            && code.bytes().all(|b| b.is_ascii_digit())
-        {
-            rest = &rest[4..];
-            return Some(char::from(byte));
-        }
-        rest = chars.as_str();
-        Some(first)
-    })
+/// How the reader finds the block device a mount's source names.
+#[derive(Debug)]
+enum Lookup {
+    /// `stat` the source's path under the [`Source`]: a block special file
+    /// gives its device numbers.
+    Stat,
+    /// Sources and the device numbers they resolve to, as tests give them.
+    #[cfg(test)]
+    Table(Vec<(&'static str, u32, u32)>),
 }
 
 /// Reads the mounted filesystems and their usage on each
@@ -274,40 +108,231 @@ fn unescaped(field: &str) -> impl Iterator<Item = char> + '_ {
 #[derive(Debug)]
 pub struct MountsReader {
     source: Source,
-    file: ParsedFile<Vec<Mount>>,
+    file: PathBuf,
+    text: Vec<u8>,
+    nodes: Vec<Node>,
+    /// A device path, unescaped, and the same path under `source`.
+    device_bytes: Vec<u8>,
+    device_path: PathBuf,
+    lookup: Lookup,
+    mounts: Vec<Mount>,
 }
 
 impl MountsReader {
-    /// A reader of `source`'s `proc/self/mountinfo`, taking each mount's
-    /// usage at its mount point under `source`.
+    /// A reader of `source`'s `proc/self/mountinfo`, finding devices and
+    /// taking usage under `source`.
     #[must_use]
     pub fn new(source: &Source) -> Self {
+        Self::with_lookup(source, Lookup::Stat)
+    }
+
+    fn with_lookup(source: &Source, lookup: Lookup) -> Self {
         Self {
             source: source.clone(),
-            file: ParsedFile::new(source.proc_path("self/mountinfo")),
+            file: source.proc_path("self/mountinfo"),
+            text: Vec::new(),
+            nodes: Vec::new(),
+            device_bytes: Vec::new(),
+            device_path: PathBuf::new(),
+            lookup,
+            mounts: Vec::new(),
         }
     }
 
-    /// Reads the mount table, then each listed filesystem's usage.
+    /// Reads the mount table, then each listed filesystem's usage, sorted
+    /// by mount point.
+    ///
+    /// The rules:
+    ///
+    /// 1. A mount is listed when its source is a path under `/dev/` that
+    ///    resolves to a block special file (following links such as
+    ///    `/dev/mapper/vg-root` or `/dev/disk/by-uuid/…`), or it is a ZFS
+    ///    dataset, whose pool is the part of its source before the first
+    ///    `/`.
+    /// 2. A mount hidden under another is left out: a path to it would
+    ///    reach the other.
+    /// 3. One row per device (or pool), keyed by the device node's numbers,
+    ///    not the filesystem's, so btrfs subvolumes and bind mounts of one
+    ///    device are one row. It is named by the shortest of its mount
+    ///    points (`/` before `/home`), the first in byte order of those as
+    ///    short, and its usage is taken there.
     ///
     /// # Errors
     ///
     /// [`ProbeError::Read`] when the mount table cannot be read, and
-    /// [`ProbeError::Parse`] when its contents are not what the kernel
-    /// writes. A filesystem whose usage alone cannot be read has an
+    /// [`ProbeError::Parse`] when a line lacks a field the kernel writes.
+    /// A filesystem whose usage alone cannot be read has an
     /// [`Unavailable`] usage.
     pub fn sample(&mut self) -> Result<&[Mount], ProbeError> {
-        self.file.sample(parse_mountinfo)?;
-        let mounts = self.file.value_mut();
-        for mount in mounts.iter_mut() {
-            self.source.path_into(&mount.mount_point, &mut mount.path);
+        Source::read_bytes_into(&self.file, &mut self.text)?;
+        if let Err(source) = self.choose() {
+            return Err(ProbeError::Parse {
+                path: self.file.clone(),
+                source,
+            });
+        }
+        for mount in &mut self.mounts {
+            self.source.path_into(&mount.point, &mut mount.path);
             mount.usage = usage_at(&mount.path);
         }
-        Ok(mounts)
+        Ok(&self.mounts)
+    }
+
+    /// Chooses the listed mounts, one per device, reusing the entries of
+    /// the last sample for the same devices.
+    fn choose(&mut self) -> Result<(), ParseError> {
+        mountinfo::index(&self.text, &mut self.nodes)?;
+        for mount in &mut self.mounts {
+            mount.seen = false;
+        }
+        for index in 0..self.nodes.len() {
+            let text = std::mem::take(&mut self.text);
+            let chosen = self.consider(&text, index);
+            self.text = text;
+            chosen?;
+        }
+        self.mounts.retain(|m| m.seen);
+        self.mounts.sort_unstable_by(|a, b| a.point.cmp(&b.point));
+        Ok(())
+    }
+
+    /// Takes the mount on line `index` into the list if it is listed,
+    /// visible, and names its device better than the one there.
+    fn consider(&mut self, text: &[u8], index: usize) -> Result<(), ParseError> {
+        let fields = self.nodes[index].fields(text)?;
+        let Some(found) = self.device_of(&fields) else {
+            return Ok(());
+        };
+        let existing = self.mounts.iter().position(|m| same_device(m, found));
+        let better = existing.is_none_or(|at| {
+            let kept = &self.mounts[at];
+            !kept.seen || precedes(fields.point, &kept.point)
+        });
+        if !better || mountinfo::hidden(text, &self.nodes, index) {
+            return Ok(());
+        }
+        let at = existing.unwrap_or_else(|| {
+            self.mounts.push(new_mount());
+            self.mounts.len() - 1
+        });
+        fill(&mut self.mounts[at], &fields, found);
+        Ok(())
+    }
+
+    /// What a line is a filesystem of, when it is listed.
+    fn device_of<'a>(&mut self, fields: &Fields<'a>) -> Option<Found<'a>> {
+        if fields.fs_type == b"zfs" {
+            let pool = fields.source.split(|&b| b == b'/').next()?;
+            return (!pool.is_empty()).then_some(Found::Pool(pool));
+        }
+        if !fields.source.starts_with(b"/dev/") {
+            return None;
+        }
+        mountinfo::replace_unescaped(&mut self.device_bytes, fields.source);
+        let (major, minor) = match &self.lookup {
+            Lookup::Stat => {
+                self.source
+                    .path_into(&self.device_bytes, &mut self.device_path);
+                block_device_at(&self.device_path)?
+            }
+            #[cfg(test)]
+            Lookup::Table(table) => table
+                .iter()
+                .find(|(name, ..)| name.as_bytes() == self.device_bytes.as_slice())
+                .map(|&(_, major, minor)| (major, minor))?,
+        };
+        Some(Found::Block { major, minor })
     }
 }
 
-fn usage_at(path: &std::path::Path) -> Result<MountUsage, Unavailable> {
+/// The device a line names, before it is written into a [`Mount`].
+#[derive(Debug, Clone, Copy)]
+enum Found<'a> {
+    Block { major: u32, minor: u32 },
+    Pool(&'a [u8]),
+}
+
+fn same_device(mount: &Mount, found: Found<'_>) -> bool {
+    match (&mount.device, found) {
+        (MountDevice::Block { major, minor }, Found::Block { major: m, minor: n }) => {
+            *major == m && *minor == n
+        }
+        (MountDevice::ZfsPool(_), Found::Pool(pool)) => {
+            mountinfo::unescaped(pool).eq(mount.pool.iter().copied())
+        }
+        _ => false,
+    }
+}
+
+/// Whether escaped mount point `point` names a device better than `kept`
+/// (unescaped): shorter, or as short and first in byte order.
+fn precedes(point: &[u8], kept: &[u8]) -> bool {
+    let length = mountinfo::unescaped(point).count();
+    length < kept.len()
+        || (length == kept.len() && mountinfo::unescaped(point).lt(kept.iter().copied()))
+}
+
+fn new_mount() -> Mount {
+    Mount {
+        mount_point: String::new(),
+        source: String::new(),
+        fs_type: String::new(),
+        device: MountDevice::Block { major: 0, minor: 0 },
+        read_only: false,
+        usage: Ok(MountUsage::default()),
+        point: Vec::new(),
+        pool: Vec::new(),
+        seen: false,
+        path: PathBuf::new(),
+    }
+}
+
+/// Writes a line into `mount`, reusing its buffers.
+fn fill(mount: &mut Mount, fields: &Fields<'_>, found: Found<'_>) {
+    mountinfo::replace_unescaped(&mut mount.point, fields.point);
+    mountinfo::replace_lossy(&mut mount.mount_point, &mount.point);
+    // `pool` is the scratch buffer for the other fields, then holds the
+    // pool's name (or nothing).
+    let mut bytes = std::mem::take(&mut mount.pool);
+    mountinfo::replace_unescaped(&mut bytes, fields.source);
+    mountinfo::replace_lossy(&mut mount.source, &bytes);
+    mountinfo::replace_unescaped(&mut bytes, fields.fs_type);
+    mountinfo::replace_lossy(&mut mount.fs_type, &bytes);
+    match found {
+        Found::Block { major, minor } => {
+            mount.device = MountDevice::Block { major, minor };
+            bytes.clear();
+        }
+        Found::Pool(pool) => {
+            mountinfo::replace_unescaped(&mut bytes, pool);
+            if let MountDevice::ZfsPool(name) = &mut mount.device {
+                mountinfo::replace_lossy(name, &bytes);
+            } else {
+                let mut name = String::new();
+                mountinfo::replace_lossy(&mut name, &bytes);
+                mount.device = MountDevice::ZfsPool(name);
+            }
+        }
+    }
+    mount.pool = bytes;
+    mount.read_only = fields.read_only;
+    mount.seen = true;
+}
+
+/// The device numbers of the block special file at `path`, following
+/// links; `None` when it is anything else or cannot be reached.
+fn block_device_at(path: &Path) -> Option<(u32, u32)> {
+    let stat = rustix::fs::stat(path).ok()?;
+    let kind = rustix::fs::FileType::from_raw_mode(stat.st_mode);
+    (kind == rustix::fs::FileType::BlockDevice).then(|| {
+        (
+            rustix::fs::major(stat.st_rdev),
+            rustix::fs::minor(stat.st_rdev),
+        )
+    })
+}
+
+fn usage_at(path: &Path) -> Result<MountUsage, Unavailable> {
     let stats = rustix::fs::statvfs(path)
         .map_err(|errno| Unavailable::from(&std::io::Error::from(errno)))?;
     Ok(MountUsage::from_blocks(

@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use rinchmon_probe::{
-    Source, cpu, disk, gpu, host, load, memory, mounts, net, pressure, sampler, schedstat, sensors,
-    swap, vmstat, zram,
+    Source, cpu, cpu_online, disk, gpu, host, load, memory, mounts, net, pressure, sampler,
+    schedstat, sensors, swap, vmstat, zram,
 };
 
 /// The system allocator, counting every allocation and reallocation.
@@ -70,6 +70,11 @@ fn steady_samples_allocate_nothing() {
         "a steady sample of the sampler's collectors, with rates, allocated"
     );
     assert_eq!(
+        allocations_in_second(mounts_on_this_machine()),
+        0,
+        "a steady sample of the mounts allocated"
+    );
+    assert_eq!(
         allocations_in_second(items_that_keep_failing()),
         0,
         "an item that keeps failing allocated"
@@ -95,7 +100,7 @@ fn every_reader_on_the_fixture() -> impl FnMut() {
     let mut chips = sensors::SensorsReader::new(&source);
     let mut hostname = host::HostnameReader::new(&source);
     let mut schedstat = schedstat::SchedStatReader::new(&source);
-    let mut mounts = mounts::MountsReader::new(&source);
+    let mut online = cpu_online::OnlineCpusReader::new(&source);
     move || {
         stat.sample().unwrap();
         meminfo.sample().unwrap();
@@ -109,14 +114,43 @@ fn every_reader_on_the_fixture() -> impl FnMut() {
         assert_eq!(interfaces.sample().unwrap().len(), 7);
         assert!(gpus.sample().unwrap()[1].busy().is_some());
         assert_eq!(chips.sample().unwrap().len(), 8);
-        assert_eq!(hostname.sample().unwrap(), "desktop");
+        assert_eq!(hostname.sample().unwrap(), Some("desktop"));
         assert_eq!(schedstat.sample().unwrap().cpus.len(), 32);
-        // `/` stands for the fixture's own root, so its `statvfs` succeeds;
-        // the other two mount points are missing, so theirs fail.
+        assert_eq!(online.sample().unwrap(), 32);
+    }
+}
+
+/// Samples the mounts under a root whose `/dev/disk` links to a block
+/// device of the machine running the test, so the block-device `stat` and
+/// the `statvfs` both succeed, beside sources that are not block devices
+/// and a mount point that is missing.
+#[cfg(test)]
+fn mounts_on_this_machine() -> impl FnMut() {
+    let root = tempfile::tempdir().unwrap();
+    let device = std::fs::read_dir("/sys/class/block")
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .find(|name| Path::new("/dev").join(name).exists())
+        .expect("the machine running the tests has a block device in /dev");
+    std::fs::create_dir_all(root.path().join("dev")).unwrap();
+    std::fs::create_dir_all(root.path().join("proc/self")).unwrap();
+    std::os::unix::fs::symlink(Path::new("/dev").join(device), root.path().join("dev/disk"))
+        .unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/desktop-32-threads/proc/self/mountinfo");
+    let mut table = std::fs::read_to_string(fixture).unwrap();
+    table.push_str("900 33 8:1 / /home rw - ext4 /dev/disk rw\n");
+    table.push_str("901 33 8:1 / /missing rw - ext4 /dev/disk rw\n");
+    table.push_str("902 33 8:1 / /also rw - ext4 /dev/null rw\n");
+    std::fs::write(root.path().join("proc/self/mountinfo"), table).unwrap();
+    std::fs::create_dir_all(root.path().join("home")).unwrap();
+    let mut mounts = mounts::MountsReader::new(&Source::at(root.path()));
+    move || {
+        let _root = &root;
         let mounts = mounts.sample().unwrap();
-        assert_eq!(mounts.len(), 3);
+        assert_eq!(mounts.len(), 1);
+        assert_eq!(mounts[0].mount_point, "/home");
         assert!(mounts[0].usage.is_ok());
-        assert!(mounts[1..].iter().all(|m| m.usage.is_err()));
     }
 }
 

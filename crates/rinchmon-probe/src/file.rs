@@ -44,12 +44,6 @@ impl<T> ParsedFile<T> {
         Ok(&self.value)
     }
 
-    /// The value the last sample parsed, for a reader that adds to it
-    /// what the file does not hold.
-    pub(crate) fn value_mut(&mut self) -> &mut T {
-        &mut self.value
-    }
-
     /// Reads the file and parses it with `parse` into the kept value, for an
     /// item that fails on its own: the failure is an [`Unavailable`], and
     /// building it allocates nothing (beyond the message `parse` builds for a
