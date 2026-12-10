@@ -14,6 +14,7 @@ use crate::net::{Interface, NetRates};
 use crate::pressure::SystemPressure;
 use crate::sensors::HwmonChip;
 use crate::swap::SwapDevice;
+use crate::thermal::ThermalZone;
 use crate::vmstat::{VmRates, VmStat};
 use crate::zram::ZramDevice;
 
@@ -74,6 +75,10 @@ pub struct Sample<'a> {
     /// asked to read them
     /// ([`Collectors::with_processes`](super::Collectors::with_processes)).
     pub processes: Option<Result<Processes<'a>, Unavailable>>,
+    /// Every thermal zone's temperature, read with the sensors and `None`
+    /// on the same samples. A zone that is also a hwmon chip's
+    /// temperature says so ([`ThermalZone::in_hwmon`]).
+    pub thermal_zones: Option<Result<&'a [ThermalZone], Unavailable>>,
 }
 
 /// CPU time: the counters since boot, and how the time since the sample

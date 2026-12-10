@@ -255,10 +255,9 @@ fn waiting_is_the_run_queue_wait_over_the_time_between_samples() {
 #[test]
 fn waiting_a_kernel_never_provides_is_said_to_be_permanent() {
     let (dir, source) = scratch();
-    let mut collectors = Collectors::new(&source);
     let start = Instant::now();
     // No file: a kernel built without CONFIG_SCHEDSTATS.
-    let missing = collectors.take(start, false).waiting;
+    let missing = Collectors::new(&source).take(start, false).waiting;
     assert_eq!(missing, Err(Unavailable::NotProvided));
     // A format version whose fields are not known, or no version at all.
     for text in [
@@ -267,7 +266,7 @@ fn waiting_a_kernel_never_provides_is_said_to_be_permanent() {
         "",
     ] {
         write(&dir, "proc/schedstat", text);
-        let waiting = collectors.take(start, false).waiting;
+        let waiting = Collectors::new(&source).take(start, false).waiting;
         assert_eq!(waiting, Err(Unavailable::NotProvided), "{text:?}");
         assert!(waiting.unwrap_err().is_permanent());
     }
@@ -277,8 +276,99 @@ fn waiting_a_kernel_never_provides_is_said_to_be_permanent() {
         "proc/schedstat",
         "version 16\ncpu0 0 x 0 0 0 0 0 0 0\n",
     );
+    let mut collectors = Collectors::new(&source);
     let waiting = collectors.take(start, false).waiting.unwrap_err();
     assert!(!waiting.is_permanent(), "{waiting:?}");
+    // And does: the file is read again.
+    write(
+        &dir,
+        "proc/schedstat",
+        "version 16\ncpu0 0 0 0 0 0 0 0 0 0\n",
+    );
+    assert_eq!(collectors.take(start, false).waiting, Ok(None));
+}
+
+#[test]
+fn waiting_a_kernel_never_provides_is_not_read_again() {
+    let (dir, source) = scratch();
+    let mut collectors = Collectors::new(&source);
+    let start = Instant::now();
+    assert_eq!(
+        collectors.take(start, false).waiting,
+        Err(Unavailable::NotProvided)
+    );
+    write(
+        &dir,
+        "proc/schedstat",
+        "version 15\ncpu0 0 0 0 0 0 0 0 0 0\n",
+    );
+    assert_eq!(
+        collectors.take(start, false).waiting,
+        Err(Unavailable::NotProvided)
+    );
+}
+
+#[test]
+fn a_gpus_hwmon_chip_is_left_to_the_gpu_reader() {
+    // Reading amdgpu's chip takes the card's runtime-PM reference: the
+    // sensors reader, every 5 s, would keep a card with a 10 s delay
+    // awake. The GPU reader reads it at the card's pace.
+    let (dir, source) = crate::test_support::copy_fixture("desktop-32-threads");
+    let power = "sys/class/drm/card0/device/power";
+    write(&dir, &format!("{power}/control"), "auto\n");
+    write(&dir, &format!("{power}/autosuspend_delay_ms"), "10000\n");
+    write(&dir, &format!("{power}/runtime_status"), "active\n");
+    let mut collectors = Collectors::new(&source);
+    let start = Instant::now();
+    for second in [0, 5, 10] {
+        let sample = collectors.take(start + Duration::from_secs(second), true);
+        let gpus = sample.gpus.unwrap();
+        let chip = gpus[0].hwmon_chip().unwrap().to_owned();
+        assert!(
+            gpus[0]
+                .sensors()
+                .unwrap()
+                .iter()
+                .all(|s| s.value().is_some())
+        );
+        let chips = sample.sensors.unwrap().unwrap();
+        let left = chips.iter().find(|c| c.id() == chip).unwrap();
+        assert!(left.sensors().unwrap().iter().all(|s| s.value().is_none()));
+        let others = chips.iter().filter(|c| c.name() == Some(Ok("k10temp")));
+        assert!(
+            others
+                .flat_map(|c| c.sensors().unwrap())
+                .all(|s| s.value().is_some())
+        );
+    }
+}
+
+#[test]
+fn a_gpus_hwmon_chip_is_left_alone_when_the_gpu_reader_fails() {
+    // `/sys/class/drm` cannot be listed, so no GPU reader names the
+    // amdgpu chips; they are still on display controllers, and not read.
+    let (dir, source) = crate::test_support::copy_fixture("desktop-32-threads");
+    std::fs::remove_dir_all(dir.path().join("sys/class/drm")).unwrap();
+    write(&dir, "sys/class/drm", "not a directory\n");
+    let mut collectors = Collectors::new(&source);
+    let sample = collectors.take(Instant::now(), true);
+    assert!(sample.gpus.is_err());
+    let chips = sample.sensors.unwrap().unwrap();
+    let gpu_chips: Vec<_> = chips.iter().filter(|c| c.parent().is_display()).collect();
+    assert_eq!(gpu_chips.len(), 2, "the desktop's two amdgpu chips");
+    for chip in gpu_chips {
+        assert_eq!(chip.name(), Some(Ok("amdgpu")));
+        assert!(chip.sensors().unwrap().iter().all(|s| s.value().is_none()));
+    }
+    let k10temp = chips.iter().find(|c| c.name() == Some(Ok("k10temp")));
+    assert!(
+        k10temp
+            .unwrap()
+            .sensors()
+            .unwrap()
+            .iter()
+            .all(|s| s.value().is_some())
+    );
 }
 
 #[test]

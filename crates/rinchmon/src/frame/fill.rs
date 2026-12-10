@@ -1,14 +1,17 @@
 //! How each collector's reading fills its part of a [`Frame`](super::Frame).
 
+use std::time::{Duration, Instant};
+
 use rinchmon_probe::Unavailable;
 use rinchmon_probe::disk::{Disk, DiskKind, DiskRates};
-use rinchmon_probe::gpu::Gpu;
+use rinchmon_probe::gpu::{BusySource, Gpu};
 use rinchmon_probe::memory::MemInfo;
 use rinchmon_probe::net::{Interface, NetKind, NetRates};
 use rinchmon_probe::pressure::{ResourcePressure, SystemPressure};
 use rinchmon_probe::sampler::Sample;
 use rinchmon_probe::sensors::{HwmonChip, Sensor, SensorKind};
 use rinchmon_probe::swap::SwapDevice;
+use rinchmon_probe::thermal::ThermalZone;
 use rinchmon_probe::zram::ZramDevice;
 
 use super::{
@@ -200,8 +203,8 @@ fn temperatures(into: &mut Vec<Labelled>, sensors: &[Sensor]) -> bool {
     })
 }
 
-/// Each GPU.
-pub(super) fn gpus(into: &mut Items<GpuValues>, gpus: Result<&[Gpu], Unavailable>) {
+/// Each GPU, from a sample `taken` then.
+pub(super) fn gpus(into: &mut Items<GpuValues>, gpus: Result<&[Gpu], Unavailable>, taken: Instant) {
     into.fill(
         gpus.map(<[Gpu]>::iter),
         |gpu, item: &mut Item<GpuValues>| {
@@ -210,17 +213,26 @@ pub(super) fn gpus(into: &mut Items<GpuValues>, gpus: Result<&[Gpu], Unavailable
                 Some(busy) => busy.map(percent).map_err(Some),
                 None => Err(None),
             };
+            values.busy_of_clients = gpu.busy_source() == Some(BusySource::Clients);
+            values.clock = optional(gpu.core_clock());
             values.vram = match gpu.vram() {
                 Some(Ok(vram)) => Ok((vram.used.min(vram.total), vram.total)),
                 Some(Err(reason)) => Err(Some(reason)),
                 None => Err(None),
             };
             values.asleep = gpu.is_suspended() == Ok(true);
+            // A card asleep, or not read yet since it woke, has no values to
+            // be held: nothing says how old they are.
+            let read_at = gpu.read_at();
+            values.read_every = read_at.and(gpu.read_every()).map(seconds);
+            values.busy_read_every = gpu.busy_read_at().and(gpu.busy_read_every()).map(seconds);
+            values.age = read_at.map(|at| seconds(taken.saturating_duration_since(at)));
+            values.waiting = gpu.waits_for_another_gpu();
             values.power_limit = optional(gpu.power_limit());
             let mut changed = match gpu.sensors() {
                 Ok(sensors) => {
                     values.sensors_why = None;
-                    values.power = gpu.power().map_or(Err(None), reading);
+                    values.power = optional(gpu.power());
                     temperatures(&mut values.temperatures, sensors)
                 }
                 Err(reason) => {
@@ -264,39 +276,115 @@ fn has_temperatures(chip: &HwmonChip) -> bool {
     })
 }
 
+/// Where a row of the Temperatures card comes from.
+#[derive(Clone, Copy)]
+enum Temperatures<'a> {
+    /// A hwmon chip.
+    Chip(&'a HwmonChip),
+    /// A thermal zone that is no hwmon chip.
+    Zone(&'a ThermalZone),
+}
+
 /// The sensor chips with temperatures, but the GPUs' own, which their GPU
-/// shows.
+/// shows; then the thermal zones that are no hwmon chip.
+///
+/// A thermal zone of a CPU is left out when a hwmon chip measures the CPU:
+/// both read the same sensor (`x86_pkg_temp` is the package temperature
+/// `coretemp` reads too), and hwmon names its inputs; so every CPU zone is
+/// left out once any shown chip measures the CPU. Zones that could not be
+/// listed are left out; `/sys/class/thermal` is one directory, readable by
+/// everyone, when the kernel has it. When the hwmon chips could not be
+/// listed, the card says why, with no zones: which of them a chip also
+/// reads is not known then.
 pub(super) fn chips(
     into: &mut Items<ChipValues>,
     chips: Result<&[HwmonChip], Unavailable>,
+    zones: &[ThermalZone],
     gpus: Result<&[Gpu], Unavailable>,
 ) {
     let gpus = gpus.unwrap_or_default();
+    let is_shown = move |chip: &&HwmonChip| {
+        // A GPU's chip is the GPU card's, and is not read for this one
+        // (`SensorsReader::sample_leaving`).
+        has_temperatures(chip)
+            && !chip.parent().is_display()
+            && !gpus.iter().any(|gpu| gpu.hwmon_chip() == Some(chip.id()))
+    };
+    let chip_device = |chip: &HwmonChip| {
+        Device::of_chip(
+            chip.name().and_then(Result::ok).unwrap_or(""),
+            chip.parent(),
+        )
+    };
+    let hwmon_has_cpu = chips.is_ok_and(|chips| {
+        chips
+            .iter()
+            .filter(is_shown)
+            .any(|chip| chip_device(chip) == Device::Cpu)
+    });
+    let zones = zones.iter().filter(move |zone| {
+        let of_cpu = zone
+            .kind()
+            .is_ok_and(|kind| Device::of_zone(kind) == Device::Cpu);
+        !zone.in_hwmon() && (!of_cpu || !hwmon_has_cpu)
+    });
     let shown = chips.map(|chips| {
-        chips.iter().filter(move |chip| {
-            has_temperatures(chip) && !gpus.iter().any(|gpu| gpu.hwmon_chip() == Some(chip.id()))
-        })
+        chips
+            .iter()
+            .filter(is_shown)
+            .map(Temperatures::Chip)
+            .chain(zones.map(Temperatures::Zone))
     });
-    into.fill(shown, |chip, item: &mut Item<ChipValues>| {
-        let values = &mut item.values;
-        let mut changed = match chip.sensors() {
-            Ok(sensors) => {
-                values.sensors_why = None;
-                temperatures(&mut values.temperatures, sensors)
-            }
-            Err(reason) => {
-                values.sensors_why = Some(reason);
-                fill_vec(
-                    &mut values.temperatures,
-                    std::iter::empty::<()>(),
-                    |(), _| false,
-                )
-            }
-        };
-        changed |= set_str(&mut item.head.key, chip.id());
-        let name = chip.name().and_then(Result::ok).unwrap_or("");
-        changed |= set(&mut values.device, Device::of_chip(name, chip.parent()));
-        changed |= set_joined(&mut item.head.name, chip.disks().unwrap_or_default());
-        changed | set_str(&mut item.head.label, name)
+    into.fill(shown, |source, item: &mut Item<ChipValues>| match source {
+        Temperatures::Chip(chip) => fill_chip(chip, chip_device(chip), item),
+        Temperatures::Zone(zone) => fill_zone(zone, item),
     });
+}
+
+/// A duration in whole seconds, rounded to the nearest.
+fn seconds(duration: Duration) -> u32 {
+    let rounded = duration + Duration::from_millis(500);
+    u32::try_from(rounded.as_secs()).unwrap_or(u32::MAX)
+}
+
+/// A hwmon chip's row, of a chip that measures `device`.
+fn fill_chip(chip: &HwmonChip, device: Device, item: &mut Item<ChipValues>) -> bool {
+    let values = &mut item.values;
+    let mut changed = match chip.sensors() {
+        Ok(sensors) => {
+            values.sensors_why = None;
+            temperatures(&mut values.temperatures, sensors)
+        }
+        Err(reason) => {
+            values.sensors_why = Some(reason);
+            fill_vec(
+                &mut values.temperatures,
+                std::iter::empty::<()>(),
+                |(), _| false,
+            )
+        }
+    };
+    changed |= set_str(&mut item.head.key, chip.id());
+    changed |= set(&mut values.device, device);
+    changed |= set_joined(&mut item.head.name, chip.disks().unwrap_or_default());
+    changed
+        | set_str(
+            &mut item.head.label,
+            chip.name().and_then(Result::ok).unwrap_or(""),
+        )
+}
+
+/// A thermal zone's row: one temperature, labelled by its zone's type.
+fn fill_zone(zone: &ThermalZone, item: &mut Item<ChipValues>) -> bool {
+    let values = &mut item.values;
+    values.sensors_why = None;
+    let kind = zone.kind().unwrap_or("");
+    let mut changed = temperatures(
+        &mut values.temperatures,
+        std::slice::from_ref(zone.sensor()),
+    );
+    changed |= set_str(&mut item.head.key, zone.id());
+    changed |= set(&mut values.device, Device::of_zone(kind));
+    changed |= set_joined::<&str>(&mut item.head.name, &[]);
+    changed | set_str(&mut item.head.label, kind)
 }

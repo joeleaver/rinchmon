@@ -1,0 +1,8 @@
+Name:	kworker/0:0-events
+State:	S (sleeping)
+Tgid:	3
+Pid:	3
+PPid:	2
+Uid:	0	0	0	0
+Gid:	0	0	0	0
+Threads:	1

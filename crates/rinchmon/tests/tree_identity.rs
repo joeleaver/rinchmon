@@ -37,18 +37,23 @@ fn place(app: &TestApp, name: &str) -> Option<usize> {
 }
 
 /// Adds `ticks` of user time to process `pid` of `machine`, as if it ran.
-fn run(machine: &Path, pid: u32, ticks: u64) {
+fn run(machine: &Path, pid: u32, ticks: u64) -> std::io::Result<()> {
+    let bad = |what: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, what.to_owned());
     let path = machine.join(format!("proc/{pid}/stat"));
-    let stat = std::fs::read_to_string(&path).expect("its stat");
-    let (head, rest) = stat.split_at(stat.rfind(')').expect("a stat") + 1);
+    let stat = std::fs::read_to_string(&path)?;
+    let end = stat.rfind(')').ok_or_else(|| bad("a stat ends its name"))?;
+    let (head, rest) = stat.split_at(end + 1);
     let mut fields: Vec<String> = rest.split_whitespace().map(str::to_owned).collect();
     // `utime` is the 14th field; the 3rd is the first after the name.
-    let utime: u64 = fields[11].parse().expect("a number");
+    let utime: u64 = fields
+        .get(11)
+        .and_then(|utime| utime.parse().ok())
+        .ok_or_else(|| bad("a stat has its user time"))?;
     fields[11] = (utime + ticks).to_string();
     // Written whole and renamed in, so a sample never reads half of it.
     let building = machine.join(format!("proc/{pid}/.stat"));
-    std::fs::write(&building, format!("{head} {}\n", fields.join(" "))).expect("written");
-    std::fs::rename(&building, &path).expect("renamed");
+    std::fs::write(&building, format!("{head} {}\n", fields.join(" ")))?;
+    std::fs::rename(&building, &path)
 }
 
 #[test]
@@ -68,7 +73,7 @@ fn a_row_keeps_its_node_through_samples_and_re_sorts() {
     // the top at the next re-sort.
     let busy = machine.path().to_owned();
     wait_for(&mut app, "Konsole at the top", |app| {
-        run(&busy, KONSOLE, 1_000);
+        run(&busy, KONSOLE, 1_000).expect("Konsole ran");
         place(app, "Konsole") == Some(0)
     });
 

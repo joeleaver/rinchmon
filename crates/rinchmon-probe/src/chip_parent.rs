@@ -29,12 +29,32 @@ pub enum ChipParent {
         /// The device's `type`.
         kind: Option<u8>,
     },
+    /// A thermal zone, with its `type` when it could be read: the thermal
+    /// core makes a hwmon chip of the zones of each type, as a child of the
+    /// first of them (`drivers/thermal/thermal_hwmon.c`), and names the chip
+    /// after the type with `-` made `_` (`cpu-thermal` is `cpu_thermal`).
+    ThermalZone {
+        /// The zone's `type`.
+        kind: Option<String>,
+    },
     /// A device on another bus or class, named as sysfs names it (`i2c`,
     /// `platform`, `acpi`).
     Other(String),
 }
 
+/// The PCI base class of display controllers (`0x03`, in the PCI-SIG's
+/// *PCI Code and ID Assignment Specification*): GPUs, discrete and
+/// integrated alike.
+const PCI_DISPLAY: u32 = 0x03;
+
 impl ChipParent {
+    /// Whether the chip is on a display controller, a GPU: a PCI function
+    /// whose base class is `0x03`.
+    #[must_use]
+    pub fn is_display(&self) -> bool {
+        matches!(self, Self::Pci { class: Some(class) } if class >> 16 == PCI_DISPLAY)
+    }
+
     /// Reads the parent of the chip in `dir`.
     pub(crate) fn read(dir: &Path) -> Self {
         let device = dir.join("device");
@@ -60,6 +80,9 @@ impl ChipParent {
                     .and_then(|()| parse_hex(buf.trim())),
             },
             "nvme" => Self::Nvme,
+            "thermal" => Self::ThermalZone {
+                kind: sysfs::read_text(&device.join("type")).and_then(Result::ok),
+            },
             "scsi" => Self::Scsi {
                 kind: sysfs::read_value(&device.join("type"), &mut buf).ok(),
             },

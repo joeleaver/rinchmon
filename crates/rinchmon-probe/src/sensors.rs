@@ -278,7 +278,8 @@ impl SensorsReader {
     }
 
     /// Reads every chip's sensors now. A chip whose device is runtime
-    /// suspended is left alone, and its sensors are not read. A sensor
+    /// suspended is left alone, and its sensors are not read, as is a
+    /// GPU's chip ([`sample_leaving`](Self::sample_leaving)). A sensor
     /// whose file cannot be read or parsed is [`Unavailable`]; the rest are
     /// read as usual.
     ///
@@ -286,11 +287,35 @@ impl SensorsReader {
     ///
     /// The errors of [`rescan`](Self::rescan) on the first sample.
     pub fn sample(&mut self) -> Result<&[HwmonChip], ProbeError> {
+        self.sample_leaving(|_| false)
+    }
+
+    /// Reads every chip's sensors now, as [`sample`](Self::sample) does,
+    /// but those of each chip whose [`id`](HwmonChip::id) `leave` names,
+    /// and of each chip on a PCI display controller, which have no value.
+    /// A GPU's chip is left to the [`GpuReader`](crate::gpu::GpuReader),
+    /// which reads it only as often as the card's runtime PM allows: many
+    /// GPU drivers take the card's runtime-PM reference to read their chip,
+    /// which would keep it awake. A chip on a display controller is left
+    /// alone even when no GPU reader lists it (its class could not be
+    /// listed, or it failed): reading it here could keep a GPU awake.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`rescan`](Self::rescan) on the first sample.
+    pub fn sample_leaving(
+        &mut self,
+        leave: impl Fn(&str) -> bool,
+    ) -> Result<&[HwmonChip], ProbeError> {
         if !self.scanned {
             self.rescan()?;
         }
         for chip in &mut self.chips {
-            chip.inputs.sample(&mut self.buf);
+            if leave(&chip.id) || chip.parent.is_display() {
+                chip.inputs.leave();
+            } else {
+                chip.inputs.sample(&mut self.buf);
+            }
         }
         Ok(&self.chips)
     }

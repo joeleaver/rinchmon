@@ -28,8 +28,6 @@ pub mod disk;
 mod error;
 mod file;
 pub mod gpu;
-mod gpu_name;
-mod gpu_readings;
 pub mod host;
 mod hwmon;
 mod hwmon_limit;
@@ -51,6 +49,7 @@ pub mod swap;
 mod sysfs;
 #[cfg(test)]
 mod test_support;
+pub mod thermal;
 pub mod vmstat;
 pub mod zram;
 

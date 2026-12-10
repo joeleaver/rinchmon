@@ -5,6 +5,9 @@
 //!    SCSI disk is a drive, a PCI display controller a GPU;
 //! 2. otherwise its driver's documented role, from [`DRIVERS`];
 //! 3. otherwise [`Device::Other`], listed under its own name.
+//!
+//! A thermal zone, and the hwmon chip the kernel makes of a zone, is
+//! classed by the zone's `type` ([`Device::of_zone`]).
 
 use rinchmon_probe::sensors::ChipParent;
 
@@ -88,11 +91,22 @@ pub const DRIVERS: [(&str, Device, &str, &str); 9] = [
     ),
 ];
 
+/// Thermal zone types whose role the kernel documents: the type, the kind
+/// of device it measures, where that is documented, and the sentence there
+/// that says so.
+pub const ZONE_TYPES: [(&str, Device, &str, &str); 1] = [(
+    "x86_pkg_temp",
+    Device::Cpu,
+    "Documentation/driver-api/thermal/x86_pkg_temperature_thermal.rst",
+    "This driver register CPU digital temperature package level sensor as a thermal zone",
+)];
+
+/// The suffix the device tree binding requires of a thermal zone's node
+/// name, which is the zone's type.
+const DT_ZONE_SUFFIX: &str = "-thermal";
+
 /// The SCSI peripheral device type of a disk (`TYPE_DISK`).
 const SCSI_DISK: u8 = 0;
-
-/// The PCI base class of display controllers.
-const PCI_DISPLAY: u32 = 0x03;
 
 impl Device {
     /// Every kind, in the graph's series order.
@@ -106,12 +120,41 @@ impl Device {
             | ChipParent::Scsi {
                 kind: Some(SCSI_DISK),
             } => Self::Drive,
-            ChipParent::Pci { class: Some(class) } if class >> 16 == PCI_DISPLAY => Self::Gpu,
+            parent if parent.is_display() => Self::Gpu,
+            ChipParent::ThermalZone { kind: Some(kind) } => Self::of_zone(kind),
             _ => DRIVERS
                 .iter()
                 .find(|(driver, ..)| *driver == name)
                 .map_or(Self::Other, |&(_, device, ..)| device),
         }
+    }
+
+    /// What the thermal zone of type `kind` measures: the role
+    /// [`ZONE_TYPES`] documents, or a processor's, for a zone from a device
+    /// tree named for one; anything else is [`Device::Other`].
+    ///
+    /// A zone from a device tree is named after its node there
+    /// (`thermal_zone_device_register_with_trips(np->name, ...)` in
+    /// `drivers/thermal/thermal_of.c`), a name the binding requires to end
+    /// in `-thermal`, and whose own example names a CPU's zone
+    /// `cpu0-thermal` (`Documentation/devicetree/bindings/thermal/
+    /// thermal-zones.yaml`). Such a zone is a CPU's when the first word of
+    /// its name is `cpu`, alone or numbered: `cpu-thermal`,
+    /// `cpu0-thermal`, `cpu-big0-thermal`. Any other name (`soc-thermal`,
+    /// `cluster0-thermal`, `cpuss0-thermal`) says nothing the binding
+    /// defines, and is not guessed at.
+    #[must_use]
+    pub fn of_zone(kind: &str) -> Self {
+        if let Some(&(_, device, ..)) = ZONE_TYPES.iter().find(|(zone, ..)| *zone == kind) {
+            return device;
+        }
+        let first_word = kind
+            .strip_suffix(DT_ZONE_SUFFIX)
+            .and_then(|name| name.split('-').next());
+        let is_cpu = first_word
+            .and_then(|word| word.strip_prefix("cpu"))
+            .is_some_and(|number| number.bytes().all(|byte| byte.is_ascii_digit()));
+        if is_cpu { Self::Cpu } else { Self::Other }
     }
 
     /// Its series index in the graph.
@@ -203,6 +246,57 @@ mod tests {
         assert_eq!(Device::of_chip("nvme", &unread), Device::Drive);
         let tape = ChipParent::Scsi { kind: Some(1) };
         assert_eq!(Device::of_chip("drivetemp", &tape), Device::Drive);
+    }
+
+    #[test]
+    fn each_zone_type_s_role_is_the_one_its_documentation_states() {
+        for (kind, device, source, says) in ZONE_TYPES {
+            assert_eq!(device, Device::Cpu, "{kind}");
+            assert!(says.contains("CPU"), "{kind}: {source}");
+            assert_eq!(Device::of_zone(kind), device);
+        }
+    }
+
+    #[test]
+    fn a_device_tree_zone_named_for_a_cpu_is_the_cpu_s() {
+        for kind in [
+            "cpu-thermal",
+            "cpu0-thermal",
+            "cpu12-thermal",
+            "cpu-big0-thermal",
+        ] {
+            assert_eq!(Device::of_zone(kind), Device::Cpu, "{kind}");
+        }
+        for kind in [
+            "gpu-thermal",
+            "soc-thermal",
+            "cluster0-thermal",
+            "cpuss0-thermal",
+            "cpu_thermal",
+            "cpu",
+            "acpitz",
+            "x86_pkg_temp_x",
+            "-thermal",
+        ] {
+            assert_eq!(Device::of_zone(kind), Device::Other, "{kind}");
+        }
+    }
+
+    #[test]
+    fn the_hwmon_chip_of_a_zone_is_classed_by_the_zone_s_type() {
+        let zone = |kind: &str| ChipParent::ThermalZone {
+            kind: Some(kind.to_owned()),
+        };
+        assert_eq!(
+            Device::of_chip("cpu_thermal", &zone("cpu-thermal")),
+            Device::Cpu
+        );
+        assert_eq!(
+            Device::of_chip("gpu_thermal", &zone("gpu-thermal")),
+            Device::Other
+        );
+        let unread = ChipParent::ThermalZone { kind: None };
+        assert_eq!(Device::of_chip("cpu_thermal", &unread), Device::Other);
     }
 
     #[test]

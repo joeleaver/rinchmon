@@ -12,7 +12,10 @@ use rinchmon_probe::Unavailable;
 use support::{DESKTOP, attributes, copy_tree, has_rates, mount, texts, wait_for};
 
 /// The hand-built 2-thread virtual machine.
-const SMALL_VM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/vm-2-threads");
+const SMALL_VM: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../rinchmon-probe/tests/fixtures/vm-2-threads"
+);
 
 /// The Load card's legend values: using, waiting for a CPU, waiting for I/O.
 fn load_legend(app: &TestApp) -> Vec<String> {

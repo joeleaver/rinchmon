@@ -206,15 +206,15 @@ fn two(series: &[History<f64>]) -> [&History<f64>; 2] {
     [&series[0], &series[1]]
 }
 
-/// Whether every process in `sample` has had its proportional memory read:
-/// the plan reads it a few at a time, and the apps' figures move until it
-/// has.
+/// Whether every process in `sample` has had its proportional memory read,
+/// or it has none: the plan reads it a few at a time, and the apps'
+/// figures move until it has.
 fn memory_read(sample: &Sample<'_>) -> bool {
     sample
         .processes
         .as_ref()
         .and_then(|processes| processes.as_ref().ok())
-        .is_some_and(|processes| {
+        .is_none_or(|processes| {
             processes
                 .processes
                 .iter()
@@ -224,9 +224,24 @@ fn memory_read(sample: &Sample<'_>) -> bool {
 
 #[test]
 fn a_steady_sample_allocates_nothing_in_the_window() {
+    // The desktop has hwmon chips and GPUs; the board, thermal zones shown
+    // beside a hwmon chip; the server, zones left out for its chips.
+    for machine in [
+        "desktop-32-threads",
+        "arm-board-openrc",
+        "server-lvm-raid-luks",
+    ] {
+        steady_on(machine);
+    }
+}
+
+/// Samples `machine` until steady, then checks that a steady sample
+/// allocates nothing.
+fn steady_on(machine: &str) {
     let source = Source::at(
         Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../rinchmon-probe/tests/fixtures/desktop-32-threads"),
+            .join("../rinchmon-probe/tests/fixtures")
+            .join(machine),
     );
     let demand = SharedDemand::default();
     let plan = ProcessPlan {
@@ -269,7 +284,9 @@ fn a_steady_sample_allocates_nothing_in_the_window() {
         let sample = collectors.take(at, true);
         let settled = memory_read(&sample);
         handoff.post(&sample, SystemTime::now(), |_| {});
-        let mailbox = reader.take(&handoff).expect("each sample is new");
+        let mailbox = reader
+            .take(&handoff)
+            .unwrap_or_else(|| panic!("{machine}: each sample is new"));
         latest.clone_from(mailbox.frame());
         store.clone_from(mailbox.store());
         drop(mailbox);
@@ -305,22 +322,26 @@ fn a_steady_sample_allocates_nothing_in_the_window() {
     assert_eq!(
         ALLOCATIONS.load(Ordering::Relaxed) - before,
         0,
-        "a steady sample allocated in the window's data"
+        "{machine}: a steady sample allocated in the window's data"
     );
-    assert!(out.0 > 0, "something was drawn");
+    assert!(out.0 > 0, "{machine}: something was drawn");
     assert!(
         latest.apps.rows().iter().any(|row| row.pid.is_some()),
-        "the fixture's processes are in the table"
+        "{machine}: the fixture's processes are in the table"
     );
-    assert!(!trees.lines.is_empty(), "the trees have lines");
+    assert!(!trees.lines.is_empty(), "{machine}: the trees have lines");
     let named = |top: Option<[rinchmon::biggest::Entry; 3]>| {
         top.is_some_and(|top| {
             top.iter()
                 .any(|&entry| store.biggest.named(entry).is_some())
         })
     };
-    assert!(
+    // The other machines' fixtures hold no memory, and nothing is the
+    // biggest of nothing.
+    let holds_memory = latest.apps.rows().iter().any(|row| row.figures.ram > 0);
+    assert_eq!(
         named(store.biggest.ram.latest()),
-        "the biggest apps are named"
+        holds_memory,
+        "{machine}: the biggest apps are named, if any hold memory"
     );
 }

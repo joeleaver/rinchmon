@@ -1,0 +1,13 @@
+Name:	bash
+State:	S (sleeping)
+Tgid:	905
+Pid:	905
+PPid:	900
+Uid:	1000	1000	1000	1000
+Gid:	1000	1000	1000	1000
+VmRSS:	5000 kB
+RssAnon:	2500 kB
+RssFile:	2500 kB
+RssShmem:	0 kB
+VmSwap:	0 kB
+Threads:	1

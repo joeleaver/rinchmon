@@ -17,6 +17,7 @@ use crate::schedstat::{SchedStat, SchedStatReader};
 use crate::sensors::SensorsReader;
 use crate::source::Source;
 use crate::swap::SwapsReader;
+use crate::thermal::ThermalReader;
 use crate::vmstat::{VmStat, VmStatReader};
 use crate::zram::ZramReader;
 
@@ -44,6 +45,7 @@ pub struct Collectors {
     net: NetReader,
     gpus: GpuReader,
     sensors: SensorsReader,
+    thermal: ThermalReader,
     online: OnlineCpusReader,
     schedstat: SchedStatReader,
     hostname: HostnameReader,
@@ -83,6 +85,7 @@ impl Collectors {
             net: NetReader::new(source),
             gpus: GpuReader::new(source),
             sensors: SensorsReader::new(source),
+            thermal: ThermalReader::new(source),
             online: OnlineCpusReader::new(source),
             schedstat: SchedStatReader::new(source),
             hostname: HostnameReader::new(source),
@@ -111,8 +114,8 @@ impl Collectors {
         self
     }
 
-    /// Reads every collector now, the sensors too when `read_sensors` is
-    /// set, and takes the rates against the last sample.
+    /// Reads every collector now, the sensors and thermal zones too when
+    /// `read_sensors` is set, and takes the rates against the last sample.
     ///
     /// `at` is when the sample is taken, from the caller's clock: the rates
     /// are over the time between one sample's `at` and the next one's, so
@@ -190,6 +193,14 @@ impl Collectors {
         };
 
         let processes = self.processes.as_mut().map(|processes| processes.take(at));
+        let gpus = self.gpus.sample(at).map_err(|e| Unavailable::from(&e));
+        // A GPU's chip is read by the GPU reader, at its card's pace.
+        let owned = gpus.as_deref().unwrap_or_default();
+        let sensors = read_sensors.then(|| {
+            self.sensors
+                .sample_leaving(|id| owned.iter().any(|gpu| gpu.hwmon_chip() == Some(id)))
+                .map_err(|e| Unavailable::from(&e))
+        });
         Sample {
             taken: at,
             processes,
@@ -207,8 +218,10 @@ impl Collectors {
             zram: self.zram.sample().map_err(|e| Unavailable::from(&e)),
             disks,
             interfaces,
-            gpus: self.gpus.sample().map_err(|e| Unavailable::from(&e)),
-            sensors: read_sensors.then(|| self.sensors.sample().map_err(|e| Unavailable::from(&e))),
+            gpus,
+            sensors,
+            thermal_zones: read_sensors
+                .then(|| self.thermal.sample().map_err(|e| Unavailable::from(&e))),
         }
     }
 }
@@ -217,11 +230,11 @@ impl Collectors {
     /// Threads waiting for a CPU since the last sample, from the run-queue
     /// counters read at `at`; keeps them for the next sample.
     fn waiting(&mut self, at: Instant) -> Result<Option<f32>, Unavailable> {
-        let now = match self.schedstat.sample() {
+        let now = match self.schedstat.sample_item() {
             Ok(now) => now,
-            Err(error) => {
+            Err(why) => {
                 self.sched = None;
-                return Err(crate::schedstat::unavailable(&error));
+                return Err(why);
             }
         };
         if let Some((then, earlier)) = &mut self.sched {
