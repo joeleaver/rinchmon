@@ -106,7 +106,8 @@ const GRIDLINES: [u8; 3] = [25, 50, 75];
 /// A graph of `samples`, drawn as `spec` says.
 ///
 /// `samples` must hold one series per entry of `spec.series`; a series it
-/// lacks is drawn empty.
+/// lacks is drawn empty. Its capacity is read once, for the `viewBox`: a
+/// graph's samples keep the capacity they were made with.
 #[component]
 pub fn Graph(
     #[doc = "What the graph shows and how."] spec: GraphSpec,

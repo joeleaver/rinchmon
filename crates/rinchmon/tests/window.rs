@@ -112,6 +112,13 @@ fn a_sample_changes_attributes_not_elements() {
         .iter()
         .map(|line| app.attribute(line, "points"))
         .collect();
+    let bands_before: Vec<Option<String>> =
+        bands.iter().map(|band| app.attribute(band, "d")).collect();
+    let values_before: Vec<String> = app
+        .query_all(".rinchmon-graph-value")
+        .iter()
+        .map(|value| app.text(value))
+        .collect();
     let element_count = app.query_all("*").len();
 
     app.advance_time(std::time::Duration::from_millis(u64::from(
@@ -127,4 +134,19 @@ fn a_sample_changes_attributes_not_elements() {
         assert_ne!(Some(&after), before.as_ref());
         assert_eq!(point_count(&after), HISTORY_CAPACITY / 2 + 1);
     }
+    for (band, before) in bands.iter().zip(&bands_before) {
+        assert_ne!(&app.attribute(band, "d"), before);
+    }
+    let values_after: Vec<String> = app
+        .query_all(".rinchmon-graph-value")
+        .iter()
+        .map(|value| app.text(value))
+        .collect();
+    assert_eq!(values_after.len(), values_before.len());
+    assert!(
+        values_after
+            .iter()
+            .zip(&values_before)
+            .any(|(after, before)| after != before)
+    );
 }

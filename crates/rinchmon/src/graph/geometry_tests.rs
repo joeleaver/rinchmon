@@ -27,6 +27,8 @@ fn the_newest_sample_is_at_the_right_edge() {
     // A history not yet full starts part way across.
     assert_eq!(x_of(5, 2, 0), 3.0);
     assert_eq!(x_of(5, 2, 1), 4.0);
+    // A history of one sample, in a view one unit wide.
+    assert_eq!(x_of(1, 1, 0), 1.0);
 }
 
 #[test]

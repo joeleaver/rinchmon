@@ -129,7 +129,10 @@ fn binary_nice_ceiling(value: f64) -> f64 {
 fn write_binary(f: &mut fmt::Formatter<'_>, value: f64, suffix: &str) -> fmt::Result {
     let mut scaled = value;
     let mut unit = 0;
-    while scaled.abs() >= 1024.0 && unit + 1 < BINARY_UNITS.len() {
+    // Up a unit at what would be written as 1024.0 or more, so 1023.97 KiB
+    // is "1.0 MiB" and not "1024.0 KiB".
+    let limit = |unit: usize| if unit == 0 { 1023.5 } else { 1023.95 };
+    while scaled.abs() >= limit(unit) && unit + 1 < BINARY_UNITS.len() {
         scaled /= 1024.0;
         unit += 1;
     }
@@ -200,6 +203,9 @@ mod tests {
         assert_eq!(Unit::Percent.show(42.26).to_string(), "42.3%");
         assert_eq!(Unit::Bytes.show(512.0).to_string(), "512 B");
         assert_eq!(Unit::Bytes.show(1536.0).to_string(), "1.5 KiB");
+        assert_eq!(Unit::Bytes.show(1023.0).to_string(), "1023 B");
+        assert_eq!(Unit::Bytes.show(1023.7).to_string(), "1.0 KiB");
+        assert_eq!(Unit::Bytes.show(1023.97 * 1024.0).to_string(), "1.0 MiB");
         assert_eq!(
             Unit::Bytes.show(3.0 * 1024.0 * 1024.0 * 1024.0).to_string(),
             "3.0 GiB"

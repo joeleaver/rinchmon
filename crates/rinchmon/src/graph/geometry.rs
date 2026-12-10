@@ -6,8 +6,9 @@
 //! older ones step left, so a history that is not yet full starts part way
 //! across. A value of 0 is at the bottom and the scale's top at the top.
 //!
-//! Everything here writes into a [`fmt::Write`], so the reactive attribute
-//! that calls it formats straight into the string rinch stores.
+//! Everything here writes into a [`fmt::Write`], so a reactive attribute
+//! formats a series in one pass into the one string rinch makes of it (rinch
+//! allocates that string on every update; it has no way to reuse one).
 
 use std::fmt;
 
@@ -33,7 +34,8 @@ pub fn view_box(capacity: usize) -> String {
 /// `capacity`: the newest is at the right edge.
 #[must_use]
 pub fn x_of(capacity: usize, len: usize, index: usize) -> f64 {
-    index_to_f64((capacity.max(1) + index).saturating_sub(len))
+    let from_newest = len.saturating_sub(index + 1);
+    view_width(capacity) - index_to_f64(from_newest)
 }
 
 /// The y of `value` on a scale whose top is `top`: 0 at the bottom
