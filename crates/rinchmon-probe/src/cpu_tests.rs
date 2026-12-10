@@ -1,14 +1,5 @@
-use std::path::Path;
-
 use super::*;
-
-fn fixture(name: &str) -> Source {
-    Source::at(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures")
-            .join(name),
-    )
-}
+use crate::test_support::fixture;
 
 #[test]
 fn reads_a_real_proc_stat() {

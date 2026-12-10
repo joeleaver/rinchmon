@@ -5,17 +5,31 @@
 //! reads into and reuses them on every sample: once the system is steady, a
 //! sample allocates nothing. Every collector reads through a [`Source`],
 //! which tests root at a directory of captured kernel files.
+//!
+//! Counters since boot become rates through a function of two samples and
+//! the time between them, such as [`cpu::CpuTimes::usage_since`] and
+//! [`vmstat::VmStat::rates_since`].
 
 pub mod cpu;
 pub mod disk;
 mod error;
+mod file;
 pub mod gpu;
 mod hwmon;
+pub mod load;
+pub mod memory;
 pub mod net;
+mod parse;
+pub mod pressure;
 mod rate;
 pub mod sensors;
 mod source;
+pub mod swap;
 mod sysfs;
+#[cfg(test)]
+mod test_support;
+pub mod vmstat;
+pub mod zram;
 
-pub use error::{ParseError, ProbeError};
+pub use error::{ParseError, ProbeError, Unavailable};
 pub use source::Source;
