@@ -1,9 +1,10 @@
 //! The rinchmon window, mounted in rinch's headless test harness and fed by
 //! a real sampler reading the probe's fixture of a 32-thread desktop: the
 //! values arrive, a new sample changes only reactive attributes, and what is
-//! unavailable shows a dash with the reason.
+//! unavailable shows a dash with the reason, and a sleeping GPU says so.
 
 use std::io::ErrorKind;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use rinch::core::dom::NodeId;
@@ -240,4 +241,42 @@ fn what_is_unavailable_is_a_dash_with_the_reason() {
     let notes = attributes(&app, ".rinchmon-section-note", "title");
     assert_eq!(notes[0].as_deref(), Some(reason.as_str()));
     assert_eq!(notes[2].as_deref(), Some(""));
+}
+
+/// Copies the directory tree `from` into `to`, which exists.
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            std::fs::create_dir(&target)?;
+            copy_tree(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_sleeping_gpu_says_so() {
+    // The desktop with its integrated card0 runtime suspended.
+    let machine = tempfile::tempdir().unwrap();
+    copy_tree(Path::new(DESKTOP), machine.path()).unwrap();
+    std::fs::write(
+        machine
+            .path()
+            .join("sys/class/drm/card0/device/power/runtime_status"),
+        "suspended\n",
+    )
+    .unwrap();
+
+    let mut app = mount(machine.path().to_str().unwrap());
+    wait_for(&mut app, "GPU sections", |app| {
+        texts(app, ".rinchmon-gpu-note").len() == 2
+    });
+    wait_for(&mut app, "the sleeping GPU's note", |app| {
+        texts(app, ".rinchmon-gpu-note")[0] == "asleep, not read"
+    });
+    assert_eq!(texts(&app, ".rinchmon-gpu-note"), ["asleep, not read", ""]);
 }

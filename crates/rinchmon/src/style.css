@@ -21,6 +21,9 @@
   --rinchmon-section-gap: 16px;
   --rinchmon-grid-gap: 12px;
   --rinchmon-stack-gap: 6px;
+  --rinchmon-title-gap: 8px;
+  --rinchmon-legend-gap: 14px;
+  --rinchmon-border-width: 1px;
   --rinchmon-card-padding: 10px 12px;
   --rinchmon-radius: 8px;
   --rinchmon-swatch-size: 10px;
@@ -35,6 +38,7 @@
   /* The per-core strip. */
   --rinchmon-cores-height: 36px;
   --rinchmon-cores-gap: 2px;
+  --rinchmon-cores-padding: 4px;
   --rinchmon-core-track: var(--rinch-color-default-border);
   --rinchmon-core-bar: var(--rinch-color-blue-6);
 
@@ -90,11 +94,11 @@
 /* Sections. */
 .rinchmon-section-title {
   font-weight: var(--rinchmon-font-weight-strong);
-  margin-bottom: var(--rinchmon-stack-gap);
+  margin-bottom: var(--rinchmon-title-gap);
 }
 
 .rinchmon-section-note {
-  margin-left: var(--rinchmon-stack-gap);
+  margin-left: var(--rinchmon-title-gap);
   font-weight: normal;
   color: var(--rinchmon-dimmed);
 }
@@ -117,8 +121,8 @@
   display: flex;
   gap: var(--rinchmon-cores-gap);
   height: var(--rinchmon-cores-height);
-  padding: 4px;
-  border: 1px solid var(--rinchmon-border);
+  padding: var(--rinchmon-cores-padding);
+  border: var(--rinchmon-border-width) solid var(--rinchmon-border);
   border-radius: var(--rinchmon-radius);
   background: var(--rinchmon-surface);
 }
@@ -142,7 +146,7 @@
   flex-direction: column;
   gap: var(--rinchmon-stack-gap);
   padding: var(--rinchmon-card-padding);
-  border: 1px solid var(--rinchmon-border);
+  border: var(--rinchmon-border-width) solid var(--rinchmon-border);
   border-radius: var(--rinchmon-radius);
   background: var(--rinchmon-surface);
 }
@@ -172,7 +176,7 @@
 }
 
 .rinchmon-graph-value {
-  margin-right: 14px;
+  margin-right: var(--rinchmon-legend-gap);
   white-space: nowrap;
 }
 

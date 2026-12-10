@@ -15,6 +15,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 rinch = { workspace = true, features = ["theme", "testing"] }
+tempfile.workspace = true
 
 [lints]
 workspace = true
