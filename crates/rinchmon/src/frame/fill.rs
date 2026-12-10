@@ -13,7 +13,7 @@ use rinchmon_probe::zram::ZramDevice;
 
 use super::{
     ChipValues, CpuNow, Device, DiskRatesNow, DiskValues, GpuValues, Item, Items, Labelled,
-    MemoryNow, NetValues, Reading, SwapValues, ZramNow, fill_vec, set, set_str,
+    MemoryNow, NetValues, Reading, SwapValues, ZramNow, fill_vec, set, set_joined, set_str,
 };
 
 /// `bytes` as a value to draw or write.
@@ -136,6 +136,7 @@ pub(super) fn interfaces(into: &mut Items<NetValues>, sample: &Sample<'_>) {
             item.values = NetValues {
                 rates: rates.map(|rates| (rates.rx_bytes_per_sec, rates.tx_bytes_per_sec)),
                 up: interface.is_up(),
+                speed: interface.link_speed,
             };
             let changed = set_str(&mut item.head.key, &interface.stat.name);
             changed | set(&mut item.head.unknown, interface.kind.err())
@@ -143,12 +144,17 @@ pub(super) fn interfaces(into: &mut Items<NetValues>, sample: &Sample<'_>) {
     );
 }
 
-/// A sensor's reading: `Err(None)` when it was not read.
-fn reading(sensor: &Sensor) -> Reading {
-    match sensor.value() {
+/// A probe value as a [`Reading`]: `Err(None)` when there is none.
+fn optional(value: Option<Result<f64, Unavailable>>) -> Reading {
+    match value {
         Some(value) => value.map_err(Some),
         None => Err(None),
     }
+}
+
+/// A sensor's reading: `Err(None)` when it was not read.
+fn reading(sensor: &Sensor) -> Reading {
+    optional(sensor.value())
 }
 
 /// A sensor's label: the driver's, or `temp` and its number, as its
@@ -189,6 +195,7 @@ fn temperatures(into: &mut Vec<Labelled>, sensors: &[Sensor]) -> bool {
         .filter(|sensor| sensor.kind == SensorKind::Temperature);
     fill_vec(into, temperatures, |sensor, entry: &mut Labelled| {
         entry.value = reading(sensor);
+        entry.limit = optional(sensor.limit_value());
         write_label(&mut entry.label, sensor)
     })
 }
@@ -209,6 +216,7 @@ pub(super) fn gpus(into: &mut Items<GpuValues>, gpus: Result<&[Gpu], Unavailable
                 None => Err(None),
             };
             values.asleep = gpu.is_suspended() == Ok(true);
+            values.power_limit = optional(gpu.power_limit());
             let mut changed = match gpu.sensors() {
                 Ok(sensors) => {
                     values.sensors_why = None;
@@ -231,6 +239,12 @@ pub(super) fn gpus(into: &mut Items<GpuValues>, gpus: Result<&[Gpu], Unavailable
             changed |= set_str(
                 &mut item.head.label,
                 gpu.driver().ok().flatten().unwrap_or(""),
+            );
+            changed |= set_str(
+                &mut item.head.name,
+                gpu.name()
+                    .and_then(Result::ok)
+                    .map_or("", |name| name.name.as_str()),
             );
             changed
                 | set_str(
@@ -282,6 +296,7 @@ pub(super) fn chips(
         changed |= set_str(&mut item.head.key, chip.id());
         let name = chip.name().and_then(Result::ok).unwrap_or("");
         changed |= set(&mut values.device, Device::of_chip(name, chip.parent()));
+        changed |= set_joined(&mut item.head.name, chip.disks().unwrap_or_default());
         changed | set_str(&mut item.head.label, name)
     });
 }

@@ -8,8 +8,9 @@ use std::fmt;
 use rinch::prelude::*;
 
 use super::Data;
-use super::cards::Value;
+use super::cards::{Value, heads};
 use super::gauge::{Ring, dial, rings, subdial};
+use super::gpus::gpu_name;
 use super::text::{Number, level, share};
 use crate::frame::{Device, Frame, bytes};
 use crate::graph::{Colour, Unit, spark_peak, write_spark_half};
@@ -124,7 +125,8 @@ impl fmt::Display for KeyValue {
 }
 
 /// A cell of one dial, `label`, of `value` in percent, with a temperature
-/// badge while `celsius` has one; left out while `shown` is false.
+/// badge while `celsius` has one and `about` as its tooltip when given;
+/// left out while `shown` is false.
 #[component]
 fn dial_cell(
     target: &'static str,
@@ -132,10 +134,15 @@ fn dial_cell(
     value: Memo<Option<f64>>,
     celsius: Option<Memo<Option<f64>>>,
     shown: Memo<bool>,
+    about: Option<Memo<String>>,
 ) -> NodeHandle {
     let badge = celsius.map(|celsius| subdial(__scope, celsius));
     let badged = Memo::new(move || celsius.is_some_and(|celsius| celsius.get().is_some()));
     let main = dial(__scope, label, value, "%", badge);
+    let main = match about {
+        Some(about) => rsx! { div { title: {move || about.get()}, {main} } },
+        None => main,
+    };
     let share = Memo::new(move || value.get().map(|value| value / 100.0));
     cell(__scope, target, share, badged, shown, main, None)
 }
@@ -176,6 +183,7 @@ pub(super) fn strip(data: Data) -> NodeHandle {
             "GPU"
         }
     });
+    let gpu_names = gpu_names(latest);
     let vram = reading_of(latest, |frame| {
         frame.fullest_vram().map(|share| share * 100.0)
     });
@@ -186,11 +194,35 @@ pub(super) fn strip(data: Data) -> NodeHandle {
     let has_swap = Memo::new(move || latest.with(Frame::has_swap));
     let has_gpu = Memo::new(move || latest.with(Frame::has_gpu));
 
-    let cpu_cell = dial_cell(__scope, "cpu", fixed("CPU"), cpu, Some(cpu_temp), always);
-    let memory_cell = dial_cell(__scope, "mem", fixed("MEM"), memory, None, always);
-    let swap_cell = dial_cell(__scope, "mem", fixed("SWAP"), swap, None, has_swap);
-    let gpu_cell = dial_cell(__scope, "gpu", gpu_label, gpu, Some(gpu_temp), has_gpu);
-    let vram_cell = dial_cell(__scope, "gpu", fixed("VRAM"), vram, None, has_gpu);
+    let cpu_cell = dial_cell(
+        __scope,
+        "cpu",
+        fixed("CPU"),
+        cpu,
+        Some(cpu_temp),
+        always,
+        None,
+    );
+    let memory_cell = dial_cell(__scope, "mem", fixed("MEM"), memory, None, always, None);
+    let swap_cell = dial_cell(__scope, "mem", fixed("SWAP"), swap, None, has_swap, None);
+    let gpu_cell = dial_cell(
+        __scope,
+        "gpu",
+        gpu_label,
+        gpu,
+        Some(gpu_temp),
+        has_gpu,
+        Some(gpu_names),
+    );
+    let vram_cell = dial_cell(
+        __scope,
+        "gpu",
+        fixed("VRAM"),
+        vram,
+        None,
+        has_gpu,
+        Some(gpu_names),
+    );
     let psi_cell = pressure_cell(__scope, latest);
     let io_dial = dial(__scope, fixed("IO"), io, "%", None);
     let io_spark = spark(__scope, store, |store| store.disks.series());
@@ -211,6 +243,25 @@ pub(super) fn strip(data: Data) -> NodeHandle {
             {cpu_cell} {memory_cell} {swap_cell} {gpu_cell} {vram_cell} {psi_cell} {io_cell} {net_cell}
         }
     }
+}
+
+/// The GPUs' names, one a line, for the GPU dials' tooltip: each GPU's
+/// marketing name where it is known, else its driver and PCI id. Read
+/// again only when the GPUs change.
+fn gpu_names(latest: Signal<Frame>) -> Memo<String> {
+    let gpus = heads(latest, |frame| &frame.gpus);
+    Memo::new(move || {
+        let mut names = String::new();
+        for gpu in &gpus.get() {
+            if !names.is_empty() {
+                names.push('\n');
+            }
+            names.push_str(&gpu.key);
+            names.push_str(": ");
+            names.push_str(&gpu_name(gpu));
+        }
+        names
+    })
 }
 
 /// The pressure cell: a ring for each of CPU, memory and I/O, and a key.

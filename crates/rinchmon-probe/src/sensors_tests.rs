@@ -406,7 +406,7 @@ fn chips_of_another_machine_report_their_own_limits() {
     let mut reader = SensorsReader::new(&intel_desktop());
     let chips = reader.sample().unwrap();
     let names: Vec<_> = chips.iter().map(|c| c.name().unwrap().unwrap()).collect();
-    assert_eq!(names, ["coretemp", "nct6798", "i915"]);
+    assert_eq!(names, ["coretemp", "nct6798", "i915", "drivetemp"]);
     assert_eq!(
         temperature_limits(chips, 0),
         [Some((LimitKind::Critical, 100.0))]
@@ -424,6 +424,11 @@ fn chips_of_another_machine_report_their_own_limits() {
     let i915 = chips[2].sensors().unwrap();
     assert_eq!(i915.len(), 1, "in0 only: energy1 is not a reading");
     assert_eq!(i915[0].limit, None);
+    assert_eq!(
+        temperature_limits(chips, 3),
+        [Some((LimitKind::Critical, 70.0))],
+        "drivetemp: its critical limit, not temp1_lcrit or its maximum"
+    );
 }
 
 #[test]

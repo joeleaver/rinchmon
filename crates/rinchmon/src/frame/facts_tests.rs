@@ -1,0 +1,128 @@
+//! The device facts a frame carries: link speeds, GPU names and power
+//! limits, sensors' own limits and the disks a drive's sensors are on.
+
+use std::io::ErrorKind;
+
+use rinchmon_probe::{Source, Unavailable};
+
+use super::{DESKTOP, frames};
+use crate::frame::{Device, Frame, Item, set_joined};
+
+/// A hand-built Intel desktop, from kernel documentation.
+const INTEL_DESKTOP: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../rinchmon-probe/tests/fixtures/doc-intel-desktop"
+);
+
+/// The item `key` of `items`.
+fn item<'a, T>(items: &'a [Item<T>], key: &str) -> &'a Item<T> {
+    items
+        .iter()
+        .find(|item| item.head.key == key)
+        .unwrap_or_else(|| panic!("{key}"))
+}
+
+/// The frame of `machine`'s second sample.
+fn sampled(machine: &str) -> Frame {
+    frames(&Source::at(machine)).1
+}
+
+#[test]
+fn an_interface_has_its_link_speed_when_its_driver_reports_one() {
+    let frame = sampled(DESKTOP);
+    let speed = |key| item(&frame.interfaces.list, key).values.speed;
+    assert_eq!(speed("eno1"), Some(Ok(1000)));
+    // The fixture has no `speed` for the wireless link, where a real
+    // kernel refuses the read (`EINVAL`) and the probe gives `None`: a
+    // missing file is a failure to say why about, not a speed.
+    assert_eq!(
+        speed("wlp10s0"),
+        Some(Err(Unavailable::Unreadable(ErrorKind::NotFound)))
+    );
+    let intel = sampled(INTEL_DESKTOP);
+    let speed = |key| item(&intel.interfaces.list, key).values.speed;
+    assert_eq!(speed("enp5s0"), Some(Ok(2500)));
+    assert_eq!(speed("eno1"), None, "its link is down");
+}
+
+#[test]
+fn a_gpu_has_its_name_and_its_power_limit_when_known() {
+    let frame = sampled(DESKTOP);
+    let integrated = item(&frame.gpus.list, "card0");
+    assert_eq!(integrated.head.name, "Granite Ridge [Radeon Graphics]");
+    assert_eq!(integrated.values.power_limit, Err(None), "no cap reported");
+    let discrete = item(&frame.gpus.list, "card1");
+    assert_eq!(
+        discrete.head.name,
+        "Navi 48 [Radeon RX 9070/9070 XT/9070 GRE]"
+    );
+    assert_eq!(discrete.values.power_limit, Ok(317.0));
+
+    let intel = sampled(INTEL_DESKTOP);
+    let arc = item(&intel.gpus.list, "card0");
+    assert_eq!(arc.head.name, "DG2 [Arc A770]");
+    assert_eq!(arc.values.power_limit, Ok(225.0), "i915's sustained limit");
+}
+
+#[test]
+fn a_sensor_has_its_own_limit_and_no_other() {
+    let frame = sampled(DESKTOP);
+    let limits = |key| -> Vec<_> {
+        item(&frame.chips.list, key)
+            .values
+            .temperatures
+            .iter()
+            .map(|sensor| sensor.limit)
+            .collect()
+    };
+    // k10temp reports no limit: none is made up for it.
+    assert_eq!(limits("hwmon2"), [Err(None), Err(None), Err(None)]);
+    // The memory's SPD hub reports its critical limit.
+    assert!(limits("hwmon3")[0].is_ok(), "{:?}", limits("hwmon3"));
+    // A GPU's sensors carry their own limits too.
+    let gpu = &item(&frame.gpus.list, "card1").values.temperatures;
+    assert!(gpu.iter().all(|sensor| sensor.limit.is_ok()), "{gpu:?}");
+}
+
+#[test]
+fn a_drive_sensor_chip_is_named_by_its_disks() {
+    let frame = sampled(DESKTOP);
+    for (chip, disk) in [("hwmon0", "nvme0n1"), ("hwmon1", "nvme1n1")] {
+        let chip = item(&frame.chips.list, chip);
+        assert_eq!(chip.values.device, Device::Drive);
+        assert_eq!(chip.head.name, disk);
+    }
+    assert_eq!(item(&frame.chips.list, "hwmon2").head.name, "", "a CPU");
+
+    let intel = sampled(INTEL_DESKTOP);
+    let drive = item(&intel.chips.list, "hwmon3");
+    assert_eq!(
+        drive.values.device,
+        Device::Drive,
+        "drivetemp, on a SCSI disk"
+    );
+    assert_eq!(drive.head.name, "sda");
+    assert_eq!(drive.values.temperatures[0].limit, Ok(70.0));
+}
+
+#[test]
+fn joined_names_are_written_only_when_they_change() {
+    let mut names = String::new();
+    assert!(!set_joined::<&str>(&mut names, &[]), "empty is empty");
+    assert!(set_joined(&mut names, &["nvme0n1"]));
+    assert_eq!(names, "nvme0n1");
+    assert!(!set_joined(&mut names, &["nvme0n1"]));
+    assert!(set_joined(&mut names, &["nvme0n1", "nvme0n2"]));
+    assert_eq!(names, "nvme0n1, nvme0n2");
+    assert!(!set_joined(&mut names, &["nvme0n1", "nvme0n2"]));
+    // A prefix, or the same text split otherwise, is a change.
+    assert!(set_joined(&mut names, &["nvme0n1"]));
+    assert_eq!(names, "nvme0n1");
+    assert!(set_joined(&mut names, &["nvme0n1, nvme0n2"]));
+    assert!(
+        !set_joined(&mut names, &["nvme0n1", "nvme0n2"]),
+        "same text"
+    );
+    assert!(set_joined::<&str>(&mut names, &[]));
+    assert_eq!(names, "");
+}

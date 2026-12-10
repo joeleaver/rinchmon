@@ -5,7 +5,7 @@ use std::io::ErrorKind;
 
 use super::super::*;
 use super::hwmon_tree;
-use crate::test_support::desktop;
+use crate::test_support::{desktop, intel_desktop};
 
 #[test]
 fn each_chip_says_what_device_it_is_on() {
@@ -79,5 +79,72 @@ fn a_device_without_a_subsystem_is_unavailable() {
     assert_eq!(
         reader.sample().unwrap()[0].parent(),
         &ChipParent::Unavailable(Unavailable::Unreadable(ErrorKind::NotFound))
+    );
+}
+
+/// Each chip's disks, by chip id.
+fn disks(chips: &[HwmonChip]) -> Vec<(&str, Vec<&str>)> {
+    chips
+        .iter()
+        .map(|chip| {
+            let disks = chip.disks().unwrap().iter().map(String::as_str).collect();
+            (chip.id(), disks)
+        })
+        .collect()
+}
+
+#[test]
+fn a_drive_names_its_disks() {
+    let mut reader = SensorsReader::new(&desktop());
+    let chips = reader.sample().unwrap();
+    // The NVMe controllers' namespaces, but not their character devices
+    // (`ng0n1`); no other chip is on a drive.
+    assert_eq!(
+        disks(chips),
+        [
+            ("hwmon0", vec!["nvme0n1"]),
+            ("hwmon1", vec!["nvme1n1"]),
+            ("hwmon2", vec![]),
+            ("hwmon3", vec![]),
+            ("hwmon4", vec![]),
+            ("hwmon5", vec![]),
+            ("hwmon6", vec![]),
+            ("hwmon7", vec![]),
+        ]
+    );
+
+    // A SATA disk's `drivetemp`, through its SCSI device's `block`.
+    let mut reader = SensorsReader::new(&intel_desktop());
+    let chips = reader.sample().unwrap();
+    let drive = chips.iter().find(|chip| chip.id() == "hwmon3").unwrap();
+    assert_eq!(drive.parent(), &ChipParent::Scsi { kind: Some(0) });
+    assert_eq!(drive.disks(), Ok(&["sda".to_owned()][..]));
+}
+
+#[test]
+fn only_a_scsi_disk_holds_disks() {
+    // A SCSI device of another type (5, a CD-ROM drive) is not a drive,
+    // even with a block device under it.
+    let (root, mut reader) = hwmon_tree(&[
+        ("hwmon0/temp1_input", "30000\n"),
+        ("hwmon0/device/type", "5\n"),
+        ("hwmon0/device/block/sr0/queue/rotational", "1\n"),
+    ]);
+    link_subsystem(&root, "bus/scsi");
+    assert_eq!(reader.sample().unwrap()[0].disks(), Ok(&[][..]));
+}
+
+#[test]
+fn a_drive_whose_disks_cannot_be_listed_is_unavailable() {
+    // `block` is a file, so the disk's directory cannot be listed.
+    let (root, mut reader) = hwmon_tree(&[
+        ("hwmon0/temp1_input", "30000\n"),
+        ("hwmon0/device/type", "0\n"),
+        ("hwmon0/device/block", "\n"),
+    ]);
+    link_subsystem(&root, "bus/scsi");
+    assert_eq!(
+        reader.sample().unwrap()[0].disks(),
+        Err(Unavailable::Unreadable(ErrorKind::NotADirectory))
     );
 }

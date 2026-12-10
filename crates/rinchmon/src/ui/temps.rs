@@ -2,13 +2,16 @@
 //! the hottest sensor of each kind of device drawn over time.
 //!
 //! Chips are grouped by the kind of device they measure
-//! ([`Device::of_chip`]). A chip of no known kind is headed by its own
+//! ([`Device::of_chip`]). Every drive's sensors are listed together under
+//! "Drives", each named after its disk (`nvme0n1`) when the kernel names
+//! one, else after its chip. A chip of no known kind is headed by its own
 //! name, in a neutral colour, and gets a line only when no other kind has
 //! a sensor.
 //!
-//! A sensor gets no bar and no warm or hot colour: those need its own
-//! critical limit, which is not read yet, and a limit made up here would
-//! colour sensors on a guess.
+//! A sensor that reports its own limit (its critical limit, or else its
+//! maximum) gets a bar against it, and turns warm above 70 % of it and
+//! hot above 90 %. One that reports none stays a plain figure: a limit
+//! made up here would colour sensors on a guess.
 
 use std::fmt;
 
@@ -16,7 +19,8 @@ use rinch::prelude::*;
 
 use super::Data;
 use super::cards::{auto_top, listed};
-use crate::frame::{Device, Frame};
+use super::text::{Width, level};
+use crate::frame::{Device, Frame, Item, Labelled};
 use crate::graph::{Colour, Graphed, PlotKind, PlotSeries, PlotSpec, Unit, plot};
 
 /// The least top of the graph's scale, so a cool machine's lines do not
@@ -32,95 +36,154 @@ enum From {
     Gpu(String),
 }
 
-/// One group of sensors: a sensor chip or a GPU.
+/// One sensor's row.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Group {
-    /// Where its sensors are read from.
+struct Row {
+    /// Where it is read from.
     from: From,
-    /// Its heading.
-    title: String,
-    /// The kind of device it is.
-    device: Device,
-    /// Its sensors' labels, in order.
-    sensors: Vec<String>,
+    /// Its place among its chip's or GPU's temperatures.
+    index: usize,
+    /// What the row calls it.
+    label: String,
 }
 
-impl Group {
-    /// The key it is listed by.
-    fn key(&self) -> String {
-        match &self.from {
-            From::Chip(key) => format!("chip {key}"),
-            From::Gpu(key) => format!("gpu {key}"),
-        }
-    }
-
-    /// Sensor `index`'s reading now, in `frame`.
-    fn reading(&self, frame: &Frame, index: usize) -> Option<f64> {
+impl Row {
+    /// The sensor in `frame`.
+    fn sensor<'f>(&self, frame: &'f Frame) -> Option<&'f Labelled> {
         let sensors = match &self.from {
             From::Chip(key) => &frame.chips.find(key)?.values.temperatures,
             From::Gpu(key) => &frame.gpus.find(key)?.values.temperatures,
         };
-        sensors.get(index)?.value.ok()
+        sensors.get(self.index)
     }
 
-    /// Whether sensor `index` is the one the graph draws for its kind of
-    /// device: the hottest of that kind, while that kind has a line.
-    fn graphed(&self, frame: &Frame, index: usize) -> bool {
-        let which = self.device.index();
-        let reading = self.reading(frame, index);
+    /// Its reading now, in `frame`.
+    fn reading(&self, frame: &Frame) -> Option<f64> {
+        self.sensor(frame)?.value.ok()
+    }
+
+    /// Its reading as a share of its own limit, in `frame`: `None` when it
+    /// has no reading, or no limit above zero.
+    fn share(&self, frame: &Frame) -> Option<f64> {
+        let sensor = self.sensor(frame)?;
+        let limit = sensor.limit.ok().filter(|limit| *limit > 0.0)?;
+        Some(sensor.value.ok()? / limit)
+    }
+
+    /// Whether it is the sensor the graph draws for `device`: the hottest
+    /// of that kind, while that kind has a line.
+    fn graphed(&self, frame: &Frame, device: Device) -> bool {
+        let which = device.index();
+        let reading = self.reading(frame);
         reading.is_some() && frame.sensed()[which] && reading == frame.hottest()[which]
     }
 
-    /// Whether any of its sensors is graphed: what the compact form keeps.
-    fn stands_out(&self, frame: &Frame) -> bool {
-        (0..self.sensors.len()).any(|index| self.graphed(frame, index))
+    /// Whether it stands out in `frame`: graphed, or warm or hot against
+    /// its own limit. What the compact form keeps.
+    fn stands_out(&self, frame: &Frame, device: Device) -> bool {
+        self.graphed(frame, device) || level(self.share(frame)) != "ok"
     }
 }
 
-/// The groups in `frame`, in the card's two columns: CPUs and drives, then
-/// GPUs, memory and the rest. A chip of no known kind is headed by its own
+/// One group of sensors under one heading.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Group {
+    /// The key it is listed by.
+    key: String,
+    /// Its heading.
+    title: String,
+    /// The kind of device it is.
+    device: Device,
+    /// Its rows, in order.
+    rows: Vec<Row>,
+}
+
+impl Group {
+    /// A group of `device` with no rows yet.
+    fn new(key: String, title: String, device: Device) -> Self {
+        Self {
+            key,
+            title,
+            device,
+            rows: Vec::new(),
+        }
+    }
+
+    /// Adds a row for each of `sensors`, read from `from`, named by `name`
+    /// from the sensor's label.
+    fn add(&mut self, from: &From, sensors: &[Labelled], name: impl Fn(&str) -> String) {
+        self.rows
+            .extend(sensors.iter().enumerate().map(|(index, sensor)| Row {
+                from: from.clone(),
+                index,
+                label: name(&sensor.label),
+            }));
+    }
+
+    /// Whether any of its rows stands out: what the compact form keeps.
+    fn stands_out(&self, frame: &Frame) -> bool {
+        self.rows
+            .iter()
+            .any(|row| row.stands_out(frame, self.device))
+    }
+}
+
+/// What a drive's chip is called: its disks, as the kernel names them, or
+/// else the chip's own key.
+fn drive_name<T>(chip: &Item<T>) -> &str {
+    if chip.head.name.is_empty() {
+        &chip.head.key
+    } else {
+        &chip.head.name
+    }
+}
+
+/// The groups in `frame`, in the card's two columns: CPUs, then drives; then
+/// GPUs, memory and the rest. Every drive's sensors are one group, each
+/// named after its drive; a chip of no known kind is headed by its own
 /// name.
 fn groups(frame: &Frame) -> [Vec<Group>; 2] {
-    let mut columns = [Vec::new(), Vec::new()];
+    let mut columns: [Vec<Group>; 2] = [Vec::new(), Vec::new()];
+    let mut drives: Option<Group> = None;
     for chip in &frame.chips.list {
         let device = chip.values.device;
+        let from = From::Chip(chip.head.key.clone());
+        let sensors = &chip.values.temperatures;
+        if device == Device::Drive {
+            let drives = drives.get_or_insert_with(|| {
+                Group::new("drives".to_owned(), "Drives".to_owned(), device)
+            });
+            let drive = drive_name(chip);
+            if sensors.len() == 1 {
+                drives.add(&from, sensors, |_| drive.to_owned());
+            } else {
+                drives.add(&from, sensors, |label| format!("{drive} · {label}"));
+            }
+            continue;
+        }
         let title = match device {
             Device::Cpu => "CPU".to_owned(),
             Device::Other if chip.head.label.is_empty() => chip.head.key.clone(),
             Device::Other => format!("{} · {}", chip.head.label, chip.head.key),
             device => format!("{} · {}", device.name(), chip.head.key),
         };
-        let column = usize::from(!matches!(device, Device::Cpu | Device::Drive));
-        columns[column].push(Group {
-            from: From::Chip(chip.head.key.clone()),
-            title,
-            device,
-            sensors: chip
-                .values
-                .temperatures
-                .iter()
-                .map(|sensor| sensor.label.clone())
-                .collect(),
-        });
+        let mut group = Group::new(format!("chip {}", chip.head.key), title, device);
+        group.add(&from, sensors, str::to_owned);
+        columns[usize::from(device != Device::Cpu)].push(group);
     }
-    for gpu in &frame.gpus.list {
+    columns[0].extend(drives);
+    for gpu in frame.gpus.list.iter().rev() {
         if gpu.values.temperatures.is_empty() {
             continue;
         }
-        columns[1].insert(
-            0,
-            Group {
-                from: From::Gpu(gpu.head.key.clone()),
-                title: format!("GPU · {}", gpu.head.key),
-                device: Device::Gpu,
-                sensors: gpu
-                    .values
-                    .temperatures
-                    .iter()
-                    .map(|sensor| sensor.label.clone())
-                    .collect(),
-            },
+        let from = From::Gpu(gpu.head.key.clone());
+        let mut group = Group::new(
+            format!("gpu {}", gpu.head.key),
+            format!("GPU · {}", gpu.head.key),
+            Device::Gpu,
         );
+        group.add(&from, &gpu.values.temperatures, str::to_owned);
+        columns[1].insert(0, group);
     }
     columns
 }
@@ -149,45 +212,56 @@ impl fmt::Display for Degrees {
 }
 
 /// One sensor's row. It is marked as graphed while it is the hottest of
-/// its kind of device, which is the sensor the graph draws.
+/// its kind of device, which is the sensor the graph draws. A sensor with
+/// its own limit has a bar against it, and a level: `ok`, `warm` above
+/// 70 % of it and `hot` above 90 %; one without has neither.
 #[component]
-fn row(latest: Signal<Frame>, group: &Group, index: usize) -> NodeHandle {
-    let label = group.sensors.get(index).cloned().unwrap_or_default();
+fn row(latest: Signal<Frame>, row: &Row, device: Device) -> NodeHandle {
+    let label = row.label.clone();
     let title = label.clone();
-    let device = group.device;
     let reading = {
-        let group = group.clone();
-        Memo::new(move || latest.with(|frame| group.reading(frame, index)))
+        let row = row.clone();
+        Memo::new(move || latest.with(|frame| row.reading(frame)))
+    };
+    let share = {
+        let row = row.clone();
+        Memo::new(move || latest.with(|frame| row.share(frame)))
     };
     let graphed = {
-        let group = group.clone();
-        Memo::new(move || latest.with(|frame| group.graphed(frame, index)))
+        let row = row.clone();
+        Memo::new(move || latest.with(|frame| row.graphed(frame, device)))
     };
     let swatch = colour(device).background();
     rsx! {
         div {
             class: "rinchmon-temp-row",
             "data-graphed": {move || if graphed.get() { "yes" } else { "no" }},
+            "data-level": {move || if share.get().is_some() { level(share.get()) } else { "none" }},
             span {
                 class: "rinchmon-swatch",
                 style: {move || if graphed.get() { swatch } else { "background: none" }},
             }
             span { class: "rinchmon-temp-name", title: {title.clone()}, {label.clone()} }
+            span { class: "rinchmon-temp-bar",
+                style: {move || if share.get().is_some() { "" } else { "visibility: hidden" }},
+                span { class: "rinchmon-temp-fill", style: {move || Width(share.get())} }
+            }
             span { class: "rinchmon-temp-value", {move || Degrees(reading.get())} }
         }
     }
 }
 
 /// One group: its heading and its rows. It is marked quiet while none of
-/// its sensors is graphed, so the compact form leaves it out
-/// whole rather than leaving its heading alone.
+/// its sensors stands out, so the compact form leaves it out whole rather
+/// than leaving its heading alone.
 #[component]
 fn group_box(latest: Signal<Frame>, group: &Group) -> NodeHandle {
     let quiet = {
         let group = group.clone();
         Memo::new(move || !latest.with(|frame| group.stands_out(frame)))
     };
-    let rows = group.sensors.len();
+    let device = group.device;
+    let rows = group.rows.len();
     let group = group.clone();
     rsx! {
         div {
@@ -195,7 +269,7 @@ fn group_box(latest: Signal<Frame>, group: &Group) -> NodeHandle {
             "data-quiet": {move || if quiet.get() { "yes" } else { "no" }},
             div { class: "rinchmon-temp-device", {group.title.clone()} }
             for index in 0..rows {
-                div { key: index, class: "rinchmon-slot", {row(__scope, latest, &group, index)} }
+                div { key: index, class: "rinchmon-slot", {row(__scope, latest, &group.rows[index], device)} }
             }
         }
     }
@@ -207,7 +281,7 @@ fn column(latest: Signal<Frame>, groups: Memo<[Vec<Group>; 2]>, which: usize) ->
     rsx! {
         div { class: "rinchmon-temp-column",
             for group in groups.get()[which].clone() {
-                div { key: group.key(), class: "rinchmon-slot", {group_box(__scope, latest, &group)} }
+                div { key: group.key.clone(), class: "rinchmon-slot", {group_box(__scope, latest, &group)} }
             }
         }
     }

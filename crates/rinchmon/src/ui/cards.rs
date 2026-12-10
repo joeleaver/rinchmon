@@ -7,7 +7,7 @@ use rinch::prelude::*;
 use rinchmon_probe::Unavailable;
 
 use super::Data;
-use super::text::Why;
+use super::text::{LinkSpeed, Why};
 use crate::frame::{Frame, Head, Items, Reading};
 use crate::graph::{Colour, Graphed, PlotKind, PlotSeries, PlotSpec, Scale, Unit, line_peak, plot};
 use crate::store::Store;
@@ -172,17 +172,33 @@ pub(super) fn listed(latest: Signal<Frame>, why: fn(&Frame) -> Option<Unavailabl
     }
 }
 
-/// An interface, and its traffic in and out together.
+/// An interface, its traffic in and out together, and its link speed when
+/// its driver reports one.
 #[component]
 fn interface_item(latest: Signal<Frame>, head: &Head) -> NodeHandle {
-    let key = head.key.clone();
-    let traffic = Memo::new(move || {
-        latest.with(|frame| {
-            let rates = frame.interfaces.find(&key)?.values.rates;
-            rates.map(|(received, sent)| received + sent)
+    let traffic = {
+        let key = head.key.clone();
+        Memo::new(move || {
+            latest.with(|frame| {
+                let rates = frame.interfaces.find(&key)?.values.rates;
+                rates.map(|(received, sent)| received + sent)
+            })
         })
-    });
-    item(__scope, head, traffic, Unit::BytesPerSecond)
+    };
+    let speed = {
+        let key = head.key.clone();
+        Memo::new(move || latest.with(|frame| frame.interfaces.find(&key)?.values.speed))
+    };
+    rsx! {
+        div {
+            {item(__scope, head, traffic, Unit::BytesPerSecond)}
+            span {
+                class: "rinchmon-link-speed",
+                title: {move || Why(speed.get().and_then(Result::err))},
+                {move || LinkSpeed(speed.get().and_then(Result::ok))}
+            }
+        }
+    }
 }
 
 /// A disk, its model as its tooltip, and how busy it is.

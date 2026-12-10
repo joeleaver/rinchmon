@@ -25,6 +25,9 @@ pub struct Head {
     pub label: String,
     /// More about it, when there is more: a GPU's PCI id. Empty otherwise.
     pub extra: String,
+    /// What people call it, when that is known: a GPU's marketing name,
+    /// a drive sensor chip's disks (`nvme0n1`). Empty otherwise.
+    pub name: String,
     /// Why its type could not be read, for a disk or an interface whose
     /// type is unknown; `None` when it is known.
     pub unknown: Option<Unavailable>,
@@ -42,6 +45,7 @@ impl Clone for Head {
         self.key.clone_from(&source.key);
         self.label.clone_from(&source.label);
         self.extra.clone_from(&source.extra);
+        self.name.clone_from(&source.name);
         self.unknown = source.unknown;
     }
 }
@@ -165,6 +169,41 @@ pub fn set_str(old: &mut String, new: &str) -> bool {
     true
 }
 
+/// Writes `parts`, joined by `", "`, into `old` if that differs from what
+/// it holds, reusing its buffer; whether it did. Nothing is joined to
+/// compare, so an unchanged list allocates nothing.
+pub fn set_joined<S: AsRef<str>>(old: &mut String, parts: &[S]) -> bool {
+    if is_joined(old, parts) {
+        return false;
+    }
+    old.clear();
+    for (index, part) in parts.iter().enumerate() {
+        if index > 0 {
+            old.push_str(", ");
+        }
+        old.push_str(part.as_ref());
+    }
+    true
+}
+
+/// Whether `text` is `parts` joined by `", "`.
+fn is_joined<S: AsRef<str>>(text: &str, parts: &[S]) -> bool {
+    let mut rest = text;
+    for (index, part) in parts.iter().enumerate() {
+        if index > 0 {
+            let Some(after) = rest.strip_prefix(", ") else {
+                return false;
+            };
+            rest = after;
+        }
+        let Some(after) = rest.strip_prefix(part.as_ref()) else {
+            return false;
+        };
+        rest = after;
+    }
+    rest.is_empty()
+}
+
 /// Writes `new` into `old` if they differ; whether it did.
 pub fn set<T: PartialEq>(old: &mut T, new: T) -> bool {
     if *old == new {
@@ -182,6 +221,10 @@ pub struct Labelled {
     pub label: String,
     /// Its reading.
     pub value: Reading,
+    /// Its own limit: its critical limit, or else its maximum, in the
+    /// reading's unit. `Err(None)` when the driver reports none, or none
+    /// has been read yet: nothing is guessed in its place.
+    pub limit: Reading,
 }
 
 impl Clone for Labelled {
@@ -189,6 +232,7 @@ impl Clone for Labelled {
         Self {
             label: self.label.clone(),
             value: self.value,
+            limit: self.limit,
         }
     }
 
@@ -196,6 +240,7 @@ impl Clone for Labelled {
     fn clone_from(&mut self, source: &Self) {
         self.label.clone_from(&source.label);
         self.value = source.value;
+        self.limit = source.limit;
     }
 }
 
@@ -204,6 +249,7 @@ impl Default for Labelled {
         Self {
             label: String::new(),
             value: Err(None),
+            limit: Err(None),
         }
     }
 }
