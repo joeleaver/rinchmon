@@ -123,11 +123,10 @@ fn SectionTitle(
     #[doc = "The section's items."] list: Signal<List>,
 ) -> NodeHandle {
     rsx! {
-        div { class: "rinchmon-section-title", style: "font-weight: 600; margin-bottom: 8px",
+        div { class: "rinchmon-section-title",
             {title.clone()}
             span {
                 class: "rinchmon-section-note",
-                style: "margin-left: 8px; font-weight: 400; color: var(--rinch-color-dimmed)",
                 title: {move || Why(list.with(|list| list.why))},
                 {move || list.with(Note::of)}
             }
@@ -230,7 +229,7 @@ pub fn ItemSection(
     rsx! {
         div { class: {kind.class()},
             SectionTitle { title: kind.title(), list: list }
-            div { style: "display: grid; grid-template-columns: 1fr 1fr; gap: 12px",
+            div { class: "rinchmon-grid",
                 for head in list.with(|list| list.heads.clone()) {
                     div { key: head.signature(),
                         Live { spec: kind.spec(&head), feed: kind.feed(&head), frame: frame, capacity: capacity }
@@ -251,9 +250,16 @@ pub fn GpuSection(
         div { class: "rinchmon-gpus",
             SectionTitle { title: "GPUs", list: list }
             for head in list.with(|list| list.heads.clone()) {
-                div { key: head.signature(), class: "rinchmon-gpu", style: "margin-bottom: 12px",
-                    div { class: "rinchmon-gpu-title", style: "margin-bottom: 6px", {head.title.clone()} }
-                    div { style: "display: grid; grid-template-columns: 1fr 1fr; gap: 12px",
+                let card = head.key.clone();
+                div { key: head.signature(), class: "rinchmon-gpu",
+                    div { class: "rinchmon-gpu-title",
+                        {head.title.clone()}
+                        span {
+                            class: "rinchmon-gpu-note",
+                            {move || if asleep(frame, &card) { "asleep, not read" } else { "" }}
+                        }
+                    }
+                    div { class: "rinchmon-grid",
                         Live { spec: specs::gpu_busy(), feed: Feed::GpuBusy(head.key.clone()), frame: frame, capacity: HISTORY_CAPACITY }
                         Live { spec: specs::gpu_vram(), feed: Feed::GpuVram(head.key.clone()), frame: frame, capacity: HISTORY_CAPACITY }
                         Live { spec: specs::gpu_temperatures(&head), feed: Feed::GpuTemperatures(head.key.clone()), frame: frame, capacity: HISTORY_CAPACITY }
@@ -274,22 +280,29 @@ pub fn Cores(
     rsx! {
         div {
             class: "rinchmon-cores",
-            style: "display: flex; gap: 2px; height: 36px; padding: 4px; \
-                    border: 1px solid var(--rinch-color-default-border); border-radius: 8px; \
-                    background: var(--rinch-color-default)",
             title: {move || Why(frame.with(|frame| frame.as_ref().and_then(|frame| frame.cores.as_ref().err().copied())))},
             for id in ids.get() {
                 div {
                     key: id,
                     class: "rinchmon-core",
-                    style: "flex: 1; height: 100%; display: flex; flex-direction: column; \
-                            justify-content: flex-end; background: var(--rinch-color-default-border)",
                     title: {move || CoreTitle { busy: busy(frame, id), id }},
-                    div { style: {move || BarStyle(busy(frame, id))} }
+                    div { class: "rinchmon-core-bar", style: {move || BarStyle(busy(frame, id))} }
                 }
             }
         }
     }
+}
+
+/// Whether the GPU of card `key` was asleep, and so not read, in the latest
+/// frame.
+fn asleep(frame: Signal<Option<Frame>>, key: &str) -> bool {
+    frame.with(|frame| {
+        frame
+            .as_ref()
+            .and_then(|frame| frame.gpus.as_ref().ok())
+            .and_then(|gpus| gpus.iter().find(|gpu| gpu.head.key == key))
+            .is_some_and(|gpu| gpu.asleep)
+    })
 }
 
 /// Core `id`'s busy share in the latest frame, NaN when it has none.
@@ -317,7 +330,8 @@ impl fmt::Display for CoreTitle {
     }
 }
 
-/// A core's bar, as tall as its busy share.
+/// A core's bar's height: its busy share. The only style written here; the
+/// stylesheet gives the rest.
 struct BarStyle(f64);
 
 impl fmt::Display for BarStyle {
@@ -327,9 +341,6 @@ impl fmt::Display for BarStyle {
         } else {
             0.0
         };
-        write!(
-            f,
-            "height: {height:.1}%; background: var(--rinch-color-blue-6)"
-        )
+        write!(f, "height: {height:.1}%")
     }
 }

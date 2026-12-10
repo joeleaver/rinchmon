@@ -32,6 +32,7 @@ pub use feed::{Feed, Pick};
 pub use frame::{Core, Frame, GpuItem, Head, Item, MemorySummary, Row};
 pub use live::Live;
 
+use crate::STYLESHEET;
 use crate::app::HISTORY_CAPACITY;
 use crate::graph::Unit;
 use sections::{Cores, GpuSection, ItemSection, Kind, Lists};
@@ -68,7 +69,7 @@ pub fn overview(source: &Source, config: Config) -> NodeHandle {
         Err(error) => {
             let message = format!("Sampling could not start: {error}");
             Some(rsx! {
-                div { class: "rinchmon-failure", style: "color: var(--rinch-color-red-6)", {message} }
+                div { class: "rinchmon-failure", {message} }
             })
         }
     };
@@ -85,20 +86,17 @@ pub fn overview(source: &Source, config: Config) -> NodeHandle {
     rsx! {
         div {
             class: "rinchmon",
-            style: "height: 100%; overflow-y: auto; padding: 12px; box-sizing: border-box; \
-                    display: flex; flex-direction: column; gap: 16px; \
-                    background: var(--rinch-color-body); color: var(--rinch-color-text)",
+            style { {STYLESHEET} }
             {failure}
-            div { style: "display: grid; grid-template-columns: 1fr 1fr; gap: 12px",
-                div { style: "display: flex; flex-direction: column; gap: 6px",
+            div { class: "rinchmon-grid",
+                div { class: "rinchmon-stack",
                     Live { spec: specs::cpu(), feed: Feed::Cpu, frame: frame, capacity: HISTORY_CAPACITY }
                     Cores { frame: frame, ids: lists.cores }
                 }
-                div { style: "display: flex; flex-direction: column; gap: 6px",
+                div { class: "rinchmon-stack",
                     Live { spec: specs::memory(), feed: Feed::Memory, frame: frame, capacity: HISTORY_CAPACITY }
                     span {
                         class: "rinchmon-memory-summary",
-                        style: "font-size: var(--rinch-font-size-sm); color: var(--rinch-color-dimmed)",
                         title: {move || Why(frame.with(|frame| frame.as_ref().and_then(|frame| frame.memory_summary.err())))},
                         {move || Summary(frame.with(|frame| frame.as_ref().map(|frame| frame.memory_summary)))}
                     }

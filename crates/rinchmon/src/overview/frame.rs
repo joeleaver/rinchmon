@@ -136,6 +136,9 @@ pub struct GpuItem {
     pub temperatures: Row,
     /// The power it draws, in watts.
     pub power: Row,
+    /// Whether it was runtime suspended, and so not read: its readings are
+    /// missing until it wakes.
+    pub asleep: bool,
 }
 
 /// One CPU core's busy share, in percent; NaN before there is a rate.
@@ -446,6 +449,7 @@ fn gpu_item(gpu: &Gpu) -> GpuItem {
         vram,
         temperatures,
         power: Row::each([power]),
+        asleep: gpu.is_suspended() == Ok(true),
     }
 }
 

@@ -61,11 +61,15 @@ fn dropping_it_stops_the_thread_at_once() {
 
 #[test]
 fn stopping_it_reports_a_panicking_callback() {
-    let sampler = Sampler::start(&desktop(), Config::default(), |_| {
+    let (called, calls) = mpsc::channel();
+    let sampler = Sampler::start(&desktop(), Config::default(), move |_| {
+        // Say the callback ran before it fails, so the test stops the
+        // sampler only once the panic is on its way.
+        let _sent = called.send(());
         panic!("the callback failed");
     })
     .unwrap();
-    std::thread::sleep(Duration::from_millis(50));
+    assert!(calls.recv().is_ok());
     assert!(sampler.stop().is_err());
 
     let (sampler, _samples) = self::sampler(Config::default());

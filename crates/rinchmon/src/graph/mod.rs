@@ -55,23 +55,24 @@ pub enum Palette {
 }
 
 impl Palette {
-    /// The theme's CSS variable for this colour, as a `var()` to put in an
-    /// attribute or a style.
+    /// The stylesheet's custom property for this colour, as a `var()` to put
+    /// in an attribute or a style. Each defaults to the rinch theme's
+    /// colour of the same name.
     #[must_use]
     pub fn css(self) -> &'static str {
         match self {
-            Self::Blue => "var(--rinch-color-blue-6)",
-            Self::Cyan => "var(--rinch-color-cyan-6)",
-            Self::Teal => "var(--rinch-color-teal-6)",
-            Self::Green => "var(--rinch-color-green-6)",
-            Self::Lime => "var(--rinch-color-lime-6)",
-            Self::Yellow => "var(--rinch-color-yellow-6)",
-            Self::Orange => "var(--rinch-color-orange-6)",
-            Self::Red => "var(--rinch-color-red-6)",
-            Self::Pink => "var(--rinch-color-pink-6)",
-            Self::Grape => "var(--rinch-color-grape-6)",
-            Self::Violet => "var(--rinch-color-violet-6)",
-            Self::Indigo => "var(--rinch-color-indigo-6)",
+            Self::Blue => "var(--rinchmon-palette-blue)",
+            Self::Cyan => "var(--rinchmon-palette-cyan)",
+            Self::Teal => "var(--rinchmon-palette-teal)",
+            Self::Green => "var(--rinchmon-palette-green)",
+            Self::Lime => "var(--rinchmon-palette-lime)",
+            Self::Yellow => "var(--rinchmon-palette-yellow)",
+            Self::Orange => "var(--rinchmon-palette-orange)",
+            Self::Red => "var(--rinchmon-palette-red)",
+            Self::Pink => "var(--rinchmon-palette-pink)",
+            Self::Grape => "var(--rinchmon-palette-grape)",
+            Self::Violet => "var(--rinchmon-palette-violet)",
+            Self::Indigo => "var(--rinchmon-palette-indigo)",
         }
     }
 }
@@ -156,18 +157,13 @@ pub fn Graph(
         .iter()
         .enumerate()
         .map(|(which, series)| {
-            let swatch = format!(
-                "display: inline-block; width: 10px; height: 10px; border-radius: 2px; \
-                 margin-right: 6px; background: {}",
-                series.colour.css()
-            );
+            let swatch = format!("background: {}", series.colour.css());
             rsx! {
-                span { class: "rinchmon-graph-value", style: "margin-right: 14px; white-space: nowrap",
-                    span { style: {swatch.clone()} }
+                span { class: "rinchmon-graph-value",
+                    span { class: "rinchmon-graph-swatch", style: {swatch.clone()} }
                     {series.label.clone()} " "
                     span {
                         class: "rinchmon-graph-reading",
-                        style: "font-weight: 600",
                         title: {move || Reason { unavailable, which }},
                         {move || Latest { samples, which, unit }}
                     }
@@ -184,28 +180,24 @@ pub fn Graph(
     rsx! {
         div {
             class: "rinchmon-graph",
-            style: "display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; \
-                    border: 1px solid var(--rinch-color-default-border); border-radius: 8px; \
-                    background: var(--rinch-color-default)",
-            div { style: "display: flex; justify-content: space-between; align-items: baseline",
-                span { class: "rinchmon-graph-title", style: "font-weight: 600", {spec.title.clone()} }
+            div { class: "rinchmon-graph-head",
+                span { class: "rinchmon-graph-title", {spec.title.clone()} }
                 span {
                     class: "rinchmon-graph-top",
-                    style: "font-size: var(--rinch-font-size-xs); color: var(--rinch-color-dimmed)",
                     {move || unit.show(top.get())}
                 }
             }
             svg {
                 viewBox: {view_box(capacity)},
                 preserveAspectRatio: "none",
-                style: "width: 100%; height: 120px",
+                class: "rinchmon-graph-plot",
                 for percent in GRIDLINES {
                     line {
                         key: percent,
                         class: "rinchmon-gridline",
                         x1: "0", x2: {width.to_string()},
                         y1: {gridline_y(percent).to_string()}, y2: {gridline_y(percent).to_string()},
-                        stroke: "var(--rinch-color-default-border)",
+                        stroke: "var(--rinchmon-gridline)",
                         stroke-width: "1",
                         vector-effect: "non-scaling-stroke",
                     }
@@ -215,7 +207,7 @@ pub fn Graph(
                         key: band.which,
                         class: "rinchmon-band",
                         fill: {band.colour.css()},
-                        fill-opacity: "0.35",
+                        fill-opacity: "var(--rinchmon-band-opacity)",
                         stroke: "none",
                         d: {move || Band { samples, which: band.which, top }},
                     }
@@ -226,7 +218,7 @@ pub fn Graph(
                         class: "rinchmon-series",
                         fill: "none",
                         stroke: {edge.colour.css()},
-                        stroke-width: "1.5",
+                        stroke-width: "var(--rinchmon-line-width)",
                         stroke-linejoin: "round",
                         stroke-linecap: "round",
                         vector-effect: "non-scaling-stroke",
@@ -234,7 +226,7 @@ pub fn Graph(
                     }
                 }
             }
-            div { style: "font-size: var(--rinch-font-size-sm)", {legend} }
+            div { class: "rinchmon-graph-legend", {legend} }
         }
     }
 }
