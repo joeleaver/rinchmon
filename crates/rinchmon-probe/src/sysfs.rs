@@ -2,81 +2,81 @@
 //! when a collector discovers its devices.
 
 use std::cmp::Ordering;
-use std::fs::File;
-use std::io::{ErrorKind, Read};
+use std::io::{self, ErrorKind};
 use std::path::Path;
 use std::str::FromStr;
 
-use crate::error::{ParseError, ProbeError};
+use crate::error::{ProbeError, Unavailable};
+use crate::source::Source;
+
+/// What a single-value attribute holds when it is not what the kernel
+/// writes: attribute files are one line.
+const MALFORMED: Unavailable = Unavailable::Malformed { line: 1 };
 
 /// Reads the attribute at `path` into `buf`, replacing what `buf` held.
-///
-/// Returns `false` when the file cannot be read. In sysfs that is how an
-/// attribute says it has no value now: the file is absent on this device or
-/// driver, the device went away between two reads, or the driver refused
-/// the read (`ENODATA`, `EBUSY`, `EPERM`). Callers report that as "not
-/// available" rather than failing the whole sample. No error is built, so
-/// a failed read allocates nothing.
-pub(crate) fn read_attr(path: &Path, buf: &mut String) -> bool {
-    buf.clear();
-    File::open(path)
-        .and_then(|mut file| file.read_to_string(buf))
-        .is_ok()
-}
-
-/// Parses an attribute's contents, ignoring the trailing newline.
-///
-/// # Errors
-///
-/// [`ProbeError::Parse`] naming `path` when the contents are not a `T`.
-pub(crate) fn parse_attr<T: FromStr>(path: &Path, text: &str) -> Result<T, ProbeError> {
-    let value = text.trim();
-    value.parse().map_err(|_| ProbeError::Parse {
-        path: path.to_path_buf(),
-        source: ParseError::new(1, format!("not a number: {value:?}")),
+/// Contents that are not UTF-8 were read but are not what the kernel
+/// writes, so they are [`Unavailable::Malformed`]. A failure allocates
+/// nothing.
+pub(crate) fn read_attr(path: &Path, buf: &mut String) -> Result<(), Unavailable> {
+    Source::read_raw(path, buf).map_err(|error| match error.kind() {
+        ErrorKind::InvalidData => MALFORMED,
+        _ => Unavailable::from(&error),
     })
 }
 
-/// Reads and parses the attribute at `path`: `None` when it cannot be read
-/// (see [`read_attr`]).
-///
-/// # Errors
-///
-/// [`ProbeError::Parse`] when the file was read but is not a `T`.
-pub(crate) fn read_value<T: FromStr>(
+/// Reads and parses the attribute at `path`, a file the item has.
+pub(crate) fn read_value<T: FromStr>(path: &Path, buf: &mut String) -> Result<T, Unavailable> {
+    read_attr(path, buf)?;
+    buf.trim().parse().map_err(|_| MALFORMED)
+}
+
+/// Reads and parses the attribute at `path`, a file not every driver
+/// writes: `None` when it is missing.
+pub(crate) fn read_optional<T: FromStr>(
     path: &Path,
     buf: &mut String,
-) -> Result<Option<T>, ProbeError> {
-    if read_attr(path, buf) {
-        parse_attr(path, buf).map(Some)
-    } else {
-        Ok(None)
+) -> Option<Result<T, Unavailable>> {
+    match read_value(path, buf) {
+        Err(Unavailable::Unreadable(ErrorKind::NotFound)) => None,
+        value => Some(value),
     }
 }
 
-/// Reads a text attribute, trimmed: `None` when it cannot be read or holds
-/// only whitespace. Used at discovery, so it allocates.
-pub(crate) fn read_text(path: &Path) -> Option<String> {
+/// Reads a text attribute while describing an item, trimmed: `None` when
+/// the file is missing or holds only whitespace. Allocates.
+pub(crate) fn read_text(path: &Path) -> Option<Result<String, Unavailable>> {
     let mut buf = String::new();
-    if !read_attr(path, &mut buf) {
-        return None;
+    match read_attr(path, &mut buf) {
+        Ok(()) => {
+            let text = buf.trim();
+            (!text.is_empty()).then(|| Ok(text.to_owned()))
+        }
+        Err(Unavailable::Unreadable(ErrorKind::NotFound)) => None,
+        Err(error) => Some(Err(error)),
     }
-    let text = buf.trim();
-    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// Whether `path` exists, while describing an item.
+pub(crate) fn exists(path: &Path) -> Result<bool, Unavailable> {
+    path.try_exists().map_err(|error| Unavailable::from(&error))
 }
 
 /// Whether the device whose `power/runtime_status` is at `path` is runtime
-/// suspended.
+/// suspended now.
 ///
 /// Reading most attributes of a suspended device makes the driver wake it
 /// (a sleeping discrete GPU would power up once a second to be watched), so
-/// collectors check this first and leave a suspended device alone. A device
-/// without runtime power management has no such file, or says
-/// `unsupported`: it is never suspended. A device that suspends between
-/// this check and the reads after it is woken once; only the driver could
-/// close that gap.
-pub(crate) fn is_suspended(path: &Path, buf: &mut String) -> bool {
-    read_attr(path, buf) && buf.trim() == "suspended"
+/// collectors check this first and leave a suspended device alone, and a
+/// device whose state cannot be read too. A device without runtime power
+/// management has no such file, or says `unsupported`: it is never
+/// suspended. A device that suspends between this check and the reads
+/// after it is woken once; only the driver could close that gap.
+pub(crate) fn is_suspended(path: &Path, buf: &mut String) -> Result<bool, Unavailable> {
+    match read_attr(path, buf) {
+        Ok(()) => Ok(buf.trim() == "suspended"),
+        Err(Unavailable::Unreadable(ErrorKind::NotFound)) => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 /// The names in the directory at `path`, in natural order (`hwmon2` before
@@ -88,7 +88,7 @@ pub(crate) fn is_suspended(path: &Path, buf: &mut String) -> bool {
 ///
 /// [`ProbeError::Read`] when the directory exists but cannot be listed.
 pub(crate) fn list_dir(path: &Path) -> Result<Vec<String>, ProbeError> {
-    let read_error = |source| ProbeError::Read {
+    let read_error = |source: io::Error| ProbeError::Read {
         path: path.to_path_buf(),
         source,
     };
@@ -125,51 +125,5 @@ fn split_number(name: &str) -> (&str, Option<u64>) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn natural_order_compares_trailing_numbers() {
-        let mut names = vec!["hwmon10", "hwmon2", "card1", "hwmon1", "version"];
-        names.sort_by(|a, b| natural_cmp(a, b));
-        assert_eq!(names, ["card1", "hwmon1", "hwmon2", "hwmon10", "version"]);
-    }
-
-    #[test]
-    fn an_unreadable_attribute_has_no_value() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut buf = String::from("stale");
-        let value: Option<u64> = read_value(&dir.path().join("absent"), &mut buf).unwrap();
-        assert_eq!(value, None);
-    }
-
-    #[test]
-    fn a_garbled_attribute_is_a_parse_error() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("size");
-        std::fs::write(&path, "twelve\n").unwrap();
-        let error = read_value::<u64>(&path, &mut String::new()).unwrap_err();
-        assert!(matches!(error, ProbeError::Parse { path: p, .. } if p == path));
-    }
-
-    #[test]
-    fn a_missing_directory_is_empty() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(
-            list_dir(&dir.path().join("absent")).unwrap(),
-            Vec::<String>::new()
-        );
-    }
-
-    #[test]
-    fn runtime_status_says_whether_a_device_sleeps() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("runtime_status");
-        let mut buf = String::new();
-        assert!(!is_suspended(&path, &mut buf), "no file: never suspended");
-        std::fs::write(&path, "suspended\n").unwrap();
-        assert!(is_suspended(&path, &mut buf));
-        std::fs::write(&path, "active\n").unwrap();
-        assert!(!is_suspended(&path, &mut buf));
-    }
-}
+#[path = "sysfs_tests.rs"]
+mod tests;

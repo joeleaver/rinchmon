@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use crate::error::ProbeError;
+use crate::error::{ProbeError, Unavailable};
 use crate::hwmon::HwmonInputs;
 use crate::source::Source;
 use crate::sysfs;
@@ -68,25 +68,31 @@ pub struct Sensor {
     /// The driver's number for it among those of its kind (the `2` of
     /// `temp2_input`). Voltages count from 0, the rest from 1.
     pub index: u32,
-    /// The driver's name for it (`edge`, `Tctl`, `Composite`), when it gives
-    /// one.
-    pub label: Option<String>,
-    /// The reading in the kernel's units (see [`value`](Self::value)), or
-    /// `None` when it could not be read: the input refused the read, or its
-    /// device was asleep and left alone.
-    pub raw: Option<i64>,
+    /// The driver's name for it (`edge`, `Tctl`, `Composite`), read when
+    /// the chip was found (and kept, failed or not, until the next
+    /// [`rescan`](SensorsReader::rescan)): `None` when the driver gives none.
+    pub label: Option<Result<String, Unavailable>>,
+    /// The reading in the kernel's units (see [`value`](Self::value)) at
+    /// the last sample, or why its file could not be read or parsed. `None`
+    /// when it was not read: its chip's device was asleep, or could not say
+    /// whether it was, and was left alone (see [`HwmonChip::is_suspended`],
+    /// or for a GPU's sensors [`Gpu::is_suspended`](crate::gpu::Gpu::is_suspended)).
+    pub raw: Option<Result<i64, Unavailable>>,
 }
 
 impl Sensor {
     /// The reading in the unit its [`kind`](Self::kind) names: degrees
     /// Celsius, revolutions a minute, volts, watts or hertz.
+    /// As [`raw`](Self::raw) says, `None` when it was not read.
     #[must_use]
-    pub fn value(&self) -> Option<f64> {
+    pub fn value(&self) -> Option<Result<f64, Unavailable>> {
         #[expect(
             clippy::cast_precision_loss,
             reason = "sensor readings are far below f64's 2^53 exact range"
         )]
-        let value = self.raw.map(|raw| raw as f64 / self.kind.units_per_value());
+        let value = self
+            .raw
+            .map(|raw| raw.map(|raw| raw as f64 / self.kind.units_per_value()));
         value
     }
 }
@@ -95,7 +101,7 @@ impl Sensor {
 #[derive(Debug, Clone)]
 pub struct HwmonChip {
     id: String,
-    name: Option<String>,
+    name: Option<Result<String, Unavailable>>,
     inputs: HwmonInputs,
 }
 
@@ -108,17 +114,35 @@ impl HwmonChip {
         &self.id
     }
 
-    /// The driver's name for the chip (`k10temp`, `nvme`, `amdgpu`).
+    /// The driver's name for the chip (`k10temp`, `nvme`, `amdgpu`), read
+    /// when it was found: `None` when it has none.
     #[must_use]
-    pub fn name(&self) -> Option<&str> {
-        self.name.as_deref()
+    pub fn name(&self) -> Option<Result<&str, Unavailable>> {
+        self.name
+            .as_ref()
+            .map(|name| name.as_deref().map_err(|error| *error))
     }
 
     /// Its sensors, temperatures first, then fans, voltages, power and
-    /// clocks, each kind in the driver's order.
-    #[must_use]
-    pub fn sensors(&self) -> &[Sensor] {
+    /// clocks, each kind in the driver's order; or why the chip's directory
+    /// could not be listed when it was found.
+    ///
+    /// # Errors
+    ///
+    /// The [`Unavailable`] from listing the chip's directory.
+    pub fn sensors(&self) -> Result<&[Sensor], Unavailable> {
         self.inputs.sensors()
+    }
+
+    /// Whether the chip's device was runtime suspended at the last sample,
+    /// and so left alone: its sensors were not read.
+    ///
+    /// # Errors
+    ///
+    /// Why its `power/runtime_status` could not be read. A chip that cannot
+    /// say is left alone too, so as not to wake it.
+    pub fn is_suspended(&self) -> Result<bool, Unavailable> {
+        self.inputs.is_suspended()
     }
 }
 
@@ -159,17 +183,20 @@ impl SensorsReader {
 
     /// Finds the chips and their inputs again; the next sample reads them.
     ///
+    /// A chip whose directory cannot be listed is kept, its
+    /// [`sensors`](HwmonChip::sensors) unavailable.
+    ///
     /// # Errors
     ///
-    /// [`ProbeError::Read`] when the class directory or a chip's directory
-    /// exists but cannot be listed.
+    /// [`ProbeError::Read`] when the class directory exists but cannot be
+    /// listed.
     pub fn rescan(&mut self) -> Result<(), ProbeError> {
         self.chips.clear();
         for id in sysfs::list_dir(&self.dir)? {
             let dir = self.dir.join(&id);
             self.chips.push(HwmonChip {
                 name: sysfs::read_text(&dir.join("name")),
-                inputs: HwmonInputs::discover(&dir)?,
+                inputs: HwmonInputs::discover(&dir),
                 id,
             });
         }
@@ -178,19 +205,19 @@ impl SensorsReader {
     }
 
     /// Reads every chip's sensors now. A chip whose device is runtime
-    /// suspended is left alone, and its sensors have no value.
+    /// suspended is left alone, and its sensors are not read. A sensor
+    /// whose file cannot be read or parsed is [`Unavailable`]; the rest are
+    /// read as usual.
     ///
     /// # Errors
     ///
-    /// The errors of [`rescan`](Self::rescan) on the first sample, and
-    /// [`ProbeError::Parse`] when an input holds something other than a
-    /// number.
+    /// The errors of [`rescan`](Self::rescan) on the first sample.
     pub fn sample(&mut self) -> Result<&[HwmonChip], ProbeError> {
         if !self.scanned {
             self.rescan()?;
         }
         for chip in &mut self.chips {
-            chip.inputs.sample(&mut self.buf)?;
+            chip.inputs.sample(&mut self.buf);
         }
         Ok(&self.chips)
     }

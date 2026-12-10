@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::error::{ParseError, ProbeError};
+use crate::error::{ParseError, ProbeError, Unavailable};
 use crate::rate::per_second;
 use crate::source::Source;
 use crate::sysfs;
@@ -13,6 +13,9 @@ use crate::sysfs;
 /// The hardware type `/sys/class/net/<if>/type` gives a loopback device
 /// (`ARPHRD_LOOPBACK`).
 const ARPHRD_LOOPBACK: u32 = 772;
+
+/// What a field read on each sample holds before the first sample.
+const NOT_READ: Unavailable = Unavailable::Unreadable(std::io::ErrorKind::NotFound);
 
 /// An interface's traffic counters since it appeared.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -221,20 +224,29 @@ impl OperState {
 }
 
 /// A network interface: what it is, its state, and its counters.
+///
+/// What comes from its own `/sys/class/net` entry can fail on its own (the
+/// interface went away since `/proc/net/dev` was read, say): such a field
+/// is an [`Unavailable`], and its line of `/proc/net/dev` and its other
+/// fields are as usual. Its kind is read when it appears, and again when
+/// its index changes, and kept in between even when that read failed:
+/// reading it again on every sample would allocate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Interface {
     /// Its line of `/proc/net/dev`.
     pub stat: NetStat,
-    /// What sort of interface it is.
-    pub kind: NetKind,
-    /// The kernel's index for it. An interface deleted and made again
-    /// under the same name (a VPN's `tun0` reconnecting) gets a new index
-    /// and restarts its counters, so pair two samples by name and index
-    /// before taking rates. `None` when it could not be read.
-    pub ifindex: Option<u32>,
-    /// Its state now, or `None` when it could not be read (the interface
-    /// went away since `/proc/net/dev` was read).
-    pub state: Option<OperState>,
+    /// What sort of interface it is, found when it appeared.
+    pub kind: Result<NetKind, Unavailable>,
+    /// The kernel's index for it at the last sample. An interface deleted
+    /// and made again under the same name (a VPN's `tun0` reconnecting)
+    /// gets a new index and restarts its counters, so pair two samples by
+    /// name and index before taking rates, and take none across a sample
+    /// whose index is unavailable.
+    pub ifindex: Result<u32, Unavailable>,
+    /// Its state at the last sample.
+    pub state: Result<OperState, Unavailable>,
+    /// The index its kind was found under, once one has been read.
+    described_as: Option<u32>,
 }
 
 impl Interface {
@@ -243,26 +255,28 @@ impl Interface {
     /// many virtual interfaces) report while they are up.
     #[must_use]
     pub fn is_up(&self) -> bool {
-        matches!(self.state, Some(OperState::Up | OperState::Unknown))
+        matches!(self.state, Ok(OperState::Up | OperState::Unknown))
     }
 
     /// What an interface is, from its `/sys/class/net` entry: loopback by
     /// its hardware type, physical when it links to the hardware as
     /// `device`, virtual otherwise.
-    fn describe(dir: &Path, stat: NetStat) -> Self {
-        let hardware_type = sysfs::read_text(&dir.join("type")).and_then(|t| t.parse().ok());
-        let kind = if hardware_type == Some(ARPHRD_LOOPBACK) {
-            NetKind::Loopback
-        } else if dir.join("device").exists() {
-            NetKind::Physical
-        } else {
-            NetKind::Virtual
-        };
+    fn describe(dir: &Path, stat: NetStat, buf: &mut String) -> Self {
+        let kind = sysfs::read_value::<u32>(&dir.join("type"), buf).and_then(|hardware_type| {
+            if hardware_type == ARPHRD_LOOPBACK {
+                Ok(NetKind::Loopback)
+            } else if sysfs::exists(&dir.join("device"))? {
+                Ok(NetKind::Physical)
+            } else {
+                Ok(NetKind::Virtual)
+            }
+        });
         Self {
             stat,
             kind,
-            ifindex: sysfs::read_text(&dir.join("ifindex")).and_then(|i| i.parse().ok()),
-            state: None,
+            ifindex: Err(NOT_READ),
+            state: Err(NOT_READ),
+            described_as: None,
         }
     }
 }
@@ -282,6 +296,27 @@ impl NetPaths {
             operstate: dir.join("operstate"),
             dir,
         }
+    }
+}
+
+impl Interface {
+    /// Reads the interface's index and state now. An interface whose index
+    /// changed was made again under the same name: it is described again.
+    fn sample(&mut self, paths: &NetPaths, buf: &mut String) {
+        let ifindex = sysfs::read_value::<u32>(&paths.ifindex, buf);
+        if let Ok(index) = ifindex {
+            if self
+                .described_as
+                .is_some_and(|described| described != index)
+            {
+                let stat = std::mem::take(&mut self.stat);
+                *self = Interface::describe(&paths.dir, stat, buf);
+            }
+            self.described_as = Some(index);
+        }
+        self.ifindex = ifindex;
+        self.state = sysfs::read_attr(&paths.operstate, buf)
+            .and_then(|()| OperState::parse(buf).ok_or(Unavailable::Malformed { line: 1 }));
     }
 }
 
@@ -322,8 +357,9 @@ impl NetReader {
     /// # Errors
     ///
     /// [`ProbeError::Read`] when `/proc/net/dev` cannot be read, and
-    /// [`ProbeError::Parse`] when it, or an interface's state, is not what
-    /// the kernel writes.
+    /// [`ProbeError::Parse`] when it is not what the kernel writes. An
+    /// interface whose index or state cannot be read or parsed has it
+    /// [`Unavailable`]; the rest are read as usual.
     pub fn sample(&mut self) -> Result<&[Interface], ProbeError> {
         Source::read_into(&self.path, &mut self.buf)?;
         parse_net_dev(&self.buf, &mut self.stats).map_err(|source| ProbeError::Parse {
@@ -344,22 +380,7 @@ impl NetReader {
             self.rebuild();
         }
         for (interface, paths) in self.interfaces.iter_mut().zip(&self.paths) {
-            let ifindex = sysfs::read_value::<u32>(&paths.ifindex, &mut self.buf)?;
-            if ifindex.is_some() && ifindex != interface.ifindex {
-                let stat = std::mem::take(&mut interface.stat);
-                *interface = Interface::describe(&paths.dir, stat);
-                interface.ifindex = ifindex;
-            }
-            interface.state = if sysfs::read_attr(&paths.operstate, &mut self.buf) {
-                Some(
-                    OperState::parse(&self.buf).ok_or_else(|| ProbeError::Parse {
-                        path: paths.operstate.clone(),
-                        source: ParseError::new(1, format!("unknown state {:?}", self.buf.trim())),
-                    })?,
-                )
-            } else {
-                None
-            };
+            interface.sample(paths, &mut self.buf);
         }
         Ok(&self.interfaces)
     }
@@ -378,7 +399,7 @@ impl NetReader {
             } else {
                 let dir = self.class_dir.join(&stat.name);
                 self.interfaces
-                    .push(Interface::describe(&dir, stat.clone()));
+                    .push(Interface::describe(&dir, stat.clone(), &mut self.buf));
                 self.paths.push(NetPaths::new(dir));
             }
         }

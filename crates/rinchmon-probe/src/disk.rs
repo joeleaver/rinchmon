@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::error::{ParseError, ProbeError};
+use crate::error::{ParseError, ProbeError, Unavailable};
 use crate::rate::{per_second, share_of};
 use crate::source::Source;
 use crate::sysfs;
@@ -206,18 +206,23 @@ pub enum DiskKind {
 }
 
 /// A block device: what it is, and its counters.
+///
+/// What comes from its own `/sys/class/block` entry can fail on its own:
+/// such a field is an [`Unavailable`], and the device's line of
+/// `/proc/diskstats` and its other fields are as usual. Its kind and model
+/// are read once, when it appears, and kept even when that read failed:
+/// reading them again on every sample would allocate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Disk {
     /// Its line of `/proc/diskstats`.
     pub stat: DiskStat,
-    /// What sort of device it is.
-    pub kind: DiskKind,
-    /// The model the hardware reports, for a [`DiskKind::Disk`] that
-    /// reports one.
-    pub model: Option<String>,
-    /// Its size in bytes now (an empty loop device is 0), or `None` when it
-    /// could not be read.
-    pub size_bytes: Option<u64>,
+    /// What sort of device it is, found when it appeared.
+    pub kind: Result<DiskKind, Unavailable>,
+    /// The model the hardware reports, found when it appeared: `None` for a
+    /// device that is not a [`DiskKind::Disk`] or does not report one.
+    pub model: Option<Result<String, Unavailable>>,
+    /// Its size in bytes at the last sample (an empty loop device is 0).
+    pub size_bytes: Result<u64, Unavailable>,
 }
 
 impl Disk {
@@ -227,20 +232,26 @@ impl Disk {
     /// hardware links to that hardware as `device`; one the kernel makes in
     /// software has no such link.
     fn describe(block: &Path, stat: DiskStat) -> Self {
-        let (kind, model) = if block.join("partition").exists() {
-            (DiskKind::Partition, None)
-        } else if block.join("device").exists() {
-            let model = sysfs::read_text(&block.join("device/model"))
-                .or_else(|| sysfs::read_text(&block.join("device/name")));
-            (DiskKind::Disk, model)
+        let kind = match sysfs::exists(&block.join("partition")) {
+            Ok(true) => Ok(DiskKind::Partition),
+            Ok(false) => match sysfs::exists(&block.join("device")) {
+                Ok(true) => Ok(DiskKind::Disk),
+                Ok(false) => Ok(DiskKind::Virtual),
+                Err(error) => Err(error),
+            },
+            Err(error) => Err(error),
+        };
+        let model = if kind == Ok(DiskKind::Disk) {
+            sysfs::read_text(&block.join("device/model"))
+                .or_else(|| sysfs::read_text(&block.join("device/name")))
         } else {
-            (DiskKind::Virtual, None)
+            None
         };
         Self {
             stat,
             kind,
             model,
-            size_bytes: None,
+            size_bytes: Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound)),
         }
     }
 }
@@ -282,8 +293,9 @@ impl DiskReader {
     /// # Errors
     ///
     /// [`ProbeError::Read`] when `/proc/diskstats` cannot be read, and
-    /// [`ProbeError::Parse`] when it, or a device's size, is not what the
-    /// kernel writes.
+    /// [`ProbeError::Parse`] when it is not what the kernel writes. A
+    /// device whose size cannot be read or parsed has it
+    /// [`Unavailable`]; the rest are read as usual.
     pub fn sample(&mut self) -> Result<&[Disk], ProbeError> {
         Source::read_into(&self.path, &mut self.buf)?;
         parse_diskstats(&self.buf, &mut self.stats).map_err(|source| ProbeError::Parse {
@@ -304,7 +316,7 @@ impl DiskReader {
             self.rebuild();
         }
         for (disk, path) in self.disks.iter_mut().zip(&self.size_paths) {
-            disk.size_bytes = sysfs::read_value::<u64>(path, &mut self.buf)?
+            disk.size_bytes = sysfs::read_value::<u64>(path, &mut self.buf)
                 .map(|sectors| sectors.saturating_mul(SECTOR_BYTES));
         }
         Ok(&self.disks)
