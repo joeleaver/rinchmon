@@ -133,7 +133,7 @@ fn a_device_is_as_near_its_limit_as_its_nearest_sensor() {
     let desktop = sampled(DESKTOP);
     // k10temp reports no limit, so the CPU has no level at all.
     assert_eq!(near(&desktop, Device::Cpu), None);
-    // The discrete GPU's junction, 30 of its 108 °C, is the nearest.
+    // The discrete GPU's memory sensor, 30 of its 108 °C, is the nearest.
     assert_eq!(near(&desktop, Device::Gpu), Some(30.0 / 108.0));
     // coretemp's package, 45 of its critical 100 °C.
     assert_eq!(near(&sampled(INTEL_DESKTOP), Device::Cpu), Some(0.45));
