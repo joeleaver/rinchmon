@@ -1,0 +1,8 @@
+22 1 8:2 / / rw,relatime shared:1 - ext4 /dev/sda2 rw,errors=remount-ro
+23 22 0:21 / /proc rw,nosuid,nodev,noexec,relatime shared:12 - proc proc rw
+24 22 0:5 / /dev rw,nosuid,relatime shared:2 - devtmpfs udev rw,size=4012345k,nr_inodes=1003086,mode=755
+25 22 0:22 / /sys rw,nosuid,nodev,noexec,relatime shared:7 - sysfs sysfs rw
+40 22 7:0 / /snap/tool/12 ro,nodev,relatime shared:20 - squashfs /dev/loop0 ro,errors=continue,threads=single
+41 22 7:1 / /mnt/image rw,relatime shared:21 - ext4 /dev/loop1 rw
+42 22 7:2 / /srv/archive ro,relatime shared:22 - ext4 /dev/loop2 rw
+43 22 11:0 / /media/cdrom ro,nosuid,nodev,relatime shared:23 - iso9660 /dev/sr0 ro,nojoliet,check=s,map=n,blocksize=2048
