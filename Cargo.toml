@@ -18,6 +18,10 @@ publish = false
 # Every version lives here. A member names a dependency with
 # `name.workspace = true` and adds only the features it needs.
 [workspace.dependencies]
+# rinch tracks `main`, never a path (CLAUDE.md). `windowing` is the software
+# renderer and the DOM menu bar, with no GPU renderer and no GTK or libxdo;
+# a member adds the features it needs on top.
+rinch = { git = "https://github.com/joeleaver/rinch", branch = "main", default-features = false, features = ["windowing"] }
 rinchmon-probe = { path = "crates/rinchmon-probe" }
 tempfile = "3.27.0"
 thiserror = "2.0.21"

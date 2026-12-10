@@ -1,0 +1,24 @@
+[package]
+name = "rinchmon"
+description = "A Linux system monitor, cheap to leave open, with deep process and memory detail"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+rinch = { workspace = true, features = ["theme"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+rinch = { workspace = true, features = ["theme", "testing"] }
+
+[lints]
+workspace = true
+
+[features]
+# rinch's debug server, which lets the rinch MCP tools inspect, screenshot and
+# drive the running window. Off by default: it opens a localhost port.
+debug = ["rinch/debug"]

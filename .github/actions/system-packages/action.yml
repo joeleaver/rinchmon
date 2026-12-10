@@ -1,0 +1,17 @@
+name: Install the system packages the build links
+description: >-
+  Installs the C libraries that building the workspace needs headers and
+  pkg-config files for. rinch's `windowing` feature reaches fontconfig
+  through parley's fontique (`yeslogic-fontconfig-sys`, linked, not loaded
+  at run time); Wayland and X11 are loaded at run time and need nothing
+  here, and the GTK and libxdo that rinch's native menus link are left out
+  of this build (`default-features = false` in Cargo.toml).
+
+runs:
+  using: composite
+  steps:
+    - name: Install fontconfig's development files
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install --yes --no-install-recommends libfontconfig-dev pkg-config

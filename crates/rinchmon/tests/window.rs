@@ -1,0 +1,130 @@
+//! The rinchmon window, mounted in rinch's headless test harness: it renders
+//! its graphs, and a new sample changes only their reactive attributes.
+
+use rinch::core::dom::NodeId;
+use rinch::prelude::*;
+use rinch::testing::TestApp;
+use rinchmon::app::{APP_ID, HISTORY_CAPACITY, SAMPLE_PERIOD_MS, TITLE, root, window_props};
+
+fn mount() -> TestApp {
+    TestApp::builder(root)
+        .window_props(window_props())
+        .theme(ThemeProviderProps::default())
+        .mount()
+}
+
+/// The number of points in a `points` attribute.
+fn point_count(points: &str) -> usize {
+    points.split_whitespace().count()
+}
+
+/// The nodes' ids, to tell whether two queries found the same elements.
+fn ids(nodes: &[NodeHandle]) -> Vec<NodeId> {
+    nodes.iter().map(NodeHandle::node_id).collect()
+}
+
+#[test]
+fn the_window_is_rinchmon() {
+    let app = mount();
+    let props = app.window_props();
+    assert_eq!(props.title, TITLE);
+    assert_eq!(props.app_id.as_deref(), Some(APP_ID));
+    assert!(app.is_visible());
+}
+
+#[test]
+fn the_window_renders_its_graphs() {
+    let app = mount();
+    let graphs = app.query_all(".rinchmon-graph");
+    assert_eq!(graphs.len(), 3);
+    let titles: Vec<String> = app
+        .query_all(".rinchmon-graph-title")
+        .iter()
+        .map(|title| app.text(title))
+        .collect();
+    assert_eq!(titles, ["CPU", "Memory", "Network"]);
+
+    for graph in &graphs {
+        let bounds = app.bounds(graph);
+        assert!(bounds.width > 100.0 && bounds.height > 100.0, "{bounds:?}");
+    }
+    let svgs = app.query_all("svg");
+    assert_eq!(svgs.len(), 3);
+    for svg in &svgs {
+        let bounds = app.bounds(svg);
+        assert!(bounds.width > 100.0 && bounds.height >= 100.0, "{bounds:?}");
+        assert_eq!(
+            app.attribute(svg, "preserveAspectRatio").as_deref(),
+            Some("none")
+        );
+    }
+
+    // Only SVG shapes inside each `<svg>`: SVG paint does not enter an HTML
+    // wrapper, so a shape put in one would not be drawn.
+    assert!(app.query_all("svg div").is_empty());
+    assert_eq!(app.query_all("svg > line.rinchmon-gridline").len(), 3 * 3);
+    assert_eq!(app.query_all("svg > polyline").len(), 4 + 3 + 2);
+    assert_eq!(app.query_all("svg > path").len(), 3);
+
+    // Four CPU lines, three memory bands with their edges, two network lines,
+    // each with half a history of samples.
+    assert_eq!(app.query_all(".rinchmon-series").len(), 4 + 3 + 2);
+    let lines = app.query_all("polyline");
+    assert_eq!(lines.len(), 4 + 3 + 2);
+    for line in &lines {
+        let points = app.attribute(line, "points").unwrap_or_default();
+        assert_eq!(point_count(&points), HISTORY_CAPACITY / 2, "{points}");
+    }
+    let bands = app.query_all("path");
+    assert_eq!(bands.len(), 3);
+    for band in &bands {
+        let d = app.attribute(band, "d").unwrap_or_default();
+        assert!(d.starts_with('M') && d.ends_with('Z'), "{d}");
+    }
+
+    // Every series shows its current value.
+    let values: Vec<String> = app
+        .query_all(".rinchmon-graph-value")
+        .iter()
+        .map(|value| app.text(value))
+        .collect();
+    assert_eq!(values.len(), 4 + 3 + 2);
+    assert!(
+        values[0].starts_with("CPU 0 ") && values[0].ends_with('%'),
+        "{values:?}"
+    );
+    assert!(
+        values[4].starts_with("Used ") && values[4].ends_with("GiB"),
+        "{values:?}"
+    );
+    assert!(
+        values[7].starts_with("Received ") && values[7].ends_with("/s"),
+        "{values:?}"
+    );
+}
+
+#[test]
+fn a_sample_changes_attributes_not_elements() {
+    let mut app = mount();
+    let lines = app.query_all("polyline");
+    let bands = app.query_all("path");
+    let before: Vec<Option<String>> = lines
+        .iter()
+        .map(|line| app.attribute(line, "points"))
+        .collect();
+    let element_count = app.query_all("*").len();
+
+    app.advance_time(std::time::Duration::from_millis(u64::from(
+        SAMPLE_PERIOD_MS,
+    )));
+
+    // The same elements, each holding one more sample.
+    assert_eq!(ids(&app.query_all("polyline")), ids(&lines));
+    assert_eq!(ids(&app.query_all("path")), ids(&bands));
+    assert_eq!(app.query_all("*").len(), element_count);
+    for (line, before) in lines.iter().zip(&before) {
+        let after = app.attribute(line, "points").unwrap_or_default();
+        assert_ne!(Some(&after), before.as_ref());
+        assert_eq!(point_count(&after), HISTORY_CAPACITY / 2 + 1);
+    }
+}
