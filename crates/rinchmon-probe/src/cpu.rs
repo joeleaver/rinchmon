@@ -1,9 +1,9 @@
 //! CPU time from `/proc/stat`: the whole machine, each online core, and the
 //! kernel's scheduling counters.
 
-use std::path::PathBuf;
-
 use crate::error::{ParseError, ProbeError};
+use crate::file::ParsedFile;
+use crate::parse::counter as parse_counter;
 use crate::source::Source;
 
 /// Time a CPU (or all of them together) has spent in each state since boot,
@@ -190,20 +190,11 @@ fn parse_times<'a>(
     })
 }
 
-fn parse_counter(field: Option<&str>, line: usize, name: &str) -> Result<u64, ParseError> {
-    let field = field.ok_or_else(|| ParseError::new(line, format!("`{name}` is missing")))?;
-    field
-        .parse()
-        .map_err(|_| ParseError::new(line, format!("`{name}` is not a count: {field:?}")))
-}
-
 /// Reads `/proc/stat` again on each [`sample`](Self::sample), reusing its
 /// buffers, so a steady sample allocates nothing.
 #[derive(Debug)]
 pub struct StatReader {
-    path: PathBuf,
-    buf: String,
-    stat: KernelStat,
+    file: ParsedFile<KernelStat>,
 }
 
 impl StatReader {
@@ -211,9 +202,7 @@ impl StatReader {
     #[must_use]
     pub fn new(source: &Source) -> Self {
         Self {
-            path: source.proc_path("stat"),
-            buf: String::new(),
-            stat: KernelStat::default(),
+            file: ParsedFile::new(source.proc_path("stat")),
         }
     }
 
@@ -224,12 +213,7 @@ impl StatReader {
     /// [`ProbeError::Read`] when the file cannot be read, and
     /// [`ProbeError::Parse`] when its contents are not what the kernel writes.
     pub fn sample(&mut self) -> Result<&KernelStat, ProbeError> {
-        Source::read_into(&self.path, &mut self.buf)?;
-        parse_stat(&self.buf, &mut self.stat).map_err(|source| ProbeError::Parse {
-            path: self.path.clone(),
-            source,
-        })?;
-        Ok(&self.stat)
+        self.file.sample(parse_stat)
     }
 }
 
