@@ -74,7 +74,7 @@ impl<T: Clone> Clone for Item<T> {
 #[derive(Debug, PartialEq)]
 pub struct Items<T> {
     /// The items. Kept through a failure of their collector, so what shows
-    /// them stays, and shows the gap.
+    /// them stays, and shows the gap; their values are then "not read".
     pub list: Vec<Item<T>>,
     /// Why the collector failed at this sample; `None` when it did not.
     pub why: Option<Unavailable>,
@@ -115,7 +115,9 @@ impl<T: Default> Items<T> {
     /// its place, through `fill`, which writes its head and values and says
     /// whether the head changed. Items past the source's end go.
     ///
-    /// A failed collector leaves the list as it was, with `why` set.
+    /// A failed collector keeps the list's heads, so what shows them stays
+    /// and shows the gap, but drops their values: nothing read before the
+    /// failure is shown as current. `why` says why.
     pub fn fill<S>(
         &mut self,
         from: Result<impl Iterator<Item = S>, Unavailable>,
@@ -128,7 +130,18 @@ impl<T: Default> Items<T> {
                     self.generation += 1;
                 }
             }
-            Err(reason) => self.why = Some(reason),
+            Err(reason) => {
+                // Once, as the collector starts failing: each item's
+                // default is "not read", and the generation tells whatever
+                // is built from the values to look again.
+                if self.why.is_none() {
+                    for item in &mut self.list {
+                        item.values = T::default();
+                    }
+                    self.generation += 1;
+                }
+                self.why = Some(reason);
+            }
         }
     }
 }

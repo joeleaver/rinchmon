@@ -68,6 +68,8 @@ pub struct ZramNow {
     pub data: u64,
     /// The RAM it takes, compressed.
     pub ram: u64,
+    /// How many zram devices there are.
+    pub devices: usize,
 }
 
 /// A disk's transfer rates since the sample before.

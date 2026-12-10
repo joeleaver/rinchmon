@@ -5,7 +5,7 @@ use rinch::prelude::*;
 use rinchmon_probe::Source;
 
 use crate::settings::{self, Settings};
-use crate::ui::{SMALLEST, window};
+use crate::ui::{opening_size, window};
 
 /// The window's title.
 pub const TITLE: &str = "rinchmon";
@@ -17,14 +17,15 @@ pub const TITLE: &str = "rinchmon";
 pub const APP_ID: &str = "io.github.joeleaver.rinchmon";
 
 /// The window: titled, with the app id, and sized to show the whole
-/// overview at 100 %.
+/// overview at the zoom `settings` remember, or at 100 %.
 #[must_use]
-pub fn window_props() -> WindowProps {
+pub fn window_props(settings: &Settings) -> WindowProps {
+    let (width, height) = opening_size(settings.zoom.unwrap_or(1.0));
     WindowProps {
         title: TITLE.to_owned(),
         app_id: Some(APP_ID.to_owned()),
-        width: SMALLEST.0,
-        height: SMALLEST.1,
+        width,
+        height,
         ..WindowProps::default()
     }
 }

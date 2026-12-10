@@ -2,11 +2,12 @@
 //! dialog.
 //!
 //! The probe's sampler runs on its own thread. Its callback fills one
-//! [`Frame`] in place, kept in a mailbox the two threads share, and sends
-//! the window a tick. On the tick the window copies the mailbox into its
-//! own frame (`latest`) and records it in the histories ([`Store`]) once,
-//! both into buffers they already have: a steady sample allocates nothing
-//! on the window's side. The cards read `latest` and the store.
+//! [`Frame`] in place, kept in a [`Mailbox`] the two threads share, and
+//! sends the window a tick. On the tick the window copies the newest
+//! sample into its own frame (`latest`) and records it in the histories
+//! ([`Store`]) once, after a gap for each sample it fell behind on, all into
+//! buffers they already have: a steady sample allocates nothing on the
+//! window's side. The cards read `latest` and the store.
 //!
 //! Changing how often to sample or how much history to keep starts the
 //! overview afresh, with a new sampler and histories of the new size.
@@ -35,10 +36,11 @@ use rinchmon_probe::sampler::{Config, Sampler};
 
 use crate::STYLESHEET;
 use crate::frame::Frame;
+use crate::mailbox::{Mailbox, Recorder};
 use crate::settings::{Interval, Keep, Scheme, Settings};
 use crate::store::Store;
 
-pub use zoom::{SMALLEST, fitting_zoom, next_zoom};
+pub use zoom::{SMALLEST, fitting_zoom, next_zoom, opening_size};
 
 /// The source the overview samples, shared by every run of it. Two are the
 /// same when they are the same value, not when they read the same files.
@@ -192,16 +194,14 @@ pub fn Overview(
     let latest = Signal::new(Frame::default());
     let store = Signal::new(Store::new(run.capacity));
     let tick: Signal<u64> = Signal::new(0);
-    let mailbox = Arc::new(Mutex::new(Frame::default()));
+    let mailbox = Arc::new(Mutex::new(Mailbox::default()));
     let filled = Arc::clone(&mailbox);
-    let mut sent = 0_u64;
     let started = Sampler::start(&run.source.0, run.sampling, move |sample| {
-        filled
+        let posted = filled
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .fill(sample);
-        sent += 1;
-        tick.send(sent);
+            .post(sample, SystemTime::now());
+        tick.send(posted);
     });
     let failure: Option<NodeHandle> = match started {
         Ok(sampler) => {
@@ -214,14 +214,22 @@ pub fn Overview(
             Some(rsx! { div { class: "rinchmon-failure", {message} } })
         }
     };
+    // rinch runs this once for each tick sent, but the mailbox holds only
+    // the newest sample: the recorder records each sample once, and a gap
+    // for each the window missed.
+    let mut recorder = Recorder::default();
     Effect::new(move || {
         if tick.get() == 0 {
             return;
         }
-        let frame = mailbox.lock().unwrap_or_else(PoisonError::into_inner);
-        latest.update(|latest| latest.clone_from(&frame));
-        store.update(|store| store.record(&frame, SystemTime::now()));
+        let mailbox = mailbox.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(new) = recorder.take(&mailbox) {
+            latest.update(|latest| latest.clone_from(new.frame));
+            store.update(|store| new.record(store));
+        }
     });
+    // The GPU row is left out only when there is known to be no GPU.
+    let gpus = Memo::new(move || latest.with(Frame::has_gpu));
     let data = Data {
         latest,
         store,
@@ -229,7 +237,9 @@ pub fn Overview(
     };
 
     rsx! {
-        main { class: "rinchmon-overview",
+        main {
+            class: "rinchmon-overview",
+            "data-gpus": {move || if gpus.get() { "some" } else { "none" }},
             {failure}
             {glance::strip(__scope, data)}
             {load::panel(__scope, data)}

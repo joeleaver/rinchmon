@@ -61,6 +61,11 @@
    give up height first, and the window itself never scrolls */
 .rinchmon{overflow:hidden}
 .rinchmon .rinchmon-overview{grid-template-rows:auto auto minmax(0,1fr) auto minmax(0,1fr) auto;min-height:0}
+/* No GPU: no GPU row, so no gap is left for one */
+.rinchmon .rinchmon-overview[data-gpus=none]{grid-template-rows:auto auto minmax(0,1fr) auto minmax(0,1fr);grid-template-areas:
+  "glance glance glance glance glance glance" "load load load load temps temps" "load load load load psi psi"
+  "mem mem mem mem net net" "mem mem mem mem disk disk"}
+.rinchmon-overview[data-gpus=none] .rinchmon-gpus{display:none}
 .rinchmon .rinchmon-panel{min-height:0;overflow:hidden}
 .rinchmon :is([data-area=load],[data-area=mem]) .rinchmon-panel-body{min-height:0}
 .rinchmon .rinchmon-apptree{flex:1 1 150px;height:150px;min-height:150px;overflow-y:auto}
@@ -175,12 +180,12 @@
   font-size:12px;line-height:12px;color:var(--rinch-color-dimmed)}
 .rinchmon-glance-item[data-level=hot] .rinchmon-gauge-label{color:var(--rinchmon-color-gauge-hot);font-weight:var(--rinchmon-weight-strong)}
 /* a subdial set into the lower right of a main gauge */
-.rinchmon-subdial{position:absolute;right:-21px;bottom:-8px;width:42px;height:42px;border-radius:50%;
-  background:var(--rinchmon-color-surface);display:flex;align-items:center;justify-content:center}
-.rinchmon-gauge[data-size=mini]{width:35px;height:29px;margin-top:4px}
-.rinchmon-gauge[data-size=mini] .rinchmon-gauge-value{font-size:11px}
-.rinchmon-gauge[data-size=mini] .rinchmon-gauge-figure{top:45%}
-.rinchmon-gauge[data-size=mini] .rinchmon-gauge-label{display:none}
+/* a temperature badge set into the lower right of a main gauge: a figure
+   only, since no limit is known to draw it against */
+.rinchmon-subdial{position:absolute;right:-21px;bottom:-4px;width:36px;height:36px;border-radius:50%;
+  background:var(--rinchmon-color-surface);border:2px solid var(--rinchmon-color-gauge-track);
+  display:flex;align-items:center;justify-content:center}
+.rinchmon-subdial-value{font-family:var(--rinchmon-font-figure);font-size:11px;font-weight:var(--rinchmon-weight-strong);line-height:1}
 .rinchmon-glance-item[data-subdial=yes]{padding-right:34px}
 /* PSI key, and the in/out sparklines */
 .rinchmon-glance-item[data-target=psi] .rinchmon-glance-side{flex-direction:column;align-items:stretch;gap:3px}
@@ -193,21 +198,17 @@
 .rinchmon-glance-item[data-target=disk] .rinchmon-glance-side,.rinchmon-glance-item[data-target=net] .rinchmon-glance-side{flex:1;min-width:0}
 /* the sparklines take the strip's spare width, so it fits narrower windows too */
 .rinchmon-glance-spark{display:block;flex:1;min-width:48px;max-width:160px;height:50px}
-/* temperatures: each sensor against its own limit */
+/* temperatures: each sensor's name and reading; no bar, as no sensor's own
+   limit is known yet */
 .rinchmon-temps{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 .rinchmon-temp-column{display:flex;flex-direction:column;gap:6px}
 .rinchmon-temp-group{display:flex;flex-direction:column;gap:2px}
 .rinchmon-temp-device{color:var(--rinch-color-dimmed);font-size:var(--rinch-font-size-xs);margin-bottom:1px}
-.rinchmon-temp-row{display:grid;grid-template-columns:10px minmax(0,62px) minmax(0,1fr) 30px;gap:6px;align-items:center;
+.rinchmon-temp-row{display:grid;grid-template-columns:10px minmax(0,1fr) 30px;gap:6px;align-items:center;
   font-size:var(--rinch-font-size-xs)}
 .rinchmon-temp-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.rinchmon-temp-track{height:5px;border-radius:var(--rinchmon-meter-radius);background:var(--rinchmon-color-well);overflow:hidden}
-.rinchmon-temp-fill{height:100%;background:var(--rinchmon-color-gauge-ok)}
-.rinchmon-temp-row[data-level=warm] .rinchmon-temp-fill{background:var(--rinchmon-color-gauge-warm)}
-.rinchmon-temp-row[data-level=hot] .rinchmon-temp-fill{background:var(--rinchmon-color-gauge-hot)}
 .rinchmon-temp-value{text-align:right;font-family:var(--rinchmon-font-figure);font-weight:var(--rinchmon-weight-strong)}
-.rinchmon-temp-row[data-level=warm] .rinchmon-temp-value{color:var(--rinchmon-color-gauge-warm)}
-.rinchmon-temp-row[data-level=hot] .rinchmon-temp-value{color:var(--rinchmon-color-gauge-hot)}
+.rinchmon-temps-none{color:var(--rinch-color-dimmed);font-size:var(--rinch-font-size-xs)}
 .rinchmon-dialog-foot{gap:8px}
 /* ...then the other cards' graphs, down to 48 px */
 .rinchmon .rinchmon-panel-body>.rinchmon-plot{flex:1 1 48px;min-height:48px;height:48px}
@@ -229,10 +230,10 @@
 .rinchmon-dialog-error{color:var(--rinchmon-color-gauge-hot);font-size:var(--rinch-font-size-xs)}
 
 /* Compact cards, in a short window: secondary detail goes first.
-   Temperatures keeps its graphed sensors and any that run warm; Network and
-   the GPUs drop their facts line. */
+   Temperatures keeps its graphed sensors; Network and the GPUs drop their
+   facts line. */
 @media (max-height: 1180px) {
-  .rinchmon .rinchmon-temp-row:not([data-graphed=yes]):not([data-level=warm]):not([data-level=hot]){display:none}
+  .rinchmon .rinchmon-temp-row:not([data-graphed=yes]){display:none}
   .rinchmon .rinchmon-temp-group[data-quiet=yes]{display:none}
   .rinchmon :is([data-area=net],[data-area=gpu]) .rinchmon-facts{display:none}
 }

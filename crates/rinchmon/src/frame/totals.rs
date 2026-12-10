@@ -140,6 +140,43 @@ impl Frame {
             .reduce(|(rx, tx), (r, t)| (rx + r, tx + t))
     }
 
+    /// Whether there is swap, or whether it could not be listed: false
+    /// only when there is known to be none.
+    #[must_use]
+    pub fn has_swap(&self) -> bool {
+        !self.swaps.list.is_empty() || self.swaps.why.is_some()
+    }
+
+    /// Whether there is a zram device, or whether zram could not be read:
+    /// false only when there is known to be none.
+    #[must_use]
+    pub fn has_zram(&self) -> bool {
+        self.zram.map_or(true, |zram| zram.devices > 0)
+    }
+
+    /// Whether there is a GPU, or whether GPUs could not be listed: false
+    /// only when there is known to be none.
+    #[must_use]
+    pub fn has_gpu(&self) -> bool {
+        !self.gpus.list.is_empty() || self.gpus.why.is_some()
+    }
+
+    /// Whether any temperature sensor of each kind of device is listed, in
+    /// [`Device::ALL`]'s order.
+    #[must_use]
+    pub fn sensed(&self) -> [bool; 4] {
+        let mut sensed = [false; 4];
+        for chip in &self.chips.list {
+            if let Some(device) = Device::of_chip(&chip.head.label) {
+                sensed[device.index()] |= !chip.values.temperatures.is_empty();
+            }
+        }
+        for gpu in &self.gpus.list {
+            sensed[Device::Gpu.index()] |= !gpu.values.temperatures.is_empty();
+        }
+        sensed
+    }
+
     /// The hottest temperature read of each kind of device, in degrees
     /// Celsius, in [`Device::ALL`]'s order. The chips' are from their last
     /// read.

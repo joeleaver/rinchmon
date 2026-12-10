@@ -24,6 +24,7 @@ pub use geometry::{
     write_stacked_area_path, write_stacked_top_path, x_of, y_of,
 };
 pub use plot::{PlotKind, PlotSeries, PlotSpec, plot};
+pub use readout::write_readout;
 pub use samples::{Samples, WidthMismatch};
 pub use scale::{Mark, Scale, Shown, Unit, nice_ceiling};
 
@@ -157,5 +158,18 @@ impl Graphed {
                 None => f(&[]),
             },
         }
+    }
+
+    /// Whether series `which` is one the machine has, so the readout lists
+    /// it: not a zram store without zram, nor a kind of device without a
+    /// temperature sensor.
+    #[must_use]
+    pub fn shown(&self, store: &Store, which: usize) -> bool {
+        let shown: &[bool] = match self {
+            Self::Memory => &store.memory_shown,
+            Self::Temperatures => &store.temperatures_shown,
+            _ => &[],
+        };
+        shown.get(which).copied().unwrap_or(true)
     }
 }

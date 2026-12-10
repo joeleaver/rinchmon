@@ -104,32 +104,16 @@ pub(super) fn dial(
     }
 }
 
-/// A small dial of a temperature, `celsius` against 100 °C, to set into a
-/// main dial.
+/// A temperature, `celsius`, set into a main dial: the figure alone, in a
+/// badge, as no limit is known to draw it against; hidden while there is
+/// none.
 #[component]
 pub(super) fn subdial(celsius: Memo<Option<f64>>) -> NodeHandle {
-    let share = Memo::new(move || celsius.get().map(|value| value / 100.0));
     rsx! {
-        div { class: "rinchmon-subdial",
-            div {
-                class: "rinchmon-gauge", "data-size": "mini",
-                "data-level": {move || level(share.get())},
-                svg {
-                    class: "rinchmon-gauge-arc", viewBox: "0 4 64 52",
-                    path {
-                        d: {track(RADIUS)}, fill: "none", stroke-width: "7", stroke-linecap: "round",
-                        style: TRACK,
-                    }
-                    path {
-                        d: {move || Arc { share: share.get(), radius: RADIUS }},
-                        fill: "none", stroke-width: "7", stroke-linecap: "round",
-                        style: {move || level_stroke(share.get())},
-                    }
-                }
-                div { class: "rinchmon-gauge-figure",
-                    span { class: "rinchmon-gauge-value", {move || Degrees(celsius.get())} }
-                }
-            }
+        div {
+            class: "rinchmon-subdial",
+            style: {move || if celsius.get().is_some() { "" } else { "display: none" }},
+            span { class: "rinchmon-subdial-value", {move || Degrees(celsius.get())} }
         }
     }
 }

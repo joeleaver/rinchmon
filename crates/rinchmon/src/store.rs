@@ -19,6 +19,8 @@ pub const LOAD_SERIES: usize = 2;
 /// store, the cache, free RAM, and swap in use, so that swap sits above the
 /// RAM there is.
 pub const MEMORY_SERIES: usize = 5;
+/// The zram-store series of the Memory graph.
+pub const MEMORY_ZRAM: usize = 1;
 /// The free-RAM series of the Memory graph, which is stacked but not drawn.
 pub const MEMORY_FREE: usize = 3;
 /// The swap series of the Memory graph.
@@ -56,6 +58,12 @@ pub struct Store {
     gpus_generation: Option<u64>,
     /// When the latest frame was recorded.
     pub latest: Option<SystemTime>,
+    /// Which memory series the machine has, as of the latest frame: no
+    /// zram store without zram, nothing swapped out without swap.
+    pub memory_shown: [bool; MEMORY_SERIES],
+    /// Which kinds of device have a temperature sensor, as of the latest
+    /// frame.
+    pub temperatures_shown: [bool; 4],
 }
 
 impl Store {
@@ -72,6 +80,8 @@ impl Store {
             gpus: Vec::new(),
             gpus_generation: None,
             latest: None,
+            memory_shown: [true; MEMORY_SERIES],
+            temperatures_shown: [false; 4],
         }
     }
 
@@ -84,6 +94,9 @@ impl Store {
     /// Adds `frame`'s values, recorded at `at`, to every history.
     pub fn record(&mut self, frame: &Frame, at: SystemTime) {
         self.latest = Some(at);
+        self.memory_shown[MEMORY_ZRAM] = frame.has_zram();
+        self.memory_shown[MEMORY_SWAP] = frame.has_swap();
+        self.temperatures_shown = frame.sensed();
         let load = frame.cpu.ok().and_then(|cpu| {
             let busy = cpu.busy?;
             Some([busy / 100.0 * f64::from(cpu.cores), count(cpu.blocked)])
@@ -112,6 +125,24 @@ impl Store {
         push(&mut self.temperatures, Some(&hottest));
 
         self.record_gpus(frame);
+    }
+
+    /// Adds a gap to every history: a sample that was taken but never
+    /// recorded.
+    pub fn skip(&mut self) {
+        for samples in [
+            &mut self.load,
+            &mut self.memory,
+            &mut self.pressure,
+            &mut self.disks,
+            &mut self.net,
+            &mut self.temperatures,
+        ] {
+            samples.push_gap();
+        }
+        for gpu in &mut self.gpus {
+            gpu.busy.push(f64::NAN);
+        }
     }
 
     /// Adds each GPU's busy share to its ring, first making a ring for a

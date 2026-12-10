@@ -19,12 +19,15 @@ use crate::store::Store;
 /// How many of the latest samples a sparkline shows.
 const SPARK_LAST: usize = 60;
 
-/// One cell of the strip, with `main` and, beside it, `side`.
+/// One cell of the strip, with `main` and, beside it, `side`, and room
+/// for a badge while `subdial` is true; left out while `shown` is false,
+/// for what the machine does not have.
 #[component]
 fn cell(
     target: &'static str,
     share: Memo<Option<f64>>,
-    subdial: bool,
+    subdial: Memo<bool>,
+    shown: Memo<bool>,
     main: NodeHandle,
     side: Option<NodeHandle>,
 ) -> NodeHandle {
@@ -32,9 +35,10 @@ fn cell(
     rsx! {
         div {
             class: "rinchmon-glance-item",
+            style: {move || if shown.get() { "" } else { "display: none" }},
             "data-target": target,
             "data-level": {move || level(share.get())},
-            "data-subdial": {if subdial { "yes" } else { "no" }},
+            "data-subdial": {move || if subdial.get() { "yes" } else { "no" }},
             div { class: "rinchmon-glance-body", {main} {side} }
         }
     }
@@ -119,6 +123,23 @@ impl fmt::Display for KeyValue {
     }
 }
 
+/// A cell of one dial, `label`, of `value` in percent, with a temperature
+/// badge while `celsius` has one; left out while `shown` is false.
+#[component]
+fn dial_cell(
+    target: &'static str,
+    label: Memo<&'static str>,
+    value: Memo<Option<f64>>,
+    celsius: Option<Memo<Option<f64>>>,
+    shown: Memo<bool>,
+) -> NodeHandle {
+    let badge = celsius.map(|celsius| subdial(__scope, celsius));
+    let badged = Memo::new(move || celsius.is_some_and(|celsius| celsius.get().is_some()));
+    let main = dial(__scope, label, value, "%", badge);
+    let share = Memo::new(move || value.get().map(|value| value / 100.0));
+    cell(__scope, target, share, badged, shown, main, None)
+}
+
 /// A percentage of `frame`, as `of` reads it.
 fn reading_of(
     latest: Signal<Frame>,
@@ -159,29 +180,28 @@ pub(super) fn strip(data: Data) -> NodeHandle {
         frame.fullest_vram().map(|share| share * 100.0)
     });
     let io = reading_of(latest, Frame::busiest_disk);
-    let share_of =
-        |value: Memo<Option<f64>>| Memo::new(move || value.get().map(|value| value / 100.0));
+    let always = Memo::new(|| true);
+    // Swap and GPUs, unless there are known to be none: a list that failed
+    // shows a dash.
+    let has_swap = Memo::new(move || latest.with(Frame::has_swap));
+    let has_gpu = Memo::new(move || latest.with(Frame::has_gpu));
 
-    let cpu_subdial = subdial(__scope, cpu_temp);
-    let cpu_dial = dial(__scope, fixed("CPU"), cpu, "%", Some(cpu_subdial));
-    let cpu_cell = cell(__scope, "cpu", share_of(cpu), true, cpu_dial, None);
-    let memory_dial = dial(__scope, fixed("MEM"), memory, "%", None);
-    let memory_cell = cell(__scope, "mem", share_of(memory), false, memory_dial, None);
-    let swap_dial = dial(__scope, fixed("SWAP"), swap, "%", None);
-    let swap_cell = cell(__scope, "mem", share_of(swap), false, swap_dial, None);
-    let gpu_subdial = subdial(__scope, gpu_temp);
-    let gpu_dial = dial(__scope, gpu_label, gpu, "%", Some(gpu_subdial));
-    let gpu_cell = cell(__scope, "gpu", share_of(gpu), true, gpu_dial, None);
-    let vram_dial = dial(__scope, fixed("VRAM"), vram, "%", None);
-    let vram_cell = cell(__scope, "gpu", share_of(vram), false, vram_dial, None);
+    let cpu_cell = dial_cell(__scope, "cpu", fixed("CPU"), cpu, Some(cpu_temp), always);
+    let memory_cell = dial_cell(__scope, "mem", fixed("MEM"), memory, None, always);
+    let swap_cell = dial_cell(__scope, "mem", fixed("SWAP"), swap, None, has_swap);
+    let gpu_cell = dial_cell(__scope, "gpu", gpu_label, gpu, Some(gpu_temp), has_gpu);
+    let vram_cell = dial_cell(__scope, "gpu", fixed("VRAM"), vram, None, has_gpu);
     let psi_cell = pressure_cell(__scope, latest);
     let io_dial = dial(__scope, fixed("IO"), io, "%", None);
     let io_spark = spark(__scope, store, |store| store.disks.series());
+    let io_share = Memo::new(move || io.get().map(|value| value / 100.0));
+    let no_badge = Memo::new(|| false);
     let io_cell = cell(
         __scope,
         "disk",
-        share_of(io),
-        false,
+        io_share,
+        no_badge,
+        always,
         io_dial,
         Some(io_spark),
     );
@@ -225,7 +245,8 @@ fn pressure_cell(latest: Signal<Frame>) -> NodeHandle {
         __scope,
         "psi",
         Memo::new(|| None),
-        false,
+        Memo::new(|| false),
+        Memo::new(|| true),
         psi_rings,
         Some(keys),
     )
@@ -250,7 +271,8 @@ fn network_cell(latest: Signal<Frame>, store: Signal<Store>) -> NodeHandle {
         __scope,
         "net",
         Memo::new(|| None),
-        false,
+        Memo::new(|| false),
+        Memo::new(|| true),
         keys,
         Some(sparkline),
     )

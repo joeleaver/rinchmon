@@ -53,6 +53,24 @@ pub fn fitting_zoom(width: f64, height: f64) -> f64 {
     ((room * 20.0).floor() / 20.0).max(0.25)
 }
 
+/// The logical size the window opens at, to show the whole overview at
+/// `zoom`: [`SMALLEST`] at 100 %, scaled with it.
+#[must_use]
+pub fn opening_size(zoom: f64) -> (u32, u32) {
+    let scaled = |side: u32| pixels((f64::from(side) * zoom.clamp(LEVELS[0], LEVELS[16])).round());
+    (scaled(SMALLEST.0), scaled(SMALLEST.1))
+}
+
+/// A whole number of pixels as a window side.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a side is rounded, and between a quarter and five times the overview's, under 6000"
+)]
+fn pixels(side: f64) -> u32 {
+    side as u32
+}
+
 /// Listens for Ctrl −, + and 0 anywhere in the window.
 pub(super) fn keys(choices: Choices) {
     on_app_key(move |key| {
@@ -72,8 +90,9 @@ pub(super) fn keys(choices: Choices) {
     });
 }
 
-/// Sets the remembered zoom, or, on a first run, the zoom that fits the
-/// screen, once rinch knows the screens.
+/// Sets the remembered zoom (the window opened at its size, through
+/// [`opening_size`]), or, on a first run, the zoom that fits the screen,
+/// once rinch knows the screens, and the window's size to match.
 pub(super) fn fit_screen(choices: Choices) {
     if let Some(remembered) = choices.settings.with(|settings| settings.zoom) {
         set_zoom(remembered);
@@ -95,7 +114,8 @@ pub(super) fn fit_screen(choices: Choices) {
             .fold(1.0, f64::min);
         if fit < 1.0 {
             let set = set_zoom(fit);
-            set_current_window_size(f64::from(SMALLEST.0) * set, f64::from(SMALLEST.1) * set);
+            let (width, height) = opening_size(set);
+            set_current_window_size(f64::from(width), f64::from(height));
             choices.change(|settings| settings.zoom = Some(set));
         }
     });
@@ -103,7 +123,15 @@ pub(super) fn fit_screen(choices: Choices) {
 
 #[cfg(test)]
 mod tests {
-    use super::{fitting_zoom, next_zoom};
+    use super::{fitting_zoom, next_zoom, opening_size};
+
+    #[test]
+    fn the_window_opens_at_the_size_of_its_zoom() {
+        assert_eq!(opening_size(1.0), (1_180, 1_060));
+        assert_eq!(opening_size(0.9), (1_062, 954));
+        assert_eq!(opening_size(1.25), (1_475, 1_325));
+        assert_eq!(opening_size(0.0), (295, 265), "never below a quarter");
+    }
 
     #[test]
     fn a_1080p_screen_opens_at_90_percent() {

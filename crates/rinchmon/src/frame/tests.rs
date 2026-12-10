@@ -149,3 +149,74 @@ fn a_disk_and_an_interface_of_unknown_type_are_shown_with_why() {
         .collect();
     assert_eq!(interfaces, [("eth0", false), ("eth1", true)]);
 }
+
+/// Copies the tree at `from` to `to`.
+fn copy_tree(from: &Path, to: &Path) {
+    for entry in std::fs::read_dir(from).expect("read_dir") {
+        let entry = entry.expect("entry");
+        let target = to.join(entry.file_name());
+        if entry.file_type().expect("file type").is_dir() {
+            std::fs::create_dir_all(&target).expect("mkdir");
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).expect("copy");
+        }
+    }
+}
+
+#[test]
+fn what_stops_being_readable_is_not_shown_as_current() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let root = root.path();
+    copy_tree(Path::new(DESKTOP), root);
+    let mut collectors = Collectors::new(&Source::at(root));
+    let start = Instant::now();
+    let mut frame = Frame::of(&collectors.take(start, true));
+    frame.fill(&collectors.take(start + Duration::from_secs(1), true));
+    assert!(frame.disk_rates().is_some() && frame.net_rates().is_some());
+    assert!(frame.hottest()[super::Device::Gpu.index()].is_some());
+    let disks = frame.disks.generation;
+
+    // The disk and network lists, and every GPU's sensors, stop reading.
+    std::fs::remove_file(root.join("proc/diskstats")).expect("rm");
+    std::fs::remove_file(root.join("proc/net/dev")).expect("rm");
+    for card in ["card0", "card1"] {
+        let hwmon = root.join("sys/class/drm").join(card).join("device/hwmon");
+        std::fs::remove_dir_all(&hwmon).expect("rm");
+        std::fs::write(&hwmon, "not a directory\n").expect("write");
+    }
+    // The same chips, as the hwmon class lists them.
+    for chip in ["hwmon6", "hwmon7"] {
+        std::fs::remove_dir_all(root.join("sys/class/hwmon").join(chip)).expect("rm");
+    }
+    frame.fill(&collectors.take(start + Duration::from_secs(2), true));
+    // The probe lists a card's sensors when it finds the card: new
+    // collectors find the cards again, as a rescan would.
+    let mut rescanned = Collectors::new(&Source::at(root));
+    frame.fill(&rescanned.take(start + Duration::from_secs(3), true));
+
+    assert!(frame.disks.why.is_some() && frame.interfaces.why.is_some());
+    assert!(
+        !frame.disks.list.is_empty(),
+        "the disks stay, to show the gap"
+    );
+    assert_ne!(frame.disks.generation, disks);
+    assert!(
+        frame
+            .disks
+            .list
+            .iter()
+            .all(|disk| disk.values.rates.is_none())
+    );
+    assert_eq!(frame.disk_rates(), None);
+    assert_eq!(frame.busiest_disk(), None);
+    assert_eq!(frame.net_rates(), None);
+    assert!(
+        frame
+            .gpus
+            .list
+            .iter()
+            .all(|gpu| { gpu.values.sensors_why.is_some() && gpu.values.temperatures.is_empty() })
+    );
+    assert_eq!(frame.hottest()[super::Device::Gpu.index()], None);
+}

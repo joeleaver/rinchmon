@@ -71,6 +71,17 @@ pub(super) fn readout(
         .filter(|(_, series)| series.drawn)
         .cloned()
         .collect();
+    // Whether the machine has series `which`; each row and dot reads it
+    // while the readout is drawn.
+    let shown = {
+        let graphed = spec.graphed.clone();
+        Memo::new(move || {
+            store.with(|store| {
+                std::array::from_fn::<bool, MOST_SERIES, _>(|which| graphed.shown(store, which))
+            })
+        })
+    };
+    let shown = move |which: usize| shown.get().get(which).copied().unwrap_or(true);
     let total = spec.total.clone();
     let has_total = !total.is_empty();
 
@@ -82,27 +93,30 @@ pub(super) fn readout(
             style: {move || if at.get().is_some() { "" } else { "display: none" }},
             div {
                 class: "rinchmon-hover-line",
-                style: {move || format!("left: {:.2}%", at.get().map_or(0.0, |at| at.x))},
+                style: {move || LineStyle(at.get())},
             }
             for (which, series) in dots.clone() {
                 div {
                     key: which,
                     class: "rinchmon-hover-dot",
-                    style: {move || dot_style(at.get(), which, kind, floor, top.get(), series.colour.css())},
+                    style: {move || DotStyle { at: at.get(), shown: shown(which), which, kind, floor, top: top.get(), colour: series.colour.css() }},
                 }
             }
             div {
                 class: "rinchmon-hover-card",
-                style: {move || card_side(at.get().map_or(0.0, |at| at.x))},
+                style: {move || CardSide(at.get())},
                 div { class: "rinchmon-hover-time",
                     span { {move || Ago(at.get().map(|at| at.ago), interval)} }
                     span {
                         class: "rinchmon-hover-clock",
-                        {move || clock(at.get(), interval)}
+                        {move || Clock(at.get(), interval)}
                     }
                 }
                 for (which, series) in rows.clone() {
-                    div { key: which, class: "rinchmon-hover-row",
+                    div {
+                        key: which,
+                        class: "rinchmon-hover-row",
+                        style: {move || if shown(which) { "" } else { "display: none" }},
                         span { class: "rinchmon-swatch", style: {series.colour.background()} }
                         span { class: "rinchmon-hover-label", {series.label} }
                         span {
@@ -185,42 +199,75 @@ impl fmt::Display for Value {
     }
 }
 
+/// The readout line's style: at the sample's x.
+struct LineStyle(Option<At>);
+
+impl fmt::Display for LineStyle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "left: {:.2}%", self.0.map_or(0.0, |at| at.x))
+    }
+}
+
 /// A dot's style: where series `which` crosses the readout's line.
-fn dot_style(
+struct DotStyle {
+    /// The sample under the pointer.
     at: Option<At>,
+    /// Whether the machine has the series.
+    shown: bool,
+    /// The series.
     which: usize,
+    /// How the graph draws its series.
     kind: PlotKind,
+    /// The scale's bottom.
     floor: f64,
+    /// The scale's top.
     top: f64,
-    colour: &str,
-) -> String {
-    let y = at.and_then(|at| match kind {
-        PlotKind::Stacked => at
-            .bands
-            .get(which)
-            .copied()
-            .flatten()
-            .map(|(_, upper)| y_of(upper, top)),
-        PlotKind::Lines | PlotKind::BareLines => at
-            .values
-            .get(which)
-            .copied()
-            .flatten()
-            .map(|value| y_of(value - floor, top - floor)),
-    });
-    match (at, y) {
-        (Some(at), Some(y)) => format!("left: {:.2}%; top: {y:.2}%; border-color: {colour}", at.x),
-        _ => "display: none".to_owned(),
+    /// The series' colour.
+    colour: &'static str,
+}
+
+impl fmt::Display for DotStyle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let y = self
+            .at
+            .filter(|_| self.shown)
+            .and_then(|at| match self.kind {
+                PlotKind::Stacked => at
+                    .bands
+                    .get(self.which)
+                    .copied()
+                    .flatten()
+                    .map(|(_, upper)| y_of(upper, self.top)),
+                PlotKind::Lines | PlotKind::BareLines => at
+                    .values
+                    .get(self.which)
+                    .copied()
+                    .flatten()
+                    .map(|value| y_of(value - self.floor, self.top - self.floor)),
+            });
+        match (self.at, y) {
+            (Some(at), Some(y)) => write!(
+                f,
+                "left: {:.2}%; top: {y:.2}%; border-color: {}",
+                at.x, self.colour
+            ),
+            _ => f.write_str("display: none"),
+        }
     }
 }
 
 /// The card's side: right of the line in the graph's left half, left of it
 /// in the right half, so it never runs off the graph.
-fn card_side(x: f64) -> String {
-    if x > 55.0 {
-        format!("right: calc({:.2}% + 10px)", 100.0 - x)
-    } else {
-        format!("left: calc({x:.2}% + 10px)")
+struct CardSide(Option<At>);
+
+impl fmt::Display for CardSide {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let x = self.0.map_or(0.0, |at| at.x);
+        if x > 55.0 {
+            write!(f, "right: calc({:.2}% + 10px)", 100.0 - x)
+        } else {
+            write!(f, "left: calc({x:.2}% + 10px)")
+        }
     }
 }
 
@@ -245,25 +292,82 @@ impl fmt::Display for Ago {
     }
 }
 
-/// The local time a sample was taken, `HH:MM:SS`; empty when it is not
-/// known.
-fn clock(at: Option<At>, interval: f64) -> String {
-    let Some(at) = at else {
-        return String::new();
-    };
-    let Some(latest) = at.latest else {
-        return String::new();
-    };
-    let back = Duration::from_secs_f64(index_to_f64(at.ago) * interval);
-    let Some(when) = latest.checked_sub(back) else {
-        return String::new();
-    };
-    let Ok(when) = jiff::Timestamp::try_from(when) else {
-        return String::new();
-    };
-    when.to_zoned_datetime(jiff::tz::TimeZone::system())
-        .strftime("%H:%M:%S")
-        .to_string()
+/// The local time a sample was taken, `HH:MM:SS`, `interval` seconds
+/// apart; nothing when it is not known.
+struct Clock(Option<At>, f64);
+
+impl fmt::Display for Clock {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Some(at) = self.0 else {
+            return Ok(());
+        };
+        let Some(latest) = at.latest else {
+            return Ok(());
+        };
+        let back = Duration::from_secs_f64(index_to_f64(at.ago) * self.1);
+        let Some(when) = latest.checked_sub(back) else {
+            return Ok(());
+        };
+        let Ok(when) = jiff::Timestamp::try_from(when) else {
+            return Ok(());
+        };
+        let when = when
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
+            .datetime();
+        write!(
+            f,
+            "{:02}:{:02}:{:02}",
+            when.hour(),
+            when.minute(),
+            when.second()
+        )
+    }
+}
+
+/// Writes to `out` everything the readout draws while the pointer is
+/// `hover` of the way across `spec`'s graph of `store`, under a scale
+/// topped at `top`: what its reactive
+/// styles and text write, so a test can prove that following the pointer,
+/// sample after sample, allocates nothing.
+///
+/// # Errors
+///
+/// What `out` returns.
+pub fn write_readout(
+    out: &mut impl fmt::Write,
+    spec: &PlotSpec,
+    store: &Store,
+    hover: f64,
+    top: f64,
+) -> fmt::Result {
+    let at = spec
+        .graphed
+        .with(store, |series| At::of(series, hover, store.latest));
+    write!(out, "{}{}", LineStyle(at), CardSide(at))?;
+    write!(
+        out,
+        "{}{}",
+        Ago(at.map(|at| at.ago), spec.interval),
+        Clock(at, spec.interval)
+    )?;
+    for (which, series) in spec.series.iter().enumerate() {
+        let shown = spec.graphed.shown(store, which);
+        let dot = DotStyle {
+            at,
+            shown,
+            which,
+            kind: spec.kind,
+            floor: spec.floor,
+            top,
+            colour: series.colour.css(),
+        };
+        let value = Value(
+            at.and_then(|at| at.values.get(which).copied().flatten()),
+            spec.unit,
+        );
+        write!(out, "{dot}{value}")?;
+    }
+    write!(out, "{}", Value(at.and_then(At::total), spec.unit))
 }
 
 #[cfg(test)]

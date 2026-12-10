@@ -1,7 +1,8 @@
 //! A steady sample allocates nothing on the window's side either: once the
-//! frame, its copy and the histories have grown to the machine, filling the
-//! frame from a sample, copying it, recording it and writing what the cards
-//! draw from it must not touch the heap.
+//! frame, its copy and the histories have grown to the machine, posting a
+//! sample to the mailbox, copying it out, recording it and writing what
+//! the cards draw from it must not touch the heap; nor must the hover
+//! readout's, with the pointer resting on a graph.
 //!
 //! The probe proves the same of taking the sample (its
 //! `tests/steady_state.rs`). Sending the tick to the window is rinch's one
@@ -18,10 +19,12 @@ use std::time::{Duration, Instant, SystemTime};
 
 use rinchmon::frame::{Frame, bytes};
 use rinchmon::graph::{
-    Unit, line_peak, spark_peak, stacked_peak, stride, write_line_path, write_spark_half,
-    write_stacked_area_path, write_stacked_top_path,
+    Colour, Graphed, PlotKind, PlotSeries, PlotSpec, Unit, line_peak, spark_peak, stacked_peak,
+    stride, write_line_path, write_readout, write_spark_half, write_stacked_area_path,
+    write_stacked_top_path,
 };
 use rinchmon::history::History;
+use rinchmon::mailbox::{Mailbox, Recorder};
 use rinchmon::store::Store;
 use rinchmon_probe::Source;
 use rinchmon_probe::sampler::Collectors;
@@ -72,8 +75,9 @@ impl fmt::Write for Sink {
 }
 
 /// Writes everything the cards draw of `store` and `frame` to `out`, as
-/// their reactive attributes and text do.
-fn draw(out: &mut Sink, store: &Store, frame: &Frame) -> fmt::Result {
+/// their reactive attributes and text do, with the pointer resting on the
+/// graphs `readouts` describe.
+fn draw(out: &mut Sink, store: &Store, frame: &Frame, readouts: &[PlotSpec; 2]) -> fmt::Result {
     let step = stride(store.capacity());
     for series in [store.load.series(), store.memory.series()] {
         let top = stacked_peak(series);
@@ -118,6 +122,11 @@ fn draw(out: &mut Sink, store: &Store, frame: &Frame) -> fmt::Result {
     for celsius in frame.hottest().into_iter().flatten() {
         write!(out, "{}", Unit::Celsius.show(celsius))?;
     }
+    // At the newest sample: the history is short, and further back holds
+    // nothing yet.
+    let [memory, temperatures] = readouts;
+    write_readout(out, memory, store, 1.0, stacked_peak(store.memory.series()))?;
+    write_readout(out, temperatures, store, 1.0, 100.0)?;
     write!(out, "{:?} {:?}", frame.busiest_disk(), frame.fullest_vram())
 }
 
@@ -133,20 +142,43 @@ fn a_steady_sample_allocates_nothing_in_the_window() {
             .join("../rinchmon-probe/tests/fixtures/desktop-32-threads"),
     );
     let mut collectors = Collectors::new(&source);
-    let mut mailbox = Frame::default();
+    let mut mailbox = Mailbox::default();
+    let mut recorder = Recorder::default();
     let mut latest = Frame::default();
     // Ten minutes at one a second: drawn in buckets of three.
     let mut store = Store::new(600);
     let mut out = Sink(0);
+    let readouts = [
+        PlotSpec {
+            graphed: Graphed::Memory,
+            kind: PlotKind::Stacked,
+            series: vec![
+                PlotSeries::new("Used", Colour::MemUsed),
+                PlotSeries::hidden("Free"),
+            ],
+            unit: Unit::Bytes,
+            interval: 1.0,
+            ..PlotSpec::default()
+        },
+        PlotSpec {
+            graphed: Graphed::Temperatures,
+            series: vec![PlotSeries::new("CPU", Colour::TempCpu)],
+            unit: Unit::Celsius,
+            floor: 20.0,
+            interval: 1.0,
+            ..PlotSpec::default()
+        },
+    ];
     let mut at = Instant::now();
     let mut step = || {
         at += Duration::from_secs(1);
         let sample = collectors.take(at, true);
-        mailbox.fill(&sample);
-        latest.clone_from(&mailbox);
-        store.record(&latest, SystemTime::now());
+        mailbox.post(&sample, SystemTime::now());
+        let new = recorder.take(&mailbox).expect("each sample is new");
+        latest.clone_from(new.frame);
+        new.record(&mut store);
         assert!(
-            draw(&mut out, &store, &latest).is_ok(),
+            draw(&mut out, &store, &latest, &readouts).is_ok(),
             "a sink takes everything"
         );
     };

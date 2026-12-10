@@ -9,6 +9,7 @@ pub mod app;
 pub mod frame;
 pub mod graph;
 pub mod history;
+pub mod mailbox;
 pub mod settings;
 pub mod store;
 pub mod ui;

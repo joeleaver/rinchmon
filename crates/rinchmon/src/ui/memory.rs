@@ -47,6 +47,9 @@ fn swap_part(latest: Signal<Frame>, key: String, all: Memo<Option<f64>>) -> Node
     let title = key.clone();
     let swap = Memo::new(move || {
         latest.with(|frame| {
+            if frame.swaps.why.is_some() {
+                return None;
+            }
             let swap = &frame.swaps.find(&key)?.values;
             Some((bytes(swap.used), bytes(swap.size), swap.zram))
         })
@@ -92,6 +95,9 @@ fn swap_entry(latest: Signal<Frame>, key: String) -> NodeHandle {
     let title = key.clone();
     let swap = Memo::new(move || {
         latest.with(|frame| {
+            if frame.swaps.why.is_some() {
+                return None;
+            }
             let swap = &frame.swaps.find(&key)?.values;
             Some((bytes(swap.used), bytes(swap.size), swap.zram))
         })
@@ -133,7 +139,8 @@ fn legend_rows(latest: Signal<Frame>, split: Memo<Split>) -> Vec<Legend> {
             reading(|split| split.programs),
             Unit::Bytes,
         ),
-        Legend::of("zram store", Colour::MemZram, zram_store, Unit::Bytes),
+        Legend::of("zram store", Colour::MemZram, zram_store, Unit::Bytes)
+            .shown_while(Memo::new(move || latest.with(Frame::has_zram))),
         Legend::of(
             "Cache",
             Colour::MemCache,
@@ -150,12 +157,15 @@ fn legend_rows(latest: Signal<Frame>, split: Memo<Split>) -> Vec<Legend> {
 }
 
 /// The swap bar, split by device, each part as wide as its share of all
-/// swap; and a legend of each device's use against its size.
+/// swap; and a legend of each device's use against its size. Left out
+/// when there is known to be no swap.
 #[component]
 fn swap_meter(latest: Signal<Frame>, swap_size: Memo<Option<f64>>) -> NodeHandle {
     let devices = heads(latest, |frame| &frame.swaps);
+    let shown = Memo::new(move || latest.with(Frame::has_swap));
     rsx! {
         div {
+            style: {move || if shown.get() { "" } else { "display: none" }},
             div { class: "rinchmon-capbar", "data-kind": "swap",
                 for device in devices.get() {
                     div { key: device.key.clone(), class: "rinchmon-slot", {swap_part(__scope, latest, device.key.clone(), swap_size)} }

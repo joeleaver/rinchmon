@@ -1,17 +1,22 @@
-//! The Temperatures card: every sensor against 100 °C, grouped by device,
-//! and the hottest sensor of each kind of device drawn over time.
+//! The Temperatures card: every sensor's reading, grouped by device, and
+//! the hottest sensor of each kind of device drawn over time.
+//!
+//! A sensor gets no bar and no warm or hot colour: those need its own
+//! critical limit, which is not read yet, and a limit made up here would
+//! colour sensors on a guess.
 
 use std::fmt;
 
 use rinch::prelude::*;
 
 use super::Data;
-use super::text::{Width, level};
+use super::cards::{auto_top, listed};
 use crate::frame::{Device, Frame};
 use crate::graph::{Colour, Graphed, PlotKind, PlotSeries, PlotSpec, Unit, plot};
 
-/// The bottom and top of the graph's scale, and the top of every bar.
-const RANGE: (f64, f64) = (20.0, 100.0);
+/// The least top of the graph's scale, so a cool machine's lines do not
+/// fill it.
+const LEAST_TOP: f64 = 50.0;
 
 /// Where a sensor is read from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,13 +68,9 @@ impl Group {
         reading.is_some() && reading == frame.hottest()[device.index()]
     }
 
-    /// Whether any of its sensors is graphed or runs warm: what the compact
-    /// form keeps.
+    /// Whether any of its sensors is graphed: what the compact form keeps.
     fn stands_out(&self, frame: &Frame) -> bool {
-        (0..self.sensors.len()).any(|index| {
-            self.graphed(frame, index)
-                || level(self.reading(frame, index).map(|celsius| celsius / RANGE.1)) != "ok"
-        })
+        (0..self.sensors.len()).any(|index| self.graphed(frame, index))
     }
 }
 
@@ -157,27 +158,22 @@ fn row(latest: Signal<Frame>, group: &Group, index: usize) -> NodeHandle {
         Memo::new(move || latest.with(|frame| group.graphed(frame, index)))
     };
     let swatch = device.map_or("", |device| colour(device).background());
-    let share = move || reading.get().map(|celsius| celsius / RANGE.1);
     rsx! {
         div {
             class: "rinchmon-temp-row",
-            "data-level": {move || level(share())},
             "data-graphed": {move || if graphed.get() { "yes" } else { "no" }},
             span {
                 class: "rinchmon-swatch",
                 style: {move || if graphed.get() { swatch } else { "background: none" }},
             }
             span { class: "rinchmon-temp-name", title: {title.clone()}, {label.clone()} }
-            div { class: "rinchmon-temp-track",
-                div { class: "rinchmon-temp-fill", style: {move || Width(share())} }
-            }
             span { class: "rinchmon-temp-value", {move || Degrees(reading.get())} }
         }
     }
 }
 
 /// One group: its heading and its rows. It is marked quiet while none of
-/// its sensors is graphed or warm, so the compact form leaves it out
+/// its sensors is graphed, so the compact form leaves it out
 /// whole rather than leaving its heading alone.
 #[component]
 fn group_box(latest: Signal<Frame>, group: &Group) -> NodeHandle {
@@ -229,15 +225,28 @@ pub(super) fn panel(data: Data) -> NodeHandle {
             .map(|device| PlotSeries::new(device.name(), colour(device)))
             .collect(),
         unit: Unit::Celsius,
-        floor: RANGE.0,
         interval: data.interval,
         ..PlotSpec::default()
     };
+    let top = auto_top(data.store, Graphed::Temperatures, Unit::Celsius, LEAST_TOP);
+    // No sensor at all, once the chips have been listed: said, not left
+    // blank. A list that failed shows a dash and why instead.
+    // Runs only when the groups change, not each sample.
+    let empty = Memo::new(move || groups.get().iter().all(Vec::is_empty));
+    let none = Memo::new(move || {
+        empty.get() && latest.with(|frame| frame.chips_read && frame.chips.why.is_none())
+    });
     rsx! {
         section { class: "rinchmon-panel", "data-area": "temps",
             header { class: "rinchmon-panel-head", h2 { class: "rinchmon-panel-title", "Temperatures" } }
             div { class: "rinchmon-panel-body",
-                {plot(__scope, &spec, data.store, Memo::new(|| RANGE.1), Memo::new(|| None))}
+                {plot(__scope, &spec, data.store, top, Memo::new(|| None))}
+                p {
+                    class: "rinchmon-temps-none",
+                    style: {move || if none.get() { "" } else { "display: none" }},
+                    "No temperature sensors found"
+                }
+                {listed(__scope, latest, |frame| frame.chips.why)}
                 div { class: "rinchmon-temps",
                     {column(__scope, latest, groups, 0)}
                     {column(__scope, latest, groups, 1)}

@@ -76,6 +76,7 @@ pub(super) fn zram(devices: Result<&[ZramDevice], Unavailable>) -> Result<ZramNo
         Ok(ZramNow {
             data: now.data + stats.original,
             ram: now.ram + stats.memory_used,
+            devices: now.devices + 1,
         })
     })
 }
@@ -217,7 +218,13 @@ pub(super) fn gpus(into: &mut Items<GpuValues>, gpus: Result<&[Gpu], Unavailable
                 Err(reason) => {
                     values.sensors_why = Some(reason);
                     values.power = Err(Some(reason));
-                    false
+                    // Its temperatures were not read either: none stays
+                    // shown as current.
+                    fill_vec(
+                        &mut values.temperatures,
+                        std::iter::empty::<()>(),
+                        |(), _| false,
+                    )
                 }
             };
             changed |= set_str(&mut item.head.key, gpu.card());

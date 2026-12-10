@@ -25,6 +25,7 @@ fn frame(gpus: &[&str], busy: f64) -> Frame {
         zram: Ok(ZramNow {
             data: 3 * GIB,
             ram: GIB,
+            devices: 1,
         }),
         ..Frame::default()
     };

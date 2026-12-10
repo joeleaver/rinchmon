@@ -23,6 +23,8 @@ pub(super) struct Legend {
     value: Memo<Reading>,
     /// How the value is written.
     unit: Unit,
+    /// Whether it is listed; `None` for always.
+    shown: Option<Memo<bool>>,
 }
 
 impl Legend {
@@ -43,6 +45,16 @@ impl Legend {
             colour,
             value,
             unit,
+            shown: None,
+        }
+    }
+
+    /// The entry, listed only while `shown` is true: for a part the
+    /// machine may not have.
+    pub(super) fn shown_while(self, shown: Memo<bool>) -> Self {
+        Self {
+            shown: Some(shown),
+            ..self
         }
     }
 }
@@ -66,8 +78,11 @@ pub(super) fn legend(rows: Vec<Legend>) -> NodeHandle {
     let items: Vec<NodeHandle> = rows
         .into_iter()
         .map(|row| {
+            let shown = row.shown;
             rsx! {
-                li { class: "rinchmon-legend-item",
+                li {
+                    class: "rinchmon-legend-item",
+                    style: {move || if shown.is_none_or(|shown| shown.get()) { "" } else { "display: none" }},
                     span { class: "rinchmon-swatch", style: {row.colour.background()} }
                     span { class: "rinchmon-legend-label", {row.label} }
                     span {
@@ -145,7 +160,7 @@ fn item(head: &Head, state: Memo<Option<f64>>, unit: Unit) -> NodeHandle {
 /// A dash with the reason as its tooltip while a card's items could not
 /// be listed; nothing while they could.
 #[component]
-fn listed(latest: Signal<Frame>, why: fn(&Frame) -> Option<Unavailable>) -> NodeHandle {
+pub(super) fn listed(latest: Signal<Frame>, why: fn(&Frame) -> Option<Unavailable>) -> NodeHandle {
     let why = Memo::new(move || latest.with(why));
     rsx! {
         span {

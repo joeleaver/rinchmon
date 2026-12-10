@@ -4,9 +4,11 @@
 //! unavailable or of unknown type shows a dash with the reason, and a
 //! sleeping GPU says so.
 
+mod support;
+
 use std::io::ErrorKind;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rinch::core::dom::NodeId;
 use rinch::prelude::*;
@@ -14,76 +16,13 @@ use rinch::testing::TestApp;
 use rinchmon::app::{APP_ID, TITLE, root, window_props};
 use rinchmon::graph::Unit;
 use rinchmon::settings::Settings;
-use rinchmon::ui::window;
+use rinchmon_probe::Unavailable;
 use rinchmon_probe::sampler::Config;
-use rinchmon_probe::{Source, Unavailable};
-
-/// The probe's fixture of a 32-thread desktop with two GPUs.
-const DESKTOP: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../rinchmon-probe/tests/fixtures/desktop-32-threads"
-);
-
-/// Samples every few milliseconds, sensors included, so a test sees several
-/// at once.
-const QUICK: Config = Config {
-    interval: Duration::from_millis(5),
-    sensors_interval: Duration::from_millis(5),
-};
-
-/// The overview of `source`, sampled as `config` says.
-fn mount_with(source: &str, config: Config) -> TestApp {
-    let source = Source::at(source);
-    TestApp::builder(move |scope| window(scope, &source, Settings::default(), Some(config), None))
-        .window_props(window_props())
-        .theme(ThemeProviderProps::default())
-        .mount()
-}
-
-/// The overview of `source`, sampled quickly.
-fn mount(source: &str) -> TestApp {
-    mount_with(source, QUICK)
-}
-
-/// Runs the app's loop until `ready` holds, as the sampler's frames arrive.
-fn wait_for(app: &mut TestApp, what: &str, ready: impl Fn(&TestApp) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        app.settle();
-        if ready(app) {
-            return;
-        }
-        assert!(Instant::now() < deadline, "no {what} after 20 s");
-        std::thread::sleep(Duration::from_millis(2));
-    }
-}
-
-/// The text of every node `selector` finds.
-fn texts(app: &TestApp, selector: &str) -> Vec<String> {
-    app.query_all(selector)
-        .iter()
-        .map(|node| app.text(node))
-        .collect()
-}
-
-/// The `name` attribute of every node `selector` finds.
-fn attributes(app: &TestApp, selector: &str, name: &str) -> Vec<Option<String>> {
-    app.query_all(selector)
-        .iter()
-        .map(|node| app.attribute(node, name))
-        .collect()
-}
+use support::{DESKTOP, attributes, copy_tree, has_rates, mount, mount_with, texts, wait_for};
 
 /// The nodes' ids, to tell whether two queries found the same elements.
 fn ids(nodes: &[NodeHandle]) -> Vec<NodeId> {
     nodes.iter().map(NodeHandle::node_id).collect()
-}
-
-/// Whether the Load figure shows a value: from the second sample on.
-fn has_rates(app: &TestApp) -> bool {
-    texts(app, "[data-area=load] .rinchmon-figure")
-        .first()
-        .is_some_and(|figure| figure != "–")
 }
 
 /// `kib` KiB written in bytes, as the cards write it.
@@ -94,7 +33,7 @@ fn kib(kib: u32) -> String {
 #[test]
 fn the_window_is_rinchmon() {
     let app = TestApp::builder(root)
-        .window_props(window_props())
+        .window_props(window_props(&Settings::default()))
         .theme(ThemeProviderProps::default())
         .mount();
     let props = app.window_props();
@@ -103,6 +42,15 @@ fn the_window_is_rinchmon() {
     assert_eq!(APP_ID, "io.github.joeleaver.rinchmon");
     assert_eq!((props.width, props.height), (1_180, 1_060));
     assert!(app.is_visible());
+    let zoomed = window_props(&Settings {
+        zoom: Some(0.9),
+        ..Settings::default()
+    });
+    assert_eq!(
+        (zoomed.width, zoomed.height),
+        (1_062, 954),
+        "a remembered zoom opens the window at its size"
+    );
 }
 
 #[test]
@@ -235,21 +183,6 @@ fn what_is_unavailable_is_a_dash_with_the_reason() {
     }
     // There are simply no GPUs.
     assert!(app.query_all("[data-area=gpu]").is_empty());
-}
-
-/// Copies the directory tree `from` into `to`, which exists.
-fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            std::fs::create_dir(&target)?;
-            copy_tree(&entry.path(), &target)?;
-        } else {
-            std::fs::copy(entry.path(), &target)?;
-        }
-    }
-    Ok(())
 }
 
 #[test]
