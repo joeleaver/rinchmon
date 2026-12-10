@@ -41,11 +41,11 @@ fn an_i915_client_is_read_in_nanoseconds() {
     assert_eq!(classes, ["render", "copy", "video", "video-enhance"]);
     let render = engine(&usage, "render");
     assert_eq!(
-        (render.busy, render.capacity, render.total),
-        (9_012_345_678, 1, None)
+        (render.time, render.cycles, render.capacity, render.total),
+        (Some(9_012_345_678), None, 1, None)
     );
     let video = engine(&usage, "video");
-    assert_eq!((video.busy, video.capacity), (120_000_000, 2));
+    assert_eq!((video.time, video.capacity), (Some(120_000_000), 2));
 }
 
 #[test]
@@ -61,9 +61,15 @@ fn an_xe_client_is_read_in_cycles() {
 
     assert_eq!(usage.client_id, Some(7));
     let rcs = engine(&usage, "rcs");
-    assert_eq!((rcs.busy, rcs.capacity, rcs.total), (1500, 1, Some(10_000)));
+    assert_eq!(
+        (rcs.time, rcs.cycles, rcs.capacity, rcs.total),
+        (None, Some(1500), 1, Some(10_000))
+    );
     let ccs = engine(&usage, "ccs");
-    assert_eq!((ccs.busy, ccs.capacity, ccs.total), (800, 4, Some(10_000)));
+    assert_eq!(
+        (ccs.cycles, ccs.capacity, ccs.total),
+        (Some(800), 4, Some(10_000))
+    );
 }
 
 #[test]
@@ -78,7 +84,7 @@ fn a_read_replaces_the_last() {
         1,
         "classes no longer written are dropped"
     );
-    assert_eq!(engine(&usage, "render").busy, 9);
+    assert_eq!(engine(&usage, "render").time, Some(9));
 
     parse_fdinfo("pos:\t0\n", &mut usage);
     assert_eq!(
@@ -104,19 +110,31 @@ fn values_that_are_not_numbers_are_skipped() {
     );
     let copy = engine(&usage, "copy");
     assert_eq!(
-        (copy.busy, copy.capacity),
-        (3, 1),
+        (copy.time, copy.capacity),
+        (Some(3), 1),
         "a capacity of 0 is taken as 1"
     );
 }
 
-fn reading(busy: u64, total: Option<u64>) -> Engine {
+/// An engine's reading of busy time, in nanoseconds.
+fn time(nanos: u64) -> Engine {
     Engine {
         class: "render".to_owned(),
         capacity: 1,
-        busy,
-        total,
+        time: Some(nanos),
+        cycles: None,
+        total: None,
         seen: true,
+    }
+}
+
+/// An engine's reading of busy cycles, and of the GPU's.
+fn cycles(busy: u64, total: Option<u64>) -> Engine {
+    Engine {
+        time: None,
+        cycles: Some(busy),
+        total,
+        ..time(0)
     }
 }
 
@@ -125,16 +143,44 @@ fn a_share_is_busy_time_over_wall_time_or_cycles_over_cycles() {
     let then = Instant::now();
     let at = then + Duration::from_secs(2);
 
-    let nanos = share(&reading(1_000, None), then, &reading(500_001_000, None), at);
+    let nanos = share(&time(1_000), then, &time(500_001_000), at);
     assert_eq!(nanos, Some(0.25));
 
-    let cycles = share(
-        &reading(100, Some(1_000)),
+    let both = share(
+        &cycles(100, Some(1_000)),
         then,
-        &reading(400, Some(2_000)),
+        &cycles(400, Some(2_000)),
         at,
     );
-    assert_eq!(cycles, Some(0.3), "cycles take no notice of wall time");
+    assert_eq!(both, Some(0.3), "cycles take no notice of wall time");
+}
+
+#[test]
+fn cycles_without_their_total_leave_the_share_to_the_time() {
+    // msm and panfrost write busy time and busy cycles, and no total.
+    let text = |nanos: u64, cycles: u64| {
+        format!(
+            "drm-driver:\tmsm\ndrm-client-id:\t3\ndrm-engine-gpu:\t{nanos} ns\n\
+             drm-cycles-gpu:\t{cycles}\ndrm-maxfreq-gpu:\t900000000 Hz\n"
+        )
+    };
+    let (mut before, mut now) = (Usage::default(), Usage::default());
+    parse_fdinfo(&text(1_000_000_000, 5_000_000), &mut before);
+    parse_fdinfo(&text(1_500_000_000, 455_000_000), &mut now);
+    let gpu = engine(&now, "gpu");
+    assert_eq!(
+        (gpu.time, gpu.cycles, gpu.total),
+        (Some(1_500_000_000), Some(455_000_000), None)
+    );
+
+    let then = Instant::now();
+    let at = then + Duration::from_secs(1);
+    let share = share(engine(&before, "gpu"), then, gpu, at);
+    assert_eq!(
+        share,
+        Some(0.5),
+        "0.5 s busy in a second, not cycles over nanoseconds"
+    );
 }
 
 #[test]
@@ -142,25 +188,15 @@ fn there_is_no_share_without_a_span_to_take_it_over() {
     let then = Instant::now();
     let at = then + Duration::from_secs(1);
 
-    assert_eq!(
-        share(&reading(9, None), then, &reading(8, None), at),
-        None,
-        "went back"
-    );
-    assert_eq!(
-        share(&reading(1, None), then, &reading(2, None), then),
-        None,
-        "no time"
-    );
-    assert_eq!(
-        share(&reading(1, None), at, &reading(2, None), then),
-        None,
-        "time went back"
-    );
-    let still = share(&reading(1, Some(5)), then, &reading(2, Some(5)), at);
+    assert_eq!(share(&time(9), then, &time(8), at), None, "went back");
+    assert_eq!(share(&time(1), then, &time(2), then), None, "no time");
+    assert_eq!(share(&time(1), at, &time(2), then), None, "time went back");
+    let still = share(&cycles(1, Some(5)), then, &cycles(2, Some(5)), at);
     assert_eq!(still, None, "no cycles passed");
-    let mixed = share(&reading(1, None), then, &reading(2, Some(5)), at);
-    assert_eq!(mixed, None, "a counter changed its unit");
+    let mixed = share(&time(1), then, &cycles(2, Some(5)), at);
+    assert_eq!(mixed, None, "no unit is in both reads");
+    let alone = share(&cycles(1, None), then, &cycles(2, None), at);
+    assert_eq!(alone, None, "cycles with no total and no time");
 }
 
 #[test]
@@ -192,12 +228,76 @@ fn a_first_sample_has_nothing_to_take_a_share_against() {
     clients.reset(2);
     clients.sample(Instant::now(), &[true, true], card_of);
 
+    assert_eq!(clients.busy(0), None, "not 0%: no share was taken");
+    assert_eq!(clients.busy(1), None, "nouveau's write none");
+    assert_eq!(clients.cards[0].writes, Some(true));
+}
+
+#[test]
+fn the_clients_of_a_card_whose_driver_writes_no_usage_are_left_alone() {
+    let (dir, source) = copy_fixture("doc-intel-laptop");
+    let mut clients = Clients::new(&source);
+    clients.reset(2);
+    let start = Instant::now();
+    clients.sample(start, &[false, true], card_of);
+    assert_eq!(
+        clients.cards[1].writes,
+        Some(false),
+        "nouveau's client wrote none"
+    );
+
+    std::fs::remove_file(dir.path().join("proc/3300/fdinfo/9")).expect("a removed file");
+    clients.sample(start + Duration::from_secs(1), &[false, true], card_of);
+    assert!(
+        clients.files.iter().any(|c| c.pid == 3300),
+        "not read again, so not found gone"
+    );
+    assert_eq!(clients.busy(1), None);
+
+    // A scan is not even made for it.
+    std::fs::create_dir_all(dir.path().join("proc/4400/fd")).expect("a directory");
+    std::os::unix::fs::symlink("/dev/dri/renderD129", dir.path().join("proc/4400/fd/5"))
+        .expect("a link");
+    write(&dir, "proc/4400/fdinfo/5", "pos:\t0\nflags:\t02100002\n");
+    clients.sample(start + SCAN_EVERY, &[false, true], card_of);
+    assert!(clients.files.iter().all(|c| c.pid != 4400));
+
+    clients.reset(2);
+    clients.sample(start + SCAN_EVERY * 2, &[false, true], card_of);
+    assert!(
+        clients.files.iter().any(|c| c.pid == 4400),
+        "found again once the cards are"
+    );
+}
+
+#[test]
+fn a_twin_descriptor_without_an_earlier_read_does_not_hide_one_with_one() {
+    let (dir, source) = copy_fixture("doc-intel-laptop");
+    let mut clients = Clients::new(&source);
+    clients.reset(2);
+    let start = Instant::now();
+    clients.sample(start, &[true, false], card_of);
+
+    // Client 41's first descriptor in the list has lost its earlier read
+    // (as one found by a later scan would have none); its twin keeps one.
+    let first = clients
+        .files
+        .iter()
+        .position(|c| c.pid == 1200 && c.fd != 13)
+        .expect("client 41");
+    clients.files[first].forget();
+    advance(
+        &dir,
+        (9_512_345_678, 120_000_000),
+        (3_500_000_000, 800_000_000),
+    );
+    clients.sample(start + Duration::from_secs(1), &[true, false], card_of);
+
     assert_eq!(
         clients.busy(0),
-        Some(0.0),
-        "the iGPU's clients write engine keys"
+        Some(0.5),
+        "client 41 rendered 0.5 s, counted once"
     );
-    assert_eq!(clients.busy(1), None, "nouveau's write none");
 }
 
 /// The laptop with its i915 clients' counters moved on: client 41 (two

@@ -46,12 +46,8 @@ fn an_intel_gpus_busy_share_comes_from_its_clients() {
     let mut reader = GpuReader::new(&source);
     let start = Instant::now();
     let gpus = reader.sample(start).unwrap();
-    assert_eq!(
-        gpus[0].busy(),
-        Some(Ok(0.0)),
-        "nothing to take a share against yet"
-    );
-    assert_eq!(gpus[0].busy_source(), Some(BusySource::Clients));
+    assert_eq!(gpus[0].busy(), None, "nothing to take a share against yet");
+    assert_eq!(gpus[0].busy_source(), None);
     assert_eq!(gpus[1].busy_source(), None, "asleep");
 
     // Firefox's client rendered 0.4 s in the second since.

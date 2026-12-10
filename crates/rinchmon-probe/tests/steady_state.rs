@@ -149,6 +149,9 @@ fn gpus_of_every_driver() -> impl FnMut() {
     let mut desktop = gpu::GpuReader::new(&fixture("doc-intel-desktop"));
     let mut nvidia = gpu::GpuReader::new(&fixture("doc-nvidia-desktop"));
     let mut at = Instant::now();
+    // A first read of the iGPU's clients, for each sample's to take a
+    // share against.
+    laptop.sample(at).unwrap();
     move || {
         // Past the client scan's period, so each sample scans again.
         at += Duration::from_secs(11);

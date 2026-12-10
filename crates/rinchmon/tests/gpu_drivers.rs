@@ -45,7 +45,7 @@ fn desktop_with_the_gpus_of(gpus: &str) -> std::io::Result<tempfile::TempDir> {
 
 /// The window on `machine`, once its GPU cards are named.
 fn mounted(machine: &Path, cards: usize) -> TestApp {
-    let mut app = mount(machine.to_str().expect("a UTF-8 path"));
+    let mut app = mount(&machine.to_string_lossy());
     wait_for(&mut app, "rates", has_rates);
     wait_for(&mut app, "the GPU cards, named", |app| {
         let names = texts(app, "[data-area=gpu] .rinchmon-panel-sub");

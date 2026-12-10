@@ -31,18 +31,6 @@ fn card(data: Data, gpu: &Head) -> NodeHandle {
         }
     };
     let busy = read(|gpu| gpu.busy);
-    let power = read(|gpu| gpu.power);
-    let power_limit = read(|gpu| gpu.power_limit);
-    let limit = Memo::new(move || power_limit.get().ok().filter(|limit| *limit > 0.0));
-    // Why the power, or else its limit, could not be read.
-    let power_why = Memo::new(move || {
-        power
-            .get()
-            .err()
-            .flatten()
-            .or_else(|| power_limit.get().err().flatten())
-    });
-    let power_share = Memo::new(move || share(power.get().ok(), limit.get()));
     let vram_used = read(|gpu| gpu.vram.map(|(used, _)| bytes(used)));
     let vram_size = read(|gpu| gpu.vram.map(|(_, size)| bytes(size)));
     let asleep = read(|gpu| if gpu.asleep { Ok(1.0) } else { Err(None) });
@@ -100,22 +88,40 @@ fn card(data: Data, gpu: &Head) -> NodeHandle {
                         }
                     }
                     {clock_line(__scope, read(|gpu| gpu.clock))}
-                    // Power has no level: a GPU at its power cap is working
-                    // as meant, not in trouble.
-                    div { class: "rinchmon-meter rinchmon-gpu-power",
-                        div { class: "rinchmon-meter-head",
-                            span { class: "rinchmon-meter-label", "Power" }
-                            span { class: "rinchmon-meter-value", title: {move || Why(power_why.get())},
-                                {move || Value(power.get().ok(), Unit::Watts)}
-                                {move || OfLimit(limit.get())}
-                            }
-                        }
-                        div { class: "rinchmon-meter-track",
-                            style: {move || if limit.get().is_some() { "" } else { "display: none" }},
-                            div { class: "rinchmon-meter-fill", style: {move || Segment(power_share.get(), Colour::Gpu.css())} }
-                        }
-                    }
+                    {power_meter(__scope, read(|gpu| gpu.power), read(|gpu| gpu.power_limit))}
                 }
+            }
+        }
+    }
+}
+
+/// A GPU's power meter: its draw, against its limit when it has one.
+#[component]
+fn power_meter(power: Memo<Reading>, power_limit: Memo<Reading>) -> NodeHandle {
+    let limit = Memo::new(move || power_limit.get().ok().filter(|limit| *limit > 0.0));
+    // Why the power, or else its limit, could not be read.
+    let power_why = Memo::new(move || {
+        power
+            .get()
+            .err()
+            .flatten()
+            .or_else(|| power_limit.get().err().flatten())
+    });
+    let power_share = Memo::new(move || share(power.get().ok(), limit.get()));
+    rsx! {
+        // Power has no level: a GPU at its power cap is working
+        // as meant, not in trouble.
+        div { class: "rinchmon-meter rinchmon-gpu-power",
+            div { class: "rinchmon-meter-head",
+                span { class: "rinchmon-meter-label", "Power" }
+                span { class: "rinchmon-meter-value", title: {move || Why(power_why.get())},
+                    {move || Value(power.get().ok(), Unit::Watts)}
+                    {move || OfLimit(limit.get())}
+                }
+            }
+            div { class: "rinchmon-meter-track",
+                style: {move || if limit.get().is_some() { "" } else { "display: none" }},
+                div { class: "rinchmon-meter-fill", style: {move || Segment(power_share.get(), Colour::Gpu.css())} }
             }
         }
     }
