@@ -39,12 +39,14 @@
 mod files;
 pub(crate) mod listing;
 mod load;
+mod minutes;
 mod parse;
 mod project;
 mod reader;
 mod stale;
 
 pub use load::ProcessLoad;
+pub use minutes::MemoryChange;
 pub use parse::{
     CgroupHierarchy, CgroupPath, MemoryDetail, ProcStat, ProcessState, SchedStat, Status,
     parse_cgroup, parse_schedstat, parse_smaps_rollup, parse_stat, parse_status,
@@ -90,6 +92,9 @@ pub struct Process {
     memory: Option<(Instant, Result<MemoryDetail, Unavailable>)>,
     load: ProcessLoad,
     counters: load::Counters,
+    /// Its memory once a minute, for its change over ten minutes. Held in
+    /// the process, so it costs nothing to keep and goes when it does.
+    minutes: minutes::Minutes,
 }
 
 /// Nothing read yet.
@@ -116,6 +121,7 @@ impl Process {
             memory: None,
             load: ProcessLoad::default(),
             counters: load::Counters::default(),
+            minutes: minutes::Minutes::default(),
         }
     }
 
@@ -140,6 +146,7 @@ impl Process {
         self.memory = None;
         self.load = ProcessLoad::default();
         self.counters = load::Counters::default();
+        self.minutes.clear();
     }
 
     /// Its process id.
@@ -279,6 +286,20 @@ impl Process {
             Some(detail) => detail.swap_pss,
             None => self.status.as_ref().map_or(0, |status| status.swap),
         }
+    }
+
+    /// How much its memory ([`ram`](Self::ram) and [`swap`](Self::swap))
+    /// changed over the last ten minutes, as of `at`, or since it was first
+    /// seen, for a process seen less than ten minutes ago: `None` until a
+    /// sample has read it, and when its proportional memory was first read
+    /// on the last sample (the resident figure before it is not compared).
+    #[must_use]
+    pub fn memory_change(&self, at: Instant) -> Option<MemoryChange> {
+        self.minutes.change(
+            at,
+            self.ram().saturating_add(self.swap()),
+            self.proportional(),
+        )
     }
 
     /// Whether [`ram`](Self::ram) and [`swap`](Self::swap) are the

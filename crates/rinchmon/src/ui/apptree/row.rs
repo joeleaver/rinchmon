@@ -7,7 +7,7 @@ use rinch::prelude::*;
 use rinchmon_probe::apps::Totals;
 
 use super::{Tree, TreeKind};
-use crate::apptable::{AppTable, Row};
+use crate::apptable::{AppTable, Change, Row};
 use crate::apptree::{EVERYTHING, Line};
 use crate::biggest::ShortName;
 use crate::graph::{Colour, Unit};
@@ -24,7 +24,7 @@ pub(super) struct RowNow {
     pub(super) children: u32,
     pub(super) pid: Option<u32>,
     pub(super) figures: Totals,
-    pub(super) change: Option<i64>,
+    pub(super) change: Option<Change>,
     pub(super) ended: bool,
     pub(super) charged: Option<u64>,
     pub(super) nice: Option<i8>,
@@ -155,6 +155,7 @@ pub(super) fn line(tree: Tree, line: Line, scope: &mut RenderScope) -> NodeHandl
                 div {
                     class: "rinchmon-apptree-num",
                     "data-tone": {move || tone(get(), kind)},
+                    "data-young": {move || if kind == TreeKind::Memory { young(get()) } else { "false" }},
                     {move || figure(2)}
                 }
             }
@@ -165,8 +166,17 @@ pub(super) fn line(tree: Tree, line: Line, scope: &mut RenderScope) -> NodeHandl
 /// Whether a row's last figure stands out: a memory row that grew fast.
 fn tone(row: Option<RowNow>, kind: TreeKind) -> &'static str {
     match (kind, row.and_then(|row| row.change)) {
-        (TreeKind::Memory, Some(change)) if change >= GREW => "up",
+        (TreeKind::Memory, Some(change)) if change.bytes >= GREW => "up",
         _ => "",
+    }
+}
+
+/// Whether a row's change is since it was first seen, less than ten
+/// minutes ago, rather than over ten minutes.
+fn young(row: Option<RowNow>) -> &'static str {
+    match row.and_then(|row| row.change) {
+        Some(Change { full: false, .. }) => "true",
+        _ => "false",
     }
 }
 
@@ -222,7 +232,7 @@ impl fmt::Display for Figure {
             (TreeKind::Memory, 0) => size(figures.ram).fmt(f),
             (TreeKind::Memory, 1) if figures.swap == 0 => f.write_str("–"),
             (TreeKind::Memory, 1) => size(figures.swap).fmt(f),
-            (TreeKind::Memory, _) => Change(row.change).fmt(f),
+            (TreeKind::Memory, _) => Changed(row.change.map(|change| change.bytes)).fmt(f),
         }
     }
 }
@@ -246,9 +256,9 @@ fn threads(f: &mut fmt::Formatter<'_>, value: Option<f32>, unknown: u32) -> fmt:
 
 /// A memory change: `+512 MiB`, `−1.2 GiB`, or a dash for none or none
 /// known.
-struct Change(Option<i64>);
+struct Changed(Option<i64>);
 
-impl fmt::Display for Change {
+impl fmt::Display for Changed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
             Some(change) if change.unsigned_abs() >= 1 << 20 => {

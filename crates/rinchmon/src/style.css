@@ -151,6 +151,7 @@
 .rinchmon-chevron{display:block;width:14px;flex:none;text-align:center;color:var(--rinch-color-dimmed)}
 .rinchmon-apptree-procs,.rinchmon-apptree-num{text-align:right;font-family:var(--rinchmon-font-figure);white-space:nowrap}
 .rinchmon-apptree-procs{color:var(--rinch-color-dimmed)}
+.rinchmon-apptree-num[data-young=true]{font-style:italic}
 .rinchmon-apptree-num[data-tone=up]{color:var(--rinchmon-color-load-waiting);font-weight:var(--rinchmon-weight-strong)}
 .rinchmon-apptree-bar{display:flex;height:8px;border-radius:var(--rinchmon-meter-radius);background:var(--rinchmon-color-well);overflow:hidden}
 .rinchmon-apptree-row[data-active=true]{background:var(--rinchmon-color-row-selected)}

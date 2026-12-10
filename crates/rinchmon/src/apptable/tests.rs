@@ -173,3 +173,47 @@ fn processes_that_cannot_be_read_leave_no_rows() {
     assert!(!table.is_read());
     assert_eq!(table.rows().len(), 0);
 }
+
+#[test]
+fn a_process_row_shows_its_memory_change_marked_while_young() {
+    let dir = machine();
+    let mut collectors = collectors(dir.path());
+    let mut table = AppTable::default();
+    let start = Instant::now();
+    let row_of = |table: &AppTable| {
+        let (at, _) = app(table, "firefox");
+        table
+            .children(at)
+            .find(|(_, row)| row.pid == Some(900))
+            .map(|(_, row)| (row.change, row.figures.ram))
+            .expect("the first window")
+    };
+    fill(&mut table, &mut collectors, start);
+    let (first, before) = row_of(&table);
+    let first = first.expect("known from its first sample");
+    assert_eq!((first.bytes, first.full), (0, false));
+
+    // Its resident pages double, from 256 to 512.
+    let stat = dir.path().join("proc/900/stat");
+    let text = std::fs::read_to_string(&stat).expect("stat");
+    std::fs::write(&stat, text.replace(" 256 ", " 512 ")).expect("written");
+    fill(&mut table, &mut collectors, start + Duration::from_secs(30));
+    let (young, after) = row_of(&table);
+    let grown = i64::try_from(after - before).expect("a small change");
+    assert!(grown > 0);
+    let young = young.expect("known");
+    assert_eq!(
+        (young.bytes, young.full),
+        (grown, false),
+        "since it was seen"
+    );
+    for minute in 1..=10 {
+        fill(
+            &mut table,
+            &mut collectors,
+            start + Duration::from_secs(60 * minute),
+        );
+    }
+    let full = row_of(&table).0.expect("known");
+    assert_eq!((full.bytes, full.full), (grown, true), "over ten minutes");
+}

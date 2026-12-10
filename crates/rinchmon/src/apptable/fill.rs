@@ -8,7 +8,7 @@ use rinchmon_probe::apps::{App, AppKind, Label, UnitKind, label};
 use rinchmon_probe::process::{Process, clock_ticks_per_second};
 use rinchmon_probe::sampler::Processes;
 
-use super::{AppTable, ENDED_FOR, Row, RowId};
+use super::{AppTable, Change, ENDED_FOR, Row, RowId};
 
 /// What filling keeps between samples so as not to allocate.
 #[derive(Debug, Default)]
@@ -74,12 +74,12 @@ impl AppTable {
         self.read = processes.is_some();
         self.io_measured = processes.is_some_and(|processes| processes.delay_accounting);
         if let Some(processes) = processes {
-            self.fill_apps(processes, change_over);
+            self.fill_apps(processes, at, change_over);
         }
         self.keep_ended(at);
     }
 
-    fn fill_apps(&mut self, sample: &Processes<'_>, change_over: usize) {
+    fn fill_apps(&mut self, sample: &Processes<'_>, at: Instant, change_over: usize) {
         let processes = sample.processes;
         self.scratch.rows_of.clear();
         self.scratch.rows_of.resize(processes.len(), u32::MAX);
@@ -89,7 +89,10 @@ impl AppTable {
             let group = if let Some(&group) = self.index.get(&id) {
                 let row = &mut self.rows[group as usize];
                 row.figures.add(app.totals());
-                row.change = sum(row.change, app.history().memory_change(change_over));
+                row.change = match (row.change, app_change(app, change_over)) {
+                    (Some(a), Some(b)) => Some(a.and(b)),
+                    (a, b) => a.or(b),
+                };
                 row.card.instances += 1;
                 let charged = app.cgroup().and_then(|stats| stats.memory.ok());
                 row.card.charged = sum(row.card.charged, charged);
@@ -100,7 +103,7 @@ impl AppTable {
                 set(&mut row.label, app.name());
                 set(&mut row.tag, kind_tag(app.kind()));
                 row.figures = *app.totals();
-                row.change = app.history().memory_change(change_over);
+                row.change = app_change(app, change_over);
                 row.card.instances = 1;
                 row.card.charged = app.cgroup().and_then(|stats| stats.memory.ok());
                 match app.first_root() {
@@ -112,12 +115,20 @@ impl AppTable {
                 }
                 group
             };
-            self.fill_processes(sample, app, group, ticks);
+            self.fill_processes(sample, app, group, at, ticks);
         }
     }
 
-    /// Puts `app`'s processes in rows under the row `group`.
-    fn fill_processes(&mut self, sample: &Processes<'_>, app: &App, group: u32, ticks: u64) {
+    /// Puts `app`'s processes in rows under the row `group`, their memory
+    /// change as of `now`.
+    fn fill_processes(
+        &mut self,
+        sample: &Processes<'_>,
+        app: &App,
+        group: u32,
+        now: Instant,
+        ticks: u64,
+    ) {
         let (processes, nodes) = (sample.processes, sample.nodes);
         self.scratch.stack.clear();
         let mut root = app.first_root();
@@ -136,7 +147,10 @@ impl AppTable {
             let row = &mut self.rows[row_at as usize];
             row.pid = Some(process.pid());
             row.figures = node.subtree;
-            row.change = None;
+            row.change = process.memory_change(now).map(|change| Change {
+                bytes: change.bytes,
+                full: change.is_full(),
+            });
             let parent = node.parent.map(|parent| &processes[parent]);
             write_label(row, label(process, parent));
             fill_card(&mut row.card, process, ticks);
@@ -256,6 +270,15 @@ impl AppTable {
 }
 
 /// The sum of two figures known for some instances: known when either is.
+/// How `app`'s memory changed over its last `samples` samples.
+fn app_change(app: &App, samples: usize) -> Option<Change> {
+    let history = app.history();
+    history.memory_change(samples).map(|bytes| Change {
+        bytes,
+        full: history.holds(samples),
+    })
+}
+
 fn sum<T: std::ops::Add<Output = T>>(a: Option<T>, b: Option<T>) -> Option<T> {
     match (a, b) {
         (Some(a), Some(b)) => Some(a + b),

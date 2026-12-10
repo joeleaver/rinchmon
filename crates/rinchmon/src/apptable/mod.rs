@@ -25,6 +25,27 @@ pub const ENDED_FOR: Duration = Duration::from_secs(2);
 /// time.
 pub type RowId = u64;
 
+/// How a row's memory (RAM and swap) changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Change {
+    /// Bytes gained, or lost when negative.
+    pub bytes: i64,
+    /// Whether it spans the full ten minutes; when not, it is since the
+    /// row was first seen, less than ten minutes ago.
+    pub full: bool,
+}
+
+impl Change {
+    /// The change of two rows together: full only when both are.
+    #[must_use]
+    pub fn and(self, other: Self) -> Self {
+        Self {
+            bytes: self.bytes.saturating_add(other.bytes),
+            full: self.full && other.full,
+        }
+    }
+}
+
 /// One row: an app (a group of processes) or a process in one.
 #[derive(Debug, Default, PartialEq)]
 pub struct Row {
@@ -50,9 +71,10 @@ pub struct Row {
     /// What it uses: an app's processes together, a process and those
     /// under it.
     pub figures: Totals,
-    /// How an app's memory changed over the last ten minutes, in bytes;
-    /// `None` for a process, and until there are two samples.
-    pub change: Option<i64>,
+    /// How its memory changed over the last ten minutes: `None` until it
+    /// is known (two samples of an app; a process's first sample, or its
+    /// proportional memory first read).
+    pub change: Option<Change>,
     /// When it ended; `None` while it runs.
     pub ended: Option<Instant>,
     /// What its name card shows.

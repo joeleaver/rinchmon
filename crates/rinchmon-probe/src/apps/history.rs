@@ -108,6 +108,14 @@ impl History {
         };
         Some(total(0)? - total(back)?)
     }
+
+    /// Whether it holds a value `samples` samples back, so that
+    /// [`memory_change`](Self::memory_change) over them spans them all
+    /// rather than the app's life so far.
+    #[must_use]
+    pub fn holds(&self, samples: usize) -> bool {
+        self.ram.len().min(self.swap.len()) > samples
+    }
 }
 
 #[cfg(test)]
@@ -144,5 +152,7 @@ mod tests {
         assert_eq!(history.memory_change(1), Some(310));
         assert_eq!(history.memory_change(600), Some(310));
         assert_eq!(history.memory_change(2), Some(250));
+        assert!(history.holds(3));
+        assert!(!history.holds(4), "four values hold three samples back");
     }
 }

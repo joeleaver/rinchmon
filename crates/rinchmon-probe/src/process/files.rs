@@ -125,6 +125,11 @@ impl Files {
             // the next read would be taken against a stale one.
             process.load.forget_waits(&mut process.counters);
         }
+        process.minutes.sample(
+            at,
+            process.ram().saturating_add(process.swap()),
+            process.proportional(),
+        );
         Ok(replaced)
     }
 

@@ -89,17 +89,23 @@ impl TreeKind {
     ) {
         match self {
             Self::Load => ("Working on", &["Threads"], &["Using", "Waiting", IO]),
-            Self::Memory => ("Held by", &["RAM", "Swap"], &["RAM", "Swap", "10 min"]),
+            Self::Memory => ("Held by", &["RAM", "Swap"], &["RAM", "Swap", CHANGE]),
         }
     }
 }
+
+/// Memory's column of change over ten minutes.
+const CHANGE: &str = "10 min";
 
 /// Load's column of time blocked on I/O, shown when it is measured.
 const IO: &str = "I/O";
 
 /// Why Load has no I/O column, on its Waiting header.
-const IO_UNMEASURED: &str = "Time blocked on I/O is not measured: the kernel's delay accounting \
-     is off (sysctl kernel.task_delayacct)";
+const IO_UNMEASURED: &str = "I/O waiting needs delay accounting (kernel.task_delayacct=1)";
+
+/// What Memory's change column holds, on its header.
+const CHANGE_NOTE: &str = "Memory gained or lost in the last ten minutes; in italics, since it \
+     was first seen, less than ten minutes ago";
 
 /// What a tree's lines share.
 #[derive(Debug, Clone, Copy)]
@@ -219,13 +225,12 @@ pub(super) fn tree(data: Data, kind: TreeKind) -> NodeHandle {
         let unmeasured = !io.get() && headers.last() == Some(&IO);
         &headers[..headers.len() - usize::from(unmeasured)]
     };
-    // Load's Waiting header says why there is no I/O column after it.
-    let note = move |header: &str| {
-        if header == "Waiting" && !io.get() {
-            IO_UNMEASURED
-        } else {
-            ""
-        }
+    // Load's Waiting header says why there is no I/O column after it;
+    // Memory's change column says what it holds.
+    let note = move |header: &str| match header {
+        "Waiting" if !io.get() => IO_UNMEASURED,
+        CHANGE => CHANGE_NOTE,
+        _ => "",
     };
     rsx! {
         div {
