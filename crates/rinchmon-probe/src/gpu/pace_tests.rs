@@ -346,3 +346,38 @@ fn a_card_whose_sibling_sleeps_says_it_waits() {
     assert!(!gpus[0].waits_for_another_gpu());
     assert_eq!(OPENED.get(), 1, "read as soon as both are awake");
 }
+
+#[test]
+fn a_card_whose_clients_were_not_read_is_not_held_by_its_pace() {
+    // nouveau, with a 7 s delay: its clients are read at most every
+    // 10.5 s. It has none at first, so it falls silent for a minute and
+    // none is read; its first client is read as soon as it is found, at
+    // the scan of 60 s, rather than at the pace's next slot after it.
+    let (dir, source) = copy_fixture("doc-intel-laptop");
+    under_runtime_pm(&dir, "card1", "auto\n");
+    write(
+        &dir,
+        "sys/class/drm/card1/device/power/autosuspend_delay_ms",
+        "7000\n",
+    );
+    std::fs::remove_dir_all(dir.path().join("proc/3300")).unwrap();
+    let mut reader = GpuReader::new(&source);
+    let start = Instant::now();
+    let mut first_share = None;
+    for second in 0..90_u32 {
+        if second == 5 {
+            std::os::unix::fs::symlink("/dev/dri/renderD129", dir.path().join("proc/2100/fd/41"))
+                .unwrap();
+        }
+        let busy_ns = u64::from(second) * 250_000_000;
+        let text =
+            format!("drm-driver:\tnouveau\ndrm-client-id:\t80\ndrm-engine-gr:\t{busy_ns} ns\n");
+        write(&dir, "proc/2100/fdinfo/41", &text);
+        let gpu = &reader.sample(start + SECOND * second).unwrap()[1];
+        if first_share.is_none() && gpu.busy().is_some() {
+            first_share = Some(second);
+        }
+    }
+    // Read at 60 s, and again 10.5 s on: at 71 s.
+    assert_eq!(first_share, Some(71));
+}

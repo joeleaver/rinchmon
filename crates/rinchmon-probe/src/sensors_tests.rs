@@ -1,10 +1,9 @@
 use std::io::ErrorKind;
-
-use super::*;
-use crate::hwmon::{ValueFile, parse_input_name};
 use std::time::Instant;
 
+use super::*;
 use crate::gpu::GpuReader;
+use crate::hwmon::{ValueFile, parse_input_name};
 use crate::test_support::{desktop, intel_desktop, scratch, write};
 
 const A_DIRECTORY: Unavailable = Unavailable::Unreadable(ErrorKind::IsADirectory);
@@ -118,6 +117,8 @@ fn a_gpu_chip_has_every_kind_in_order() {
     let sensors = gpu_sensors(&mut GpuReader::new(&desktop()), "hwmon6");
     let power = find(&sensors, SensorKind::Power, 1);
     assert_eq!(power.label, Some(Ok("PPT".to_owned())));
+    // The drm copy of the chip was captured a moment after the class
+    // copy, at 11 W.
     assert!((value(power) - 11.0).abs() < 1e-9, "from power1_average");
     let voltage = find(&sensors, SensorKind::Voltage, 0);
     assert!((value(voltage) - 0.039).abs() < 1e-9);
