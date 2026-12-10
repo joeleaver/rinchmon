@@ -45,9 +45,14 @@ on CI.
   and the tests of the crates it touches pass locally, and an independent
   reviewer found no blockers. Then it merges at once (a PR, merged by the
   project manager), or a small fix is pushed straight to `main`.
-- CI (formatting, file sizes, clippy, tests, rustdoc) still runs on every
-  push and pull request, after the fact. If `main` goes red, whoever broke
-  it fixes it before anything else lands.
+- A change that touches the window or the samplers also passes the memory
+  soak locally: `cargo test --release -p rinchmon --test soak -- --ignored`
+  (a minute or two). It is ignored by plain `cargo test` because it is slow.
+  The CPU budget (`--test cpu_budget -- --ignored`, release, on a quiet
+  machine) is run by hand when a change may cost CPU.
+- CI (formatting, file sizes, clippy, tests, the memory soak in release,
+  rustdoc) still runs on every push and pull request, after the fact. If
+  `main` goes red, whoever broke it fixes it before anything else lands.
 - When the early days end, `main` is protected again: a pull request with
   the `CI passed` check green, the branch up to date, admins included.
 
