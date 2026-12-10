@@ -44,6 +44,18 @@ fn stack_with_a_gap() -> NodeHandle {
     rsx! { div { Graph { spec: spec(GraphKind::StackedArea, 2), samples: samples } } }
 }
 
+/// A line whose next sample, a second on, is missing.
+#[component]
+fn line_losing_a_sample() -> NodeHandle {
+    let samples = samples(&[&[10.0], &[20.0]]);
+    set_interval(1000, move || {
+        samples.update(|samples| {
+            assert!(samples.push(&[f64::NAN]).is_ok(), "one value per series");
+        });
+    });
+    rsx! { div { Graph { spec: spec(GraphKind::Line, 1), samples: samples } } }
+}
+
 fn d(app: &TestApp, node: &NodeHandle) -> String {
     app.attribute(node, "d").unwrap_or_default()
 }
@@ -75,4 +87,25 @@ fn a_stack_breaks_at_a_missing_sample_and_above_it() {
     let edges = app.query_all(".rinchmon-series");
     assert_eq!(d(&app, &edges[0]).matches('M').count(), 1);
     assert_eq!(d(&app, &edges[1]), "M4,80.00 L5,80.00 M7,80.00 L7,80.00 ");
+}
+
+#[test]
+fn a_missing_sample_arriving_changes_attributes_not_elements() {
+    let mut app = TestApp::builder(line_losing_a_sample)
+        .theme(ThemeProviderProps::default())
+        .mount();
+    let lines = app.query_all(".rinchmon-series");
+    let element_count = app.query_all("*").len();
+    assert_eq!(d(&app, &lines[0]), "M6,90.00 L7,80.00 ");
+
+    app.advance_time(std::time::Duration::from_millis(1000));
+
+    let after = app.query_all(".rinchmon-series");
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].node_id(), lines[0].node_id());
+    assert_eq!(app.query_all("*").len(), element_count);
+    // The two samples step left; the gap at the right edge draws nothing.
+    assert_eq!(d(&app, &lines[0]), "M5,90.00 L6,80.00 ");
+    let values = app.query_all(".rinchmon-graph-value");
+    assert_eq!(app.text(&values[0]).trim(), "S0 –");
 }

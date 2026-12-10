@@ -169,7 +169,8 @@ pub fn write_stacked_top_path(
 
 /// Writes series `which`'s stacked band as a path `d`: for each run of
 /// samples the band has, a closed subpath along its top edge oldest to
-/// newest, then back along its bottom edge.
+/// newest, then back along its bottom edge. A run of one sample has no
+/// width, so it fills nothing; the band's top edge draws it as a dot.
 ///
 /// # Errors
 ///
@@ -190,7 +191,8 @@ pub fn write_stacked_area_path(
     while start < len {
         // Along the top while the band lasts…
         let mut end = start;
-        while let Some((_, upper)) = band(end).filter(|_| end < len) {
+        while end < len {
+            let Some((_, upper)) = band(end) else { break };
             out.write_char(if end == start { 'M' } else { 'L' })?;
             write_point(out, x_of(capacity, len, end), y_of(upper, top))?;
             end += 1;

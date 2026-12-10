@@ -13,7 +13,7 @@ fn mount() -> TestApp {
         .mount()
 }
 
-/// The number of points in a line's path `d`.
+/// The number of points in a line's path `d` of a single run (no gaps).
 fn point_count(d: &str) -> usize {
     d.split_whitespace().count()
 }
@@ -29,6 +29,7 @@ fn the_window_is_rinchmon() {
     let props = app.window_props();
     assert_eq!(props.title, TITLE);
     assert_eq!(props.app_id.as_deref(), Some(APP_ID));
+    assert_eq!(APP_ID, "io.github.joeleaver.rinchmon");
     assert!(app.is_visible());
 }
 

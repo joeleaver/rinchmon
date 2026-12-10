@@ -205,4 +205,14 @@ fn a_stacked_graph_peaks_below_its_gaps() {
     assert_eq!(stacked_peak(&series), 7.0);
     let series = [history(3, &[50.0, 6.0]), history(3, &[nan, 1.0])];
     assert_eq!(stacked_peak(&series), 50.0);
+    // A gap low in the stack hides every band above it, however high.
+    let series = [history(3, &[nan, 1.0]), history(3, &[50.0, 2.0])];
+    assert_eq!(stacked_peak(&series), 3.0);
+}
+
+#[test]
+fn a_band_of_one_sample_has_no_area() {
+    let nan = f64::NAN;
+    let series = [history(3, &[nan, 40.0, nan])];
+    assert_eq!(area(&series, 0, 40.0), "M1,0.00 L1,100.00 Z");
 }
