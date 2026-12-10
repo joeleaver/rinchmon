@@ -52,6 +52,13 @@ pub use project::{Project, RepoRoot, project_of};
 pub use reader::{Ended, Part, ProcessReader, Reads};
 pub use stale::{MemoryPlan, Staleness, stale_memory};
 
+/// The kernel's clock ticks a second, which `stat`'s times count in
+/// ([`ProcStat::start_ticks`] and the CPU times).
+#[must_use]
+pub fn clock_ticks_per_second() -> u64 {
+    rustix::param::clock_ticks_per_second()
+}
+
 use std::time::Instant;
 
 use crate::error::Unavailable;

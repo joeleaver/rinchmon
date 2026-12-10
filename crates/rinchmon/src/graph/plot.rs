@@ -5,6 +5,7 @@ use std::fmt;
 
 use rinch::prelude::*;
 
+use super::biggest::BiggestBy;
 use super::geometry::{
     VIEW_HEIGHT, stride, view_box, view_width, write_line_path, write_stacked_area_path,
     write_stacked_top_path, y_of,
@@ -82,6 +83,9 @@ pub struct PlotSpec {
     pub capped: bool,
     /// The time between samples, in seconds, for the readout's "ago".
     pub interval: f64,
+    /// Which apps the readout lists as the biggest at its sample; `None`
+    /// for no list.
+    pub biggest: Option<BiggestBy>,
 }
 
 /// The gridlines, in percent of the height from the top.

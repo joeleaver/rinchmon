@@ -1,0 +1,178 @@
+//! The order a tree's rows show in, re-sorted now and then, and the line
+//! its scroll stays on when lines come and go above it.
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use super::{Line, SHOWN, Shown, SortBy};
+use crate::apptable::{AppTable, RowId};
+
+/// How often a tree re-sorts its rows, unless it is held still.
+pub const RESORT_EVERY: Duration = Duration::from_secs(5);
+
+/// The order of one tree's rows: each row's rank among its siblings, as
+/// the last re-sort left it.
+#[derive(Debug, Default)]
+pub struct Order {
+    /// Each row's rank among its siblings: from the last re-sort, or for a
+    /// row new since then, after every rank before it.
+    ranks: HashMap<RowId, u32>,
+    /// The rank the next new row gets.
+    next: u32,
+    /// When the rows were last re-sorted.
+    sorted: Option<Instant>,
+    /// Whether any app had a value at the last re-sort: until one has
+    /// (the first samples, before rates are known), every sample re-sorts.
+    measured: bool,
+    /// Siblings being ordered, by rank, with their index: one run a level.
+    scratch: Vec<(u32, u32)>,
+}
+
+impl Order {
+    /// Re-sorts `table`'s rows by `by` if a re-sort is due at `at` and
+    /// `held` (the pointer is over the tree, or a menu of it is open) is
+    /// false; whether it did. One is due every [`RESORT_EVERY`], and on
+    /// every sample until the apps have values to sort by.
+    pub fn resort_if_due(&mut self, table: &AppTable, by: SortBy, at: Instant, held: bool) -> bool {
+        let due = !self.measured
+            || self
+                .sorted
+                .is_none_or(|sorted| at.saturating_duration_since(sorted) >= RESORT_EVERY);
+        if due && !held {
+            self.resort(table, by, at);
+        }
+        due && !held
+    }
+
+    /// Ranks every row of `table` among its siblings by `by`, the largest
+    /// first, at `at`.
+    pub fn resort(&mut self, table: &AppTable, by: SortBy, at: Instant) {
+        self.ranks.clear();
+        self.next = 0;
+        self.sorted = Some(at);
+        self.measured = table.apps().any(|(_, row)| by.value(row) > 0.0);
+        self.rank(table, None, by);
+        for (at, row) in (0..).zip(table.rows()) {
+            if row.children > 0 {
+                self.rank(table, Some(at), by);
+            }
+        }
+    }
+
+    /// Ranks the children of `parent` (or the apps).
+    fn rank(&mut self, table: &AppTable, parent: Option<u32>, by: SortBy) {
+        let start = self.scratch.len();
+        let siblings = match parent {
+            Some(parent) => table.children(parent),
+            None => table.apps(),
+        };
+        for (at, row) in siblings {
+            // Ordered by the value, largest first: its bits, flipped, sort
+            // the same way for every value that is not negative.
+            let value = by.value(row).max(0.0);
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "an f32's precision is enough to order rows"
+            )]
+            let key = u32::MAX - (value as f32).to_bits();
+            self.scratch.push((key, at));
+        }
+        self.scratch[start..].sort_unstable();
+        for (rank, &(_, at)) in self.scratch[start..].iter().enumerate() {
+            if let Some(row) = table.row(at) {
+                self.ranks
+                    .insert(row.id, u32::try_from(rank).unwrap_or(u32::MAX));
+            }
+        }
+        self.next = self
+            .next
+            .max(u32::try_from(self.scratch.len() - start).unwrap_or(u32::MAX));
+        self.scratch.truncate(start);
+    }
+
+    /// The rank of the row `id`: a new row is given one after every other.
+    fn rank_of(&mut self, id: RowId) -> u32 {
+        let next = &mut self.next;
+        *self.ranks.entry(id).or_insert_with(|| {
+            let rank = *next;
+            *next = next.saturating_add(1);
+            rank
+        })
+    }
+
+    /// Writes into `lines` what the tree shows of `table`: the apps, and
+    /// under each row `shown` expands its children, in their order; only
+    /// the apps when `apps_only` (the tree's Simple mode).
+    pub fn lines(
+        &mut self,
+        table: &AppTable,
+        shown: &Shown,
+        apps_only: bool,
+        lines: &mut Vec<Line>,
+    ) {
+        lines.clear();
+        self.level(table, shown, apps_only, None, lines);
+    }
+
+    /// Writes the lines of the children of `parent` (or the apps), and of
+    /// those below them that show.
+    fn level(
+        &mut self,
+        table: &AppTable,
+        shown: &Shown,
+        apps_only: bool,
+        parent: Option<u32>,
+        lines: &mut Vec<Line>,
+    ) {
+        let start = self.scratch.len();
+        let siblings = match parent {
+            Some(parent) => table.children(parent),
+            None => table.apps(),
+        };
+        for (at, row) in siblings {
+            let rank = self.rank_of(row.id);
+            self.scratch.push((rank, at));
+        }
+        self.scratch[start..].sort_unstable();
+        let count = self.scratch.len() - start;
+        let parent_row = parent.and_then(|parent| table.row(parent));
+        let all = parent_row.is_none_or(|row| shown.all.contains(&row.id));
+        let showing = if all || count <= SHOWN { count } else { SHOWN };
+        for at in start..start + showing {
+            let (_, index) = self.scratch[at];
+            let Some(row) = table.row(index) else {
+                continue;
+            };
+            lines.push(Line {
+                id: row.id,
+                depth: row.depth,
+                more: None,
+            });
+            if !apps_only && row.children > 0 && shown.expanded.contains(&row.id) {
+                self.level(table, shown, apps_only, Some(index), lines);
+            }
+        }
+        if let Some(parent) = parent_row
+            && showing < count
+        {
+            lines.push(Line {
+                id: parent.id,
+                depth: parent.depth.saturating_add(1),
+                more: Some(u32::try_from(count - showing).unwrap_or(u32::MAX)),
+            });
+        }
+        self.scratch.truncate(start);
+    }
+}
+
+/// Where the top of a list scrolled to `top` (a line's index in `old`)
+/// should be once its lines became `new`, so that what is at the top stays
+/// there: the same line's index in `new`, or if it went, the next one
+/// after it that is still there. `None` when none is.
+#[must_use]
+pub fn anchor(old: &[Line], top: usize, new: &[Line]) -> Option<usize> {
+    old.get(top..)?.iter().find_map(|line| {
+        let key = line.key();
+        new.iter().position(|new| new.key() == key)
+    })
+}

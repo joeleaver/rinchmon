@@ -201,6 +201,14 @@ impl ProcessReader {
         Ok(&self.processes)
     }
 
+    /// Whether the kernel's delay accounting was on when waits were last
+    /// read: without it no process's [`io`](super::ProcessLoad::io) is
+    /// known. `false` until a sample has read waits.
+    #[must_use]
+    pub fn delay_accounting(&self) -> bool {
+        self.files.delay_accounting
+    }
+
     /// The processes the last sample read, in order of pid.
     #[must_use]
     pub fn processes(&self) -> &[Process] {

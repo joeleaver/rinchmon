@@ -8,11 +8,12 @@ use rinch::prelude::*;
 use rinchmon_probe::load_figures::Verdict;
 
 use super::Data;
+use super::apptree::{self, TreeKind};
 use super::cards::{Legend, legend};
 use super::text::{Left, Number, Segment, Why};
 
 use crate::frame::{Frame, LoadNow, Reading};
-use crate::graph::{Colour, Graphed, PlotKind, PlotSeries, PlotSpec, Unit, plot};
+use crate::graph::{BiggestBy, Colour, Graphed, PlotKind, PlotSeries, PlotSpec, Unit, plot};
 
 /// How far past the threads the CPUs can run the bar's scale reaches, so
 /// overload shows past the capacity line.
@@ -108,6 +109,7 @@ pub(super) fn panel(data: Data) -> NodeHandle {
         wide: true,
         capped: true,
         interval: data.interval,
+        biggest: Some(BiggestBy::Using),
     };
     let rows = vec![
         Legend::new("Using CPU", Colour::LoadUsing, using),
@@ -117,7 +119,10 @@ pub(super) fn panel(data: Data) -> NodeHandle {
 
     rsx! {
         section { class: "rinchmon-panel", "data-area": "load",
-            header { class: "rinchmon-panel-head", h2 { class: "rinchmon-panel-title", "Load" } }
+            header { class: "rinchmon-panel-head",
+                h2 { class: "rinchmon-panel-title", "Load" }
+                {apptree::mode_switch(__scope, TreeKind::Load)}
+            }
             div { class: "rinchmon-panel-body",
                 div { class: "rinchmon-wide-top",
                     div { class: "rinchmon-wide-summary",
@@ -143,7 +148,7 @@ pub(super) fn panel(data: Data) -> NodeHandle {
                     }
                     {plot(__scope, &spec, store, top, Memo::new(move || cores.get()))}
                 }
-                div { class: "rinchmon-apptree", "data-kind": "load" }
+                {apptree::tree(__scope, data, TreeKind::Load)}
             }
         }
     }

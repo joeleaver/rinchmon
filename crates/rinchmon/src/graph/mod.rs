@@ -7,6 +7,7 @@
 //! nodes. Long histories are drawn in buckets ([`stride`]), so a path never
 //! has more than [`MAX_POINTS`] points however much history is kept.
 
+mod biggest;
 mod geometry;
 mod plot;
 mod readout;
@@ -19,6 +20,7 @@ use std::rc::Rc;
 use crate::history::History;
 use crate::store::Store;
 
+pub use biggest::BiggestBy;
 pub use geometry::{
     Buckets, MAX_POINTS, SPARK_HEIGHT, VIEW_HEIGHT, line_peak, spark_peak, stride, view_box,
     view_width, write_line_path, write_spark_half, write_stacked_area_path, write_stacked_top_path,

@@ -16,13 +16,18 @@ pub struct Totals {
     /// [`ProcessLoad::using`](crate::process::ProcessLoad::using); a
     /// process not yet measured counts nothing.
     pub using: f32,
-    /// Threads' worth waiting for a CPU: `None` unless every process's
-    /// waiting is known ([`Reads::waiting_of`](crate::process::Reads)),
-    /// so a sum never leaves part out.
+    /// Threads' worth waiting for a CPU, summed over the processes whose
+    /// waiting is known ([`Reads::waiting_of`](crate::process::Reads));
+    /// `None` when no process's is. [`waits_unknown`](Self::waits_unknown)
+    /// says how many were left out.
     pub waiting: Option<f32>,
-    /// Threads' worth blocked on I/O, known as [`waiting`](Self::waiting)
-    /// is.
+    /// Threads' worth blocked on I/O, summed as
+    /// [`waiting`](Self::waiting) is.
     pub io: Option<f32>,
+    /// How many processes' waits are not known, and so not in
+    /// [`waiting`](Self::waiting) or [`io`](Self::io): new ones, and those
+    /// not asked for.
+    pub waits_unknown: u32,
     /// Memory in bytes, as [`Process::ram`]: proportional (PSS), except
     /// for the [`resident_only`](Self::resident_only) processes.
     pub ram: u64,
@@ -45,6 +50,7 @@ impl Totals {
             using: load.using.unwrap_or(0.0),
             waiting: load.waiting,
             io: load.io,
+            waits_unknown: u32::from(load.waiting.is_none()),
             ram: process.ram(),
             swap: process.swap(),
             resident_only: u32::from(!process.proportional()),
@@ -53,22 +59,18 @@ impl Totals {
 
     /// Adds `other` to these.
     pub fn add(&mut self, other: &Totals) {
-        // Known only when known for both, and an empty sum is known.
-        fn add_known(sum: &mut Option<f32>, other: Option<f32>, empty: bool) {
+        // The sum of what is known; unknown only when neither is.
+        fn add_known(sum: &mut Option<f32>, other: Option<f32>) {
             *sum = match (*sum, other) {
-                (_, Some(other)) if empty => Some(other),
                 (Some(sum), Some(other)) => Some(sum + other),
-                _ => None,
+                (sum, other) => sum.or(other),
             };
         }
-        if other.processes == 0 {
-            return;
-        }
-        let empty = self.processes == 0;
         self.threads += other.threads;
         self.using += other.using;
-        add_known(&mut self.waiting, other.waiting, empty);
-        add_known(&mut self.io, other.io, empty);
+        add_known(&mut self.waiting, other.waiting);
+        add_known(&mut self.io, other.io);
+        self.waits_unknown += other.waits_unknown;
         self.processes += other.processes;
         self.ram += other.ram;
         self.swap += other.swap;
@@ -227,6 +229,7 @@ mod tests {
             using: 0.25,
             waiting: Some(0.125),
             io: None,
+            waits_unknown: 0,
             ram: 5,
             swap: 7,
             resident_only: 1,
@@ -240,17 +243,24 @@ mod tests {
         assert_eq!(sum.waiting, Some(0.25));
         assert_eq!((sum.processes, sum.ram, sum.resident_only), (4, 10, 2));
 
-        // One process whose waiting was not read: the sum would leave it
-        // out, so it is not known.
-        sum.add(&Totals {
+        // One process whose waiting was not read: the sum leaves it out,
+        // and says so.
+        let unread = Totals {
             processes: 1,
             using: 0.5,
             ram: 10,
+            waits_unknown: 1,
             ..Totals::default()
-        });
-        assert_eq!(sum.waiting, None);
+        };
+        sum.add(&unread);
+        assert_eq!((sum.waiting, sum.waits_unknown), (Some(0.25), 1));
         assert_eq!(sum.using, 1.0);
         sum.add(&measured);
-        assert_eq!(sum.waiting, None, "stays unknown");
+        assert_eq!((sum.waiting, sum.waits_unknown), (Some(0.375), 1));
+
+        // Nothing known: unknown, not nothing.
+        let mut sum = Totals::default();
+        sum.add(&unread);
+        assert_eq!((sum.waiting, sum.io, sum.waits_unknown), (None, None, 1));
     }
 }

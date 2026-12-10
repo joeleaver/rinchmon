@@ -99,6 +99,10 @@ pub struct Processes<'a> {
     pub nodes: &'a [Node],
     /// The processes that ended since the sample before.
     pub ended: &'a [Ended],
+    /// Whether the kernel's delay accounting is on, as last read with the
+    /// waits ([`Demand::waiting_of`]): without it no time blocked on I/O
+    /// is known.
+    pub delay_accounting: bool,
 }
 
 /// Reads processes by a [`ProcessPlan`], and groups them into apps.
@@ -170,6 +174,7 @@ impl ProcessCollector {
             apps: self.tracker.apps(),
             nodes: self.tracker.nodes(),
             ended: self.reader.ended(),
+            delay_accounting: self.reader.delay_accounting(),
         })
     }
 }

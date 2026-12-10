@@ -1,0 +1,161 @@
+//! The app trees on machines unlike the one they were written on: a small
+//! two-thread virtual machine with no systemd, whose services `OpenRC` puts
+//! in cgroups of its own, a handful of processes, and the kernel's delay
+//! accounting off; and a systemd desktop, whose apps are its scopes.
+
+mod support;
+
+use std::path::Path;
+
+use rinch::testing::TestApp;
+use support::{DESKTOP, attributes, copy_tree, has_rates, mount, texts, wait_for};
+
+/// The 2-thread virtual machine's fixture.
+const SMALL_VM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/vm-2-threads");
+
+/// The probe's fixture of an `OpenRC` machine: init, two kernel threads,
+/// sshd with a login under it, and crond.
+const OPENRC: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../rinchmon-probe/tests/fixtures/openrc-no-systemd"
+);
+
+/// Load's rows' names.
+const LOAD_LABELS: &str = "[data-area=load] .rinchmon-apptree-label";
+
+/// Load's figures' headers.
+const LOAD_HEADERS: &str = "[data-area=load] .rinchmon-apptree-header .rinchmon-apptree-num";
+
+/// The small machine, with the `OpenRC` machine's processes.
+fn openrc_machine() -> std::io::Result<tempfile::TempDir> {
+    let machine = tempfile::tempdir()?;
+    copy_tree(Path::new(SMALL_VM), machine.path())?;
+    for entry in std::fs::read_dir(Path::new(OPENRC).join("proc"))? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name
+            .to_str()
+            .is_some_and(|name| name.bytes().all(|b| b.is_ascii_digit()))
+        {
+            let to = machine.path().join("proc").join(&name);
+            std::fs::create_dir(&to)?;
+            copy_tree(&entry.path(), &to)?;
+        }
+    }
+    Ok(machine)
+}
+
+/// `source`'s window, once Load's tree shows its apps with their rates.
+fn mounted(source: &Path) -> TestApp {
+    let mut app = mount(&source.to_string_lossy());
+    wait_for(&mut app, "rates", has_rates);
+    wait_for(&mut app, "the app trees' rows", |app| {
+        !texts(app, LOAD_LABELS).is_empty()
+    });
+    app
+}
+
+/// Switches Load's tree to Advanced.
+fn advanced(app: &mut TestApp) {
+    app.click_on("[data-area=load] .rinchmon-mode-option:last-child");
+    wait_for(app, "Advanced", |app| {
+        attributes(app, "[data-area=load] .rinchmon-apptree", "data-mode")
+            == [Some("advanced".to_owned())]
+    });
+}
+
+/// The index of the first of Load's rows whose name holds `name`, if one
+/// does.
+fn row(app: &TestApp, name: &str) -> Option<usize> {
+    texts(app, LOAD_LABELS)
+        .iter()
+        .position(|label| label.contains(name))
+}
+
+#[test]
+fn a_machine_without_systemd_lists_its_services_and_their_processes() {
+    let machine = openrc_machine().expect("the machine");
+    let mut app = mounted(machine.path());
+
+    // Simple: the apps alone, the services by their OpenRC names.
+    for name in ["sshd", "crond", "Kernel"] {
+        assert!(
+            row(&app, name).is_some(),
+            "{name} in {:?}",
+            texts(&app, LOAD_LABELS)
+        );
+    }
+    assert!(
+        texts(&app, "[data-area=load] .rinchmon-apptree-procs").is_empty(),
+        "Simple has no process column"
+    );
+    assert_eq!(texts(&app, LOAD_HEADERS), ["Threads"]);
+
+    // Advanced shows the tree. Without delay accounting there is no I/O
+    // column, and the Waiting header says why.
+    advanced(&mut app);
+    assert_eq!(
+        attributes(&app, "[data-area=load] .rinchmon-apptree", "data-io"),
+        [Some("false".to_owned())]
+    );
+    assert_eq!(texts(&app, LOAD_HEADERS), ["Using", "Waiting"]);
+    let notes = attributes(&app, LOAD_HEADERS, "title");
+    assert!(
+        notes[1]
+            .as_deref()
+            .is_some_and(|note| note.contains("delay accounting")),
+        "{notes:?}"
+    );
+
+    // Opening sshd shows its processes, each with its pid.
+    let sshd = row(&app, "sshd").expect("sshd's row");
+    let names = app.query_all("[data-area=load] .rinchmon-apptree-name");
+    app.click_on(&names[sshd]);
+    wait_for(&mut app, "sshd's processes", |app| {
+        texts(app, "[data-area=load] .rinchmon-apptree-procs")
+            .iter()
+            .any(|procs| procs == "pid 410")
+    });
+}
+
+#[test]
+fn a_name_card_opens_beside_its_row_never_on_it() {
+    let mut app = mounted(Path::new(DESKTOP));
+    advanced(&mut app);
+    let names = app.query_all("[data-area=load] .rinchmon-apptree-name");
+    // An app: the kernel's threads have no command or cgroup to show.
+    let at = row(&app, "Claude").unwrap_or_else(|| panic!("{:?}", texts(&app, LOAD_LABELS)));
+    let claude = &names[at];
+    let name = app.bounds(claude);
+    app.hover(claude);
+    wait_for(&mut app, "the name card", |app| {
+        !app.query_all("[data-area=load] .rinchmon-name-card")
+            .is_empty()
+    });
+    let card = app.query_all("[data-area=load] .rinchmon-name-card");
+    let card = app.bounds(&card[0]);
+    assert!(
+        card.y >= name.y + name.height || card.y + card.height <= name.y,
+        "the card {card:?} is clear of its row's name {name:?}"
+    );
+    let keys = texts(&app, "[data-area=load] .rinchmon-name-card-key");
+    for key in ["Command", "Started", "Processes", "Priority", "cgroup"] {
+        assert!(keys.iter().any(|k| k == key), "{key} in {keys:?}");
+    }
+    assert_eq!(
+        attributes(
+            &app,
+            "[data-area=load] .rinchmon-apptree-row[data-active=true]",
+            "data-depth"
+        ),
+        [Some("0".to_owned())],
+        "its row is marked"
+    );
+
+    // Leaving the name closes it.
+    app.mouse_move(1.0, 1.0);
+    wait_for(&mut app, "the card to close", |app| {
+        app.query_all("[data-area=load] .rinchmon-name-card")
+            .is_empty()
+    });
+}

@@ -1,0 +1,250 @@
+//! A row's name card, open while the pointer is on its name: where it
+//! runs, what it runs, since when, and how the kernel treats it.
+
+use std::fmt;
+use std::time::{Duration, SystemTime};
+
+use rinch::prelude::*;
+
+use super::Tree;
+use super::row::RowNow;
+use crate::apptable::RowId;
+use crate::graph::Unit;
+
+/// Where a card opens, in the tree's body: under its row when it fits
+/// there, else over it. Never on the row, which the pointer is on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Place {
+    /// Its top this far from the body's top.
+    Below(f64),
+    /// Its bottom this far from the body's bottom.
+    Above(f64),
+}
+
+impl Place {
+    /// The room a card needs: its rows, at most seven, and its padding.
+    const ROOM: f64 = 150.0;
+
+    /// The place for a row whose top is `row_top` from the top of a body
+    /// `height` high, rows being `row_height` high: below when the card
+    /// fits there, else above, where the panel's head and figures leave
+    /// room even for the first row.
+    pub(super) fn of(row_top: f64, row_height: f64, height: f64) -> Self {
+        let bottom = row_top + row_height;
+        if height - bottom >= Self::ROOM {
+            Self::Below(bottom)
+        } else {
+            Self::Above(height - row_top)
+        }
+    }
+}
+
+impl fmt::Display for Place {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Below(top) => write!(f, "top:{top}px"),
+            Self::Above(bottom) => write!(f, "bottom:{bottom}px"),
+        }
+    }
+}
+
+/// The card of row `id`, at `place`. Its text is copied once, when it
+/// opens: a row's folder, command and start do not change; its processes
+/// and priority follow the samples.
+pub(super) fn card(
+    scope: &mut RenderScope,
+    tree: Tree,
+    id: RowId,
+    place: Memo<Option<Place>>,
+) -> NodeHandle {
+    let __scope = scope;
+    let latest = tree.data.latest;
+    let now =
+        Memo::new(move || latest.with(|frame| frame.apps.find(id).map(|(_, row)| RowNow::of(row))));
+    let opened = latest.with(|frame| {
+        let uptime = frame.host.uptime.as_ref().ok().copied();
+        frame
+            .apps
+            .find(id)
+            .map(|(_, row)| (row.card.clone(), uptime))
+    });
+    let Some((facts, uptime)) = opened else {
+        return rsx! { div {} };
+    };
+    let folder = home_relative(&facts.folder);
+    let started = Started(facts.started.zip(uptime), SystemTime::now()).to_string();
+    let cgroup = facts.cgroup.rsplit('/').next().unwrap_or("").to_owned();
+    let rows: Vec<(&'static str, String)> = [
+        ("Folder", folder),
+        ("Command", facts.command.clone()),
+        ("Started", started),
+        ("cgroup", cgroup),
+    ]
+    .into_iter()
+    .filter(|(_, value)| !value.is_empty())
+    .collect();
+    let charged = facts.charged;
+    rsx! {
+        div {
+            class: "rinchmon-hover-card rinchmon-name-card",
+            style: {move || place.get().map_or_else(String::new, |place| place.to_string())},
+            for (key, value) in rows.clone() {
+                div { key: key, class: "rinchmon-name-card-row",
+                    span { class: "rinchmon-name-card-key", {key} }
+                    span { class: "rinchmon-name-card-value", {value} }
+                }
+            }
+            div { class: "rinchmon-name-card-row",
+                span { class: "rinchmon-name-card-key", "Processes" }
+                span { class: "rinchmon-name-card-value", {move || Processes(now.get())} }
+            }
+            div { class: "rinchmon-name-card-row",
+                span { class: "rinchmon-name-card-key", "Priority" }
+                span { class: "rinchmon-name-card-value", {move || Priority(now.get().and_then(|row| row.nice))} }
+            }
+            if let Some(charged) = charged {
+                div { class: "rinchmon-name-card-row",
+                    span { class: "rinchmon-name-card-key", "Charged" }
+                    span { class: "rinchmon-name-card-value", {Charged(charged).to_string()} }
+                }
+            }
+        }
+    }
+}
+
+/// `folder` with the home folder written `~`.
+fn home_relative(folder: &str) -> String {
+    let home = std::env::var("HOME").unwrap_or_default();
+    match folder.strip_prefix(home.as_str()) {
+        Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with('/')) => {
+            format!("~{rest}")
+        }
+        _ => folder.to_owned(),
+    }
+}
+
+/// When a process started: `14:02, 34 min ago`, from its start and the
+/// uptime then, as of `now`.
+struct Started(Option<(Duration, Duration)>, SystemTime);
+
+impl fmt::Display for Started {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Some((started, uptime)) = self.0 else {
+            return Ok(());
+        };
+        let ago = uptime.saturating_sub(started);
+        let Some(when) = self.1.checked_sub(ago) else {
+            return Ok(());
+        };
+        if let Ok(when) = jiff::Timestamp::try_from(when) {
+            let when = when
+                .to_zoned_datetime(jiff::tz::TimeZone::system())
+                .datetime();
+            write!(f, "{:02}:{:02}, ", when.hour(), when.minute())?;
+        }
+        let minutes = ago.as_secs() / 60;
+        match minutes {
+            0 => f.write_str("just now"),
+            1..60 => write!(f, "{minutes} min ago"),
+            60..1_440 => write!(f, "{} h {} min ago", minutes / 60, minutes % 60),
+            1_440..2_880 => f.write_str("1 day ago"),
+            _ => write!(f, "{} days ago", minutes / 1_440),
+        }
+    }
+}
+
+/// `22, 61 threads`.
+struct Processes(Option<RowNow>);
+
+impl fmt::Display for Processes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Some(row) = self.0 else { return Ok(()) };
+        let figures = row.figures;
+        let threads = if figures.threads == 1 {
+            "thread"
+        } else {
+            "threads"
+        };
+        write!(f, "{}, {} {threads}", figures.processes, figures.threads)
+    }
+}
+
+/// How the scheduler favours it: `Normal`, `Lower (nice 10)`,
+/// `Higher (nice -5)`.
+struct Priority(Option<i8>);
+
+impl fmt::Display for Priority {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            None => Ok(()),
+            Some(0) => f.write_str("Normal"),
+            Some(nice) if nice > 0 => write!(f, "Lower (nice {nice})"),
+            Some(nice) => write!(f, "Higher (nice {nice})"),
+        }
+    }
+}
+
+/// What a unit's cgroup is charged.
+struct Charged(u64);
+
+impl fmt::Display for Charged {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "bytes beyond 2^53 are past any machine's memory"
+        )]
+        let bytes = self.0 as f64;
+        write!(
+            f,
+            "{}, its cache and kernel memory included",
+            Unit::Bytes.show(bytes)
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, SystemTime};
+
+    use super::{Place, Priority, Started};
+
+    #[test]
+    fn a_card_opens_below_its_row_when_it_fits_there_else_above() {
+        // A tall body: the first row's card goes below it.
+        assert_eq!(Place::of(0.0, 24.0, 400.0), Place::Below(24.0));
+        // Near its bottom, or in a short body, above.
+        assert_eq!(Place::of(300.0, 24.0, 400.0), Place::Above(100.0));
+        assert_eq!(Place::of(24.0, 24.0, 140.0), Place::Above(116.0));
+        assert_eq!(Place::Below(24.0).to_string(), "top:24px");
+        assert_eq!(Place::Above(100.0).to_string(), "bottom:100px");
+    }
+
+    #[test]
+    fn priority_is_written_in_words() {
+        assert_eq!(Priority(Some(0)).to_string(), "Normal");
+        assert_eq!(Priority(Some(10)).to_string(), "Lower (nice 10)");
+        assert_eq!(Priority(Some(-5)).to_string(), "Higher (nice -5)");
+        assert_eq!(Priority(None).to_string(), "");
+    }
+
+    #[test]
+    fn a_start_is_how_long_ago() {
+        let now = SystemTime::now();
+        let at = |started: u64, uptime: u64| {
+            let text = Started(
+                Some((Duration::from_secs(started), Duration::from_secs(uptime))),
+                now,
+            )
+            .to_string();
+            text.split_once(", ")
+                .map(|(_, ago)| ago.to_owned())
+                .unwrap_or(text)
+        };
+        assert_eq!(at(100, 130), "just now");
+        assert_eq!(at(100, 100 + 34 * 60), "34 min ago");
+        assert_eq!(at(0, 3 * 3_600 + 5 * 60), "3 h 5 min ago");
+        assert_eq!(at(0, 86_400 + 600), "1 day ago");
+        assert_eq!(at(0, 3 * 86_400), "3 days ago");
+        assert_eq!(Started(None, now).to_string(), "");
+    }
+}

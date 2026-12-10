@@ -6,6 +6,9 @@
 //! ([`graph`]). What the user chooses is kept in [`settings`].
 
 pub mod app;
+pub mod apptable;
+pub mod apptree;
+pub mod biggest;
 pub mod frame;
 pub mod graph;
 pub mod history;
