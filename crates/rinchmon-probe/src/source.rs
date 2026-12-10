@@ -1,7 +1,9 @@
 //! Where the probe reads from: the live system, or a fixture tree in tests.
 
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::Read;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use crate::error::ProbeError;
@@ -49,6 +51,34 @@ impl Source {
         self.root.join("usr/share").join(relative)
     }
 
+    /// Writes into `into` the path of `absolute`, a path on the system such
+    /// as a mount point, under this root, replacing what `into` held and
+    /// reusing its buffer.
+    pub(crate) fn path_into(&self, absolute: &[u8], into: &mut PathBuf) {
+        let start = absolute.iter().take_while(|&&b| b == b'/').count();
+        let path = into.as_mut_os_string();
+        path.clear();
+        path.push(self.root.as_os_str());
+        into.push(OsStr::from_bytes(&absolute[start..]));
+    }
+
+    /// Reads the file at `path` into `buf` as bytes, replacing what `buf`
+    /// held, for a file that need not be UTF-8.
+    ///
+    /// # Errors
+    ///
+    /// [`ProbeError::Read`] when the file cannot be opened or read.
+    pub(crate) fn read_bytes_into(path: &Path, buf: &mut Vec<u8>) -> Result<(), ProbeError> {
+        buf.clear();
+        File::open(path)
+            .and_then(|mut file| file.read_to_end(buf))
+            .map(drop)
+            .map_err(|source| ProbeError::Read {
+                path: path.to_path_buf(),
+                source,
+            })
+    }
+
     /// Reads the file at `path` into `buf`, replacing what `buf` held.
     ///
     /// Collectors keep one buffer each and pass it here on every sample, so
@@ -93,6 +123,17 @@ mod tests {
             source.share_path("hwdata/pci.ids"),
             Path::new("/fixture/usr/share/hwdata/pci.ids")
         );
+    }
+
+    #[test]
+    fn system_paths_are_under_the_root() {
+        let mut path = PathBuf::from("/something/else/entirely");
+        Source::at("/fixture").path_into(b"/mnt/data", &mut path);
+        assert_eq!(path, Path::new("/fixture/mnt/data"));
+        Source::live().path_into(b"/", &mut path);
+        assert_eq!(path, Path::new("/"));
+        Source::live().path_into(b"/boot/efi", &mut path);
+        assert_eq!(path, Path::new("/boot/efi"));
     }
 
     #[test]

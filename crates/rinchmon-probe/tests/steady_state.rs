@@ -10,7 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use rinchmon_probe::{
-    Source, cpu, disk, gpu, load, memory, net, pressure, sampler, sensors, swap, vmstat, zram,
+    Source, cpu, cpu_online, disk, gpu, host, load, memory, mounts, net, pressure, sampler,
+    schedstat, sensors, swap, vmstat, zram,
 };
 
 /// The system allocator, counting every allocation and reallocation.
@@ -69,6 +70,11 @@ fn steady_samples_allocate_nothing() {
         "a steady sample of the sampler's collectors, with rates, allocated"
     );
     assert_eq!(
+        allocations_in_second(mounts_on_this_machine()),
+        0,
+        "a steady sample of the mounts allocated"
+    );
+    assert_eq!(
         allocations_in_second(items_that_keep_failing()),
         0,
         "an item that keeps failing allocated"
@@ -92,6 +98,9 @@ fn every_reader_on_the_fixture() -> impl FnMut() {
     let mut interfaces = net::NetReader::new(&source);
     let mut gpus = gpu::GpuReader::new(&source);
     let mut chips = sensors::SensorsReader::new(&source);
+    let mut hostname = host::HostnameReader::new(&source);
+    let mut schedstat = schedstat::SchedStatReader::new(&source);
+    let mut online = cpu_online::OnlineCpusReader::new(&source);
     move || {
         stat.sample().unwrap();
         meminfo.sample().unwrap();
@@ -105,6 +114,51 @@ fn every_reader_on_the_fixture() -> impl FnMut() {
         assert_eq!(interfaces.sample().unwrap().len(), 7);
         assert!(gpus.sample().unwrap()[1].busy().is_some());
         assert_eq!(chips.sample().unwrap().len(), 8);
+        assert_eq!(hostname.sample().unwrap(), Some("desktop"));
+        assert_eq!(schedstat.sample().unwrap().cpus.len(), 32);
+        assert_eq!(online.sample().unwrap(), 32);
+    }
+}
+
+/// Samples a mount table that takes every path of the mounts reader: a
+/// device the table gives numbers for; a btrfs-like anonymous device whose
+/// source links to a block device of the machine running the test, so the
+/// `stat` and `statvfs` both succeed; one whose source is no block device,
+/// and one whose source is missing; a read-only loop mount, left out; a ZFS
+/// pool whose mount point is missing; and pseudo filesystems.
+#[cfg(test)]
+fn mounts_on_this_machine() -> impl FnMut() {
+    let root = tempfile::tempdir().unwrap();
+    let device = std::fs::read_dir("/sys/class/block")
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .find(|name| Path::new("/dev").join(name).exists())
+        .expect("the machine running the tests has a block device in /dev");
+    for dir in ["dev", "proc/self", "home", "data", "sys/dev/block/7:0/loop"] {
+        std::fs::create_dir_all(root.path().join(dir)).unwrap();
+    }
+    std::os::unix::fs::symlink(Path::new("/dev").join(device), root.path().join("dev/disk"))
+        .unwrap();
+    std::os::unix::fs::symlink("/dev/null", root.path().join("dev/null")).unwrap();
+    let table = "1 0 0:31 / / rw - btrfs /dev/disk rw\n\
+                 2 1 0:20 / /proc rw - proc proc rw\n\
+                 3 1 0:21 / /run rw - tmpfs tmpfs rw\n\
+                 4 1 0:31 / /data rw - btrfs /dev/disk rw\n\
+                 5 1 240:0 / /home rw - ext4 /dev/vdb rw\n\
+                 6 1 7:0 / /a ro - squashfs /dev/loop0 ro\n\
+                 7 1 0:32 / /also rw - btrfs /dev/null rw\n\
+                 8 1 0:33 / /gone rw - btrfs /dev/gone rw\n\
+                 9 1 0:34 / /missing rw - zfs tank/data rw\n";
+    std::fs::write(root.path().join("proc/self/mountinfo"), table).unwrap();
+    let mut mounts = mounts::MountsReader::new(&Source::at(root.path()));
+    move || {
+        let _root = &root;
+        let mounts = mounts.sample().unwrap();
+        // Compared without collecting: the sample is counted, this included.
+        let points = mounts.iter().map(|m| m.mount_point.as_str());
+        assert!(points.eq(["/", "/gone", "/home", "/missing"]));
+        assert!(mounts[0].usage.is_ok() && mounts[2].usage.is_ok());
+        assert!(mounts[1].usage.is_err() && mounts[3].usage.is_err());
     }
 }
 

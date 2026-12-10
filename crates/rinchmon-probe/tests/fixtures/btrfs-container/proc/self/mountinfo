@@ -1,0 +1,10 @@
+610 560 0:31 /@ / rw,relatime master:1 - btrfs /dev/sda2 rw,ssd,space_cache=v2,subvolid=256,subvol=/@
+611 610 0:55 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw
+612 610 0:56 / /dev rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755
+613 612 0:57 / /dev/pts rw,nosuid,noexec,relatime - devpts devpts rw,gid=5,mode=620,ptmxmode=666
+614 610 0:58 / /sys ro,nosuid,nodev,noexec,relatime - sysfs sysfs ro
+615 610 0:31 /@home /home rw,relatime master:2 - btrfs /dev/sda2 rw,ssd,space_cache=v2,subvolid=257,subvol=/@home
+616 610 0:31 /@/var/lib/docker/volumes/cache /var/cache rw,relatime - btrfs /dev/sda2 rw,ssd,space_cache=v2,subvolid=256,subvol=/@
+617 610 0:44 /data /srv/data rw,relatime - btrfs /dev/sdb1 rw,space_cache=v2,subvolid=5,subvol=/
+618 610 0:31 /@/etc/resolv.conf /etc/resolv.conf rw,relatime - btrfs /dev/sda2 rw,ssd,space_cache=v2,subvolid=256,subvol=/@
+619 610 0:59 / /tmp rw,nosuid,nodev - tmpfs tmpfs rw
