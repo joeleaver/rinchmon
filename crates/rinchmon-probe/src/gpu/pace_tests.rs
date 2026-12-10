@@ -187,3 +187,30 @@ fn nvml_is_kept_open_for_a_card_that_cannot_runtime_suspend() {
     assert!(reader.library_is_open());
     assert_eq!(OPENED.get(), 1);
 }
+
+#[test]
+fn nvml_is_not_opened_when_a_card_fell_asleep_since_the_check() {
+    OPENED.set(0);
+    let (dir, source) = copy_fixture("doc-nvidia-desktop");
+    under_runtime_pm(&dir, "card0", "auto\n");
+    let mut reader = GpuReader::with_opener(&source, counts_opens);
+    reader.rescan().unwrap();
+    let at = Instant::now();
+    reader.check(at);
+    write(
+        &dir,
+        "sys/class/drm/card0/device/power/runtime_status",
+        "suspended\n",
+    );
+    reader.read(at);
+    assert_eq!(OPENED.get(), 0, "its status is read again just before");
+
+    // Awake again: the next sample opens it.
+    write(
+        &dir,
+        "sys/class/drm/card0/device/power/runtime_status",
+        "active\n",
+    );
+    reader.sample(at + SECOND).unwrap();
+    assert_eq!(OPENED.get(), 1);
+}

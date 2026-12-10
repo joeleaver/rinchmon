@@ -47,6 +47,11 @@ impl Gpu {
         self.library.is_some()
     }
 
+    /// Its `power/runtime_status` attribute.
+    pub(super) fn runtime_status(&self) -> &std::path::Path {
+        &self.paths.runtime_status
+    }
+
     /// Reads, `at`, whether the card sleeps, and its runtime-PM policy when
     /// due: neither takes a runtime-PM reference.
     pub(super) fn check(&mut self, at: Instant, buf: &mut String) {
@@ -60,13 +65,15 @@ impl Gpu {
     /// whether it does, or its pace holds them. Its hwmon chip's device is
     /// the card, so the chip is told the card's state rather than reading
     /// it again. A card read through NVML opens it with `open`, only when
-    /// `may_open`: every card it serves is awake.
+    /// `may_open` says, just before, that every card it serves is awake:
+    /// opening it attaches them all, and would wake one that fell asleep
+    /// since this sample's check.
     pub(super) fn read(
         &mut self,
         at: Instant,
         library: &mut LibraryState,
         open: Opener,
-        may_open: bool,
+        may_open: &mut dyn FnMut() -> bool,
         buf: &mut String,
     ) {
         if !self.is_awake() {
@@ -89,7 +96,7 @@ impl Gpu {
             None => self.paths.read(at, buf),
             // Opening it would wake a sleeping card it serves: the last
             // values are held.
-            Some(_) if !may_open => return,
+            Some(_) if !library.is_open() && !may_open() => return,
             Some((card, why)) => {
                 let read = library.get(at, open).and_then(|library| card.read(library));
                 *why = read.as_ref().err().copied();

@@ -37,6 +37,11 @@ pub struct GpuReader {
     clients: Clients,
     /// What this sample does with each card's clients.
     wants: Vec<Want>,
+    /// The `power/runtime_status` of each card read through NVML, read
+    /// again just before it is opened.
+    served: Vec<PathBuf>,
+    /// The buffer those are read into.
+    check_buf: String,
 }
 
 /// The opener for a source that is not the live system: there is no
@@ -74,6 +79,8 @@ impl GpuReader {
             open,
             clients: Clients::new(source),
             wants: Vec::new(),
+            served: Vec::new(),
+            check_buf: String::new(),
         }
     }
 
@@ -96,6 +103,10 @@ impl GpuReader {
             }
         }
         self.clients.reset(self.gpus.len());
+        self.served.clear();
+        for gpu in self.gpus.iter().filter(|gpu| gpu.has_library()) {
+            self.served.push(gpu.runtime_status().to_path_buf());
+        }
         self.scanned = true;
         Ok(())
     }
@@ -120,15 +131,39 @@ impl GpuReader {
         if !self.scanned {
             self.rescan()?;
         }
+        self.check(at);
+        self.read(at);
+        Ok(&self.gpus)
+    }
+
+    /// Reads, `at`, which cards sleep and their runtime-PM policies.
+    pub(super) fn check(&mut self, at: Instant) {
         for gpu in &mut self.gpus {
             gpu.check(at, &mut self.buf);
         }
+    }
+
+    /// Reads, `at`, what each card's sleep and pace allow.
+    pub(super) fn read(&mut self, at: Instant) {
         let served = || self.gpus.iter().filter(|gpu| gpu.has_library());
-        let may_open = served().all(Gpu::is_awake);
+        let checked = served().all(Gpu::is_awake);
         let may_hold = served().all(Gpu::may_hold_library);
+        let (paths, buf) = (&self.served, &mut self.check_buf);
+        let mut may_open = || {
+            checked
+                && paths
+                    .iter()
+                    .all(|path| sysfs::is_suspended(path, buf) == Ok(false))
+        };
         self.wants.clear();
         for gpu in &mut self.gpus {
-            gpu.read(at, &mut self.library, self.open, may_open, &mut self.buf);
+            gpu.read(
+                at,
+                &mut self.library,
+                self.open,
+                &mut may_open,
+                &mut self.buf,
+            );
             self.wants.push(gpu.clients_want());
         }
         if !may_hold && self.library.is_open() {
@@ -148,7 +183,6 @@ impl GpuReader {
             }
             gpu.finish(at, self.wants[index]);
         }
-        Ok(&self.gpus)
     }
 
     /// Whether its library is open.

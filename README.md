@@ -32,8 +32,23 @@ timer; on a card under runtime PM (`power/control` is `auto`) they are read
 no more often than about one and a half autosuspend delays, while it is
 awake, and the card says how often. So a GPU that sleeps when idle, such as
 a laptop's discrete GPU, shows its values updating only while something
-else is using it. NVML is closed after each such read, and opened only while
-every `nvidia` card is awake.
+else is using it. Which values update slowly, on such a card:
+
+- **amdgpu:** all but VRAM (its sensors and hwmon chip take a reference).
+- **i915** (Intel integrated and discrete): the clock and the hwmon chip's
+  power and sensors. How busy it is still updates every second: its
+  clients' `fdinfo` takes no reference.
+- **xe:** everything, how busy it is included.
+- **nvidia:** everything; NVML is opened for each read and closed after,
+  and only while every `nvidia` card is awake. On a card whose runtime PM
+  is off it is kept open.
+- **nouveau:** its hwmon chip takes no reference, and updates every second.
+- **Any other driver:** everything, since nothing says its reads take no
+  reference.
+
+So on a typical hybrid laptop the discrete GPU's figures move every 15
+seconds or so (with the default 10 s delay), and the integrated Intel
+GPU's busy figure every second.
 
 What each driver gives:
 
