@@ -2533,6 +2533,7 @@ dependencies = [
  "jiff",
  "rinch",
  "rinchmon-probe",
+ "rustix",
  "tempfile",
  "thiserror 2.0.21",
 ]
