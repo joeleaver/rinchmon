@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "xtask"]
 # Clones of rinch for unmerged work live in the gitignored `.work/` and are
 # patched in from there; they are not members of this workspace.
 exclude = [".work"]

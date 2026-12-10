@@ -16,6 +16,7 @@ graphs fed by a made-up source until the probe is wired in.
   statistics from `/proc` and `/sys`, with no UI and no async runtime.
 - [`rinchmon`](crates/rinchmon): the window, its fixed-size histories and
   its SVG graphs.
+- [`xtask`](xtask): repository tasks, run as `cargo xtask <task>`.
 
 ## Building
 
@@ -28,6 +29,7 @@ cargo build --workspace
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
+cargo xtask check-file-sizes   # no Rust file over 600 lines
 ```
 
 `cargo run -p rinchmon` opens the window. With `--features debug` it also

@@ -4,3 +4,7 @@
 # local checkout to test unmerged rinch work, go in the gitignored
 # `.cargo/config.local.toml`. It is optional; Cargo merges it over this file.
 include = [{ path = "config.local.toml", optional = true }]
+
+[alias]
+# Repository tasks, written in Rust: `cargo xtask <task>` (see `xtask/`).
+xtask = "run -p xtask --"
