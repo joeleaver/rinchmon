@@ -8,7 +8,7 @@ use rinchmon_probe::apps::Totals;
 
 use super::{Tree, TreeKind};
 use crate::apptable::{AppTable, Row};
-use crate::apptree::Line;
+use crate::apptree::{EVERYTHING, Line};
 use crate::biggest::ShortName;
 use crate::graph::{Colour, Unit};
 use crate::ui::text::Segment;
@@ -67,6 +67,9 @@ pub(super) fn line(tree: Tree, line: Line, scope: &mut RenderScope) -> NodeHandl
             .with(|lines| lines.iter().find(|shown| shown.key() == key).copied())
             .unwrap_or(line)
     });
+    if line.id == EVERYTHING {
+        return everything(tree, current, __scope);
+    }
     if line.more.is_some() {
         let parent = line.id;
         return rsx! {
@@ -312,6 +315,39 @@ impl TreeKind {
             (Self::Memory, 0) => Colour::MemUsed,
             (Self::Memory, 1) => Colour::Swap,
             (Self::Memory, _) => Colour::MemCache,
+        }
+    }
+}
+
+/// The line under the first apps that opens and closes the rest, saying
+/// how many there are.
+fn everything(tree: Tree, current: Memo<Line>, scope: &mut RenderScope) -> NodeHandle {
+    let __scope = scope;
+    let open = Memo::new(move || tree.shown.with(|shown| shown.everything));
+    rsx! {
+        div {
+            class: "rinchmon-apptree-row",
+            "data-depth": "0",
+            "data-more": "",
+            "data-everything": {move || if open.get() { "open" } else { "closed" }},
+            onclick: move || tree.shown.update(|shown| shown.everything = !shown.everything),
+            div { class: "rinchmon-apptree-name",
+                span { class: "rinchmon-chevron", {move || if open.get() { "▾" } else { "▸" }} }
+                span { class: "rinchmon-apptree-label", "Everything else" }
+                span { class: "rinchmon-apptree-tag", {move || Apps(current.get().more.unwrap_or(0))} }
+            }
+        }
+    }
+}
+
+/// How many apps "Everything else" holds.
+struct Apps(u32);
+
+impl fmt::Display for Apps {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            1 => write!(f, "1 app"),
+            n => write!(f, "{n} apps"),
         }
     }
 }

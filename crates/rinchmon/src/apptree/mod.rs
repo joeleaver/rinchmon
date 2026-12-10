@@ -7,7 +7,9 @@
 //! keeps its place, a row new since the last one joins the bottom of its
 //! siblings, and a row that ended keeps its place, greyed, until the table
 //! drops it. A group of more than [`SHOWN`] children shows its first ones
-//! and a line counting the rest, until that line is opened.
+//! and a line counting the rest, until that line is opened. So do the
+//! apps: past the first [`SHOWN`], a line, [`EVERYTHING`], opens and
+//! closes the rest.
 
 mod order;
 #[cfg(test)]
@@ -17,8 +19,14 @@ pub use order::{Order, RESORT_EVERY, anchor};
 
 use crate::apptable::{AppTable, Row, RowId};
 
-/// How many of a row's children show before a line counts the rest.
+/// How many of a row's children, or of the apps, show before a line
+/// counts the rest.
 pub const SHOWN: usize = 10;
+
+/// The id of the line that counts the apps past the first [`SHOWN`]
+/// ("Everything else"). Row ids are hashes of what a row is, so another
+/// row has this id only as rarely as two rows share one.
+pub const EVERYTHING: RowId = 0x6576_6572_7974_6869;
 
 /// What a tree sorts its rows on: the largest first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +92,9 @@ pub struct Shown {
     pub expanded: Vec<RowId>,
     /// The rows whose children all show, past the first [`SHOWN`].
     pub all: Vec<RowId>,
+    /// Whether the apps past the first [`SHOWN`] show, under the
+    /// [`EVERYTHING`] line.
+    pub everything: bool,
 }
 
 impl Shown {

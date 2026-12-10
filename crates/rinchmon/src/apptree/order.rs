@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use super::{Line, SHOWN, Shown, SortBy};
+use super::{EVERYTHING, Line, SHOWN, Shown, SortBy};
 use crate::apptable::{AppTable, RowId};
 
 /// How often a tree re-sorts its rows, unless it is held still.
@@ -157,9 +157,58 @@ impl Order {
         self.scratch[start..].sort_unstable();
         let count = self.scratch.len() - start;
         let parent_row = parent.and_then(|parent| table.row(parent));
-        let all = parent_row.is_none_or(|row| shown.all.contains(&row.id));
-        let showing = if all || count <= SHOWN { count } else { SHOWN };
-        for at in start..start + showing {
+        let rest = u32::try_from(count.saturating_sub(SHOWN)).unwrap_or(u32::MAX);
+        if let Some(parent) = parent_row {
+            // A group past its first children: a line counting the rest,
+            // which opens them for good.
+            let showing = if shown.all.contains(&parent.id) || count <= SHOWN {
+                count
+            } else {
+                SHOWN
+            };
+            self.rows(table, shown, apps_only, start..start + showing, lines);
+            if showing < count {
+                lines.push(Line {
+                    id: parent.id,
+                    depth: parent.depth.saturating_add(1),
+                    more: Some(rest),
+                });
+            }
+        } else {
+            // The apps past the first: "Everything else", which opens and
+            // closes them below it.
+            self.rows(
+                table,
+                shown,
+                apps_only,
+                start..start + count.min(SHOWN),
+                lines,
+            );
+            if count > SHOWN {
+                lines.push(Line {
+                    id: EVERYTHING,
+                    depth: 0,
+                    more: Some(rest),
+                });
+                if shown.everything {
+                    self.rows(table, shown, apps_only, start + SHOWN..start + count, lines);
+                }
+            }
+        }
+        self.scratch.truncate(start);
+    }
+
+    /// Writes the lines of the ranked rows at `ranked` in the scratch, and
+    /// of those below each that show.
+    fn rows(
+        &mut self,
+        table: &AppTable,
+        shown: &Shown,
+        apps_only: bool,
+        ranked: std::ops::Range<usize>,
+        lines: &mut Vec<Line>,
+    ) {
+        for at in ranked {
             let (_, index) = self.scratch[at];
             let Some(row) = table.row(index) else {
                 continue;
@@ -173,16 +222,6 @@ impl Order {
                 self.level(table, shown, apps_only, Some(index), lines);
             }
         }
-        if let Some(parent) = parent_row
-            && showing < count
-        {
-            lines.push(Line {
-                id: parent.id,
-                depth: parent.depth.saturating_add(1),
-                more: Some(u32::try_from(count - showing).unwrap_or(u32::MAX)),
-            });
-        }
-        self.scratch.truncate(start);
     }
 }
 

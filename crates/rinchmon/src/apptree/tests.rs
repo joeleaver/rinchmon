@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use super::{Line, Order, RESORT_EVERY, SHOWN, Shown, SortBy, anchor};
+use super::{EVERYTHING, Line, Order, RESORT_EVERY, SHOWN, Shown, SortBy, anchor};
 use crate::apptable::{AppTable, RowId};
 
 /// A table of apps 1, 2 and 3 using 1, 3 and 2 CPUs; app 2 has processes
@@ -210,4 +210,43 @@ fn shown_forgets_rows_that_are_gone() {
     shown.forget_gone(&table);
     assert_eq!(shown.expanded, [2]);
     assert_eq!(shown.all, [0_u64; 0]);
+}
+
+#[test]
+fn the_apps_past_the_first_are_everything_else() {
+    // 15 apps, the most first: app 1 uses 15 CPUs, app 15 one.
+    let mut table = AppTable::default();
+    let apps: Vec<(RowId, f32)> = (1..=15u8)
+        .map(|id| (RowId::from(id), 16.0 - f32::from(id)))
+        .collect();
+    fill(&mut table, &apps);
+    let mut order = Order::default();
+    order.resort(&table, SortBy::Using, Instant::now());
+    let mut lines = Vec::new();
+    let mut shown = Shown::default();
+
+    for apps_only in [false, true] {
+        order.lines(&table, &shown, apps_only, &mut lines);
+        let first: Vec<_> = (1..=10).map(|id| (id, 0)).collect();
+        assert_eq!(ids(&lines[..SHOWN]), first);
+        assert_eq!(lines.len(), SHOWN + 1, "Everything else, closed");
+        assert_eq!((lines[SHOWN].id, lines[SHOWN].more), (EVERYTHING, Some(5)));
+    }
+
+    // Opened, the rest show below it; closed again, they go.
+    shown.everything = true;
+    order.lines(&table, &shown, false, &mut lines);
+    assert_eq!(lines.len(), 16);
+    assert_eq!(lines[SHOWN].id, EVERYTHING);
+    let rest: Vec<_> = (11..=15).map(|id| (id, 0)).collect();
+    assert_eq!(ids(&lines[SHOWN + 1..]), rest);
+    shown.everything = false;
+    order.lines(&table, &shown, false, &mut lines);
+    assert_eq!(lines.len(), SHOWN + 1);
+
+    // Ten apps or fewer: no such line.
+    fill(&mut table, &apps[..SHOWN]);
+    order.resort(&table, SortBy::Using, Instant::now());
+    order.lines(&table, &shown, false, &mut lines);
+    assert!(lines.iter().all(|line| line.id != EVERYTHING));
 }
