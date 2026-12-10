@@ -3,12 +3,14 @@
 //! driver's documented role, and anything else is listed under its own
 //! name, in a neutral colour, never guessed at.
 
+mod fixture;
 mod support;
 
 use std::path::Path;
 
+use fixture::{DESKTOP, copy_tree};
 use rinch::testing::TestApp;
-use support::{DESKTOP, attributes, copy_tree, has_rates, mount, texts, wait_for};
+use support::{attributes, has_rates, mount, texts, wait_for};
 
 /// The hand-built 2-thread virtual machine, which has no sensor at all.
 const SMALL_VM: &str = concat!(

@@ -3,12 +3,14 @@
 //! and a workstation with six GPUs. What a machine lacks is left out, never
 //! shown as a zero, and what it has in number still lays out.
 
+mod fixture;
 mod support;
 
 use std::path::Path;
 
+use fixture::{DESKTOP, copy_tree};
 use rinch::testing::TestApp;
-use support::{DESKTOP, attributes, copy_tree, has_rates, mount, texts, wait_for};
+use support::{attributes, has_rates, mount, texts, wait_for};
 
 /// A hand-built fixture of a 2-thread virtual machine: no GPU, no
 /// temperature sensor, no swap or zram, one virtio disk, one wired

@@ -1,7 +1,6 @@
-//! What the window tests share: the fixtures, mounting the window on
-//! one, and reading what it shows.
+//! What the window tests share: mounting the window on a fixture, and
+//! reading what it shows.
 
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use rinch::prelude::*;
@@ -11,12 +10,6 @@ use rinchmon::settings::Settings;
 use rinchmon::ui::window;
 use rinchmon_probe::Source;
 use rinchmon_probe::sampler::Config;
-
-/// The probe's fixture of a 32-thread desktop with two GPUs.
-pub(crate) const DESKTOP: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../rinchmon-probe/tests/fixtures/desktop-32-threads"
-);
 
 /// Samples every few milliseconds, sensors included, so a test sees several
 /// at once.
@@ -73,26 +66,4 @@ pub(crate) fn has_rates(app: &TestApp) -> bool {
     texts(app, "[data-area=load] .rinchmon-figure")
         .first()
         .is_some_and(|figure| figure != "–")
-}
-
-/// Copies the directory tree `from` into `to`, which exists.
-///
-/// Symbolic links are recreated as links, not followed: a fixture's links
-/// (a process's `cwd`, sysfs's `device`) may point at paths that exist only
-/// on the machine it was captured from.
-pub(crate) fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let target = to.join(entry.file_name());
-        let kind = entry.file_type()?;
-        if kind.is_dir() {
-            std::fs::create_dir(&target)?;
-            copy_tree(&entry.path(), &target)?;
-        } else if kind.is_symlink() {
-            std::os::unix::fs::symlink(std::fs::read_link(entry.path())?, &target)?;
-        } else {
-            std::fs::copy(entry.path(), &target)?;
-        }
-    }
-    Ok(())
 }

@@ -2,12 +2,14 @@
 //! names and power limits on their cards, and each sensor's bar against its
 //! own limit, with drives' sensors named after their disks.
 
+mod fixture;
 mod support;
 
 use std::path::Path;
 
+use fixture::{DESKTOP, copy_tree};
 use rinch::testing::TestApp;
-use support::{DESKTOP, attributes, copy_tree, has_rates, mount, texts, wait_for};
+use support::{attributes, has_rates, mount, texts, wait_for};
 
 /// A copy of the desktop with a SATA disk's `drivetemp` chip added, at
 /// 66 °C against its own critical limit of 70 °C.

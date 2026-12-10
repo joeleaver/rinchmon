@@ -3,13 +3,15 @@
 //! figures with their verdict, on machines that have them and one that
 //! lacks the scheduler's statistics.
 
+mod fixture;
 mod support;
 
 use std::path::Path;
 
+use fixture::{DESKTOP, copy_tree};
 use rinch::testing::TestApp;
 use rinchmon_probe::Unavailable;
-use support::{DESKTOP, attributes, copy_tree, has_rates, mount, texts, wait_for};
+use support::{attributes, has_rates, mount, texts, wait_for};
 
 /// The hand-built 2-thread virtual machine.
 const SMALL_VM: &str = concat!(
