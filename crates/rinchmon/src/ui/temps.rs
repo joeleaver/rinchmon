@@ -52,6 +52,25 @@ impl Group {
         };
         sensors.get(index)?.value.ok()
     }
+
+    /// Whether sensor `index` is the one the graph draws for its kind of
+    /// device: the hottest of that kind.
+    fn graphed(&self, frame: &Frame, index: usize) -> bool {
+        let Some(device) = self.device else {
+            return false;
+        };
+        let reading = self.reading(frame, index);
+        reading.is_some() && reading == frame.hottest()[device.index()]
+    }
+
+    /// Whether any of its sensors is graphed or runs warm: what the compact
+    /// form keeps.
+    fn stands_out(&self, frame: &Frame) -> bool {
+        (0..self.sensors.len()).any(|index| {
+            self.graphed(frame, index)
+                || level(self.reading(frame, index).map(|celsius| celsius / RANGE.1)) != "ok"
+        })
+    }
 }
 
 /// The groups in `frame`, in the card's two columns: CPUs and drives, then
@@ -133,11 +152,10 @@ fn row(latest: Signal<Frame>, group: &Group, index: usize) -> NodeHandle {
         let group = group.clone();
         Memo::new(move || latest.with(|frame| group.reading(frame, index)))
     };
-    let graphed = Memo::new(move || {
-        let Some(device) = device else { return false };
-        let hottest = latest.with(|frame| frame.hottest()[device.index()]);
-        reading.get().is_some() && reading.get() == hottest
-    });
+    let graphed = {
+        let group = group.clone();
+        Memo::new(move || latest.with(|frame| group.graphed(frame, index)))
+    };
     let swatch = device.map_or("", |device| colour(device).background());
     let share = move || reading.get().map(|celsius| celsius / RANGE.1);
     rsx! {
@@ -158,18 +176,36 @@ fn row(latest: Signal<Frame>, group: &Group, index: usize) -> NodeHandle {
     }
 }
 
+/// One group: its heading and its rows. It is marked quiet while none of
+/// its sensors is graphed or warm, so the compact form leaves it out
+/// whole rather than leaving its heading alone.
+#[component]
+fn group_box(latest: Signal<Frame>, group: &Group) -> NodeHandle {
+    let quiet = {
+        let group = group.clone();
+        Memo::new(move || !latest.with(|frame| group.stands_out(frame)))
+    };
+    let rows = group.sensors.len();
+    let group = group.clone();
+    rsx! {
+        div {
+            class: "rinchmon-temp-group",
+            "data-quiet": {move || if quiet.get() { "yes" } else { "no" }},
+            div { class: "rinchmon-temp-device", {group.title.clone()} }
+            for index in 0..rows {
+                div { key: index, class: "rinchmon-slot", {row(__scope, latest, &group, index)} }
+            }
+        }
+    }
+}
+
 /// One column of groups.
 #[component]
 fn column(latest: Signal<Frame>, groups: Memo<[Vec<Group>; 2]>, which: usize) -> NodeHandle {
     rsx! {
         div { class: "rinchmon-temp-column",
             for group in groups.get()[which].clone() {
-                div { key: group.key(), class: "rinchmon-temp-group",
-                    div { class: "rinchmon-temp-device", {group.title.clone()} }
-                    for index in 0..group.sensors.len() {
-                        div { key: index, {row(__scope, latest, &group, index)} }
-                    }
-                }
+                div { key: group.key(), class: "rinchmon-slot", {group_box(__scope, latest, &group)} }
             }
         }
     }

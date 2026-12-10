@@ -7,7 +7,7 @@ use std::fmt;
 use rinch::prelude::*;
 
 use super::Data;
-use super::cards::{Legend, Value, heads, legend};
+use super::cards::{Legend, heads, legend};
 use super::text::{Segment, Why, Width, share};
 use rinchmon_probe::Unavailable;
 
@@ -68,6 +68,49 @@ fn swap_part(latest: Signal<Frame>, key: String, all: Memo<Option<f64>>) -> Node
     }
 }
 
+/// How much of a swap device is used, of its size: `15.1 GiB of 15.2 GiB`.
+struct UsedOf(Option<(f64, f64)>);
+
+impl fmt::Display for UsedOf {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some((used, size)) => write!(
+                f,
+                "{} of {}",
+                Unit::Bytes.show(used),
+                Unit::Bytes.show(size)
+            ),
+            None => f.write_str("–"),
+        }
+    }
+}
+
+/// One swap device's legend entry: zram, or the device's path, and how
+/// much of it is used; the path is its tooltip.
+#[component]
+fn swap_entry(latest: Signal<Frame>, key: String) -> NodeHandle {
+    let title = key.clone();
+    let swap = Memo::new(move || {
+        latest.with(|frame| {
+            let swap = &frame.swaps.find(&key)?.values;
+            Some((bytes(swap.used), bytes(swap.size), swap.zram))
+        })
+    });
+    let zram = swap.get().is_some_and(|(_, _, zram)| zram);
+    let (label, colour) = if zram {
+        ("zram".to_owned(), Colour::Swap)
+    } else {
+        (title.clone(), Colour::SwapFile)
+    };
+    rsx! {
+        li { class: "rinchmon-legend-item", title: {title.clone()},
+            span { class: "rinchmon-swatch", style: {colour.background()} }
+            span { class: "rinchmon-legend-label", {label.clone()} }
+            span { class: "rinchmon-legend-value", {move || UsedOf(swap.get().map(|(used, size, _)| (used, size)))} }
+        }
+    }
+}
+
 /// How memory splits now, or why that is not known.
 type Split = Result<MemorySplit, Option<Unavailable>>;
 
@@ -106,26 +149,21 @@ fn legend_rows(latest: Signal<Frame>, split: Memo<Split>) -> Vec<Legend> {
     ]
 }
 
-/// The swap meter: what is swapped out of how much, and a bar split by
-/// device.
+/// The swap bar, split by device, each part as wide as its share of all
+/// swap; and a legend of each device's use against its size.
 #[component]
-fn swap_meter(
-    latest: Signal<Frame>,
-    swap_used: Memo<Option<f64>>,
-    swap_size: Memo<Option<f64>>,
-) -> NodeHandle {
+fn swap_meter(latest: Signal<Frame>, swap_size: Memo<Option<f64>>) -> NodeHandle {
     let devices = heads(latest, |frame| &frame.swaps);
     rsx! {
         div {
-            div { class: "rinchmon-meter-head",
-                span { class: "rinchmon-meter-label", "Swap" }
-                span { class: "rinchmon-meter-value",
-                    {move || Value(swap_used.get(), Unit::Bytes)} " of " {move || Value(swap_size.get(), Unit::Bytes)}
-                }
-            }
             div { class: "rinchmon-capbar", "data-kind": "swap",
                 for device in devices.get() {
-                    div { key: device.key.clone(), {swap_part(__scope, latest, device.key.clone(), swap_size)} }
+                    div { key: device.key.clone(), class: "rinchmon-slot", {swap_part(__scope, latest, device.key.clone(), swap_size)} }
+                }
+            }
+            ul { class: "rinchmon-legend", "data-kind": "swap",
+                for device in devices.get() {
+                    div { key: device.key.clone(), class: "rinchmon-slot", {swap_entry(__scope, latest, device.key.clone())} }
                 }
             }
         }
@@ -191,7 +229,7 @@ pub(super) fn panel(data: Data) -> NodeHandle {
                             div { class: "rinchmon-seg", style: {move || Segment(share(cache.get(), total.get()), Colour::MemCache.css())} }
                         }
                         {legend(__scope, rows)}
-                        {swap_meter(__scope, latest, swap_used, swap_size)}
+                        {swap_meter(__scope, latest, swap_size)}
                     }
                     {plot(__scope, &spec, store, top, Memo::new(move || total.get()))}
                 }

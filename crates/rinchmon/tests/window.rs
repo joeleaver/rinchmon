@@ -118,10 +118,25 @@ fn real_values_arrive() {
         texts(&app, "[data-area=load] .rinchmon-unit"),
         ["of 32 threads"]
     );
-    // The fixture's meminfo: free 3 242 256 kB.
+    // The fixture's meminfo: free 3 242 256 kB. Memory's four values come
+    // first, then one per swap device, in /proc/swaps' order.
     let memory = texts(&app, "[data-area=mem] .rinchmon-legend-value");
-    assert_eq!(memory.len(), 4, "{memory:?}");
+    assert_eq!(memory.len(), 6, "{memory:?}");
     assert_eq!(memory[3], kib(3_242_256));
+    assert_eq!(
+        texts(
+            &app,
+            "[data-area=mem] [data-kind=swap] .rinchmon-legend-label"
+        ),
+        ["/swapfile", "zram"]
+    );
+    assert_eq!(
+        texts(
+            &app,
+            "[data-area=mem] [data-kind=swap] .rinchmon-legend-value"
+        ),
+        ["6.8 GiB of 8.0 GiB", "14.9 GiB of 15.2 GiB"]
+    );
     assert_eq!(
         texts(&app, "[data-area=psi] .rinchmon-legend-value"),
         ["5.6%", "3.6%", "7.2%"]

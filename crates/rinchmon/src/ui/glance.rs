@@ -96,7 +96,7 @@ fn spark(store: Signal<Store>, pick: fn(&Store) -> &[History<f64>]) -> NodeHandl
 #[component]
 fn key(colour: Colour, label: &'static str, value: Memo<Option<f64>>, unit: Unit) -> NodeHandle {
     rsx! {
-        div { class: "rinchmon-glance-key",
+        div { class: "rinchmon-glance-key", title: {label},
             span { class: "rinchmon-swatch", style: {colour.background()} }
             span { class: "rinchmon-glance-sublabel", {label} }
             span {
@@ -239,11 +239,11 @@ fn network_cell(latest: Signal<Frame>, store: Signal<Store>) -> NodeHandle {
     let received = key(
         __scope,
         Colour::IoRead,
-        "in",
+        "Received",
         received,
         Unit::BytesPerSecond,
     );
-    let sent = key(__scope, Colour::IoWrite, "out", sent, Unit::BytesPerSecond);
+    let sent = key(__scope, Colour::IoWrite, "Sent", sent, Unit::BytesPerSecond);
     let keys = rsx! { div { class: "rinchmon-glance-keys", {received} {sent} } };
     let sparkline = spark(__scope, store, |store| store.net.series());
     cell(

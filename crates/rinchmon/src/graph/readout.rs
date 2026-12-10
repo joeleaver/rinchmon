@@ -40,7 +40,7 @@ fn sample_index(position: f64) -> usize {
 }
 
 /// The readout over a [`plot`](super::plot), while `hover` says where the
-/// pointer is.
+/// pointer is; hidden where the history holds nothing yet.
 #[component]
 pub(super) fn readout(
     spec: &PlotSpec,
@@ -75,7 +75,11 @@ pub(super) fn readout(
     let has_total = !total.is_empty();
 
     rsx! {
-        div { class: "rinchmon-hover",
+        div {
+            class: "rinchmon-hover",
+            // Nothing is held under the pointer (the history has not reached
+            // that far back yet): no line, no card.
+            style: {move || if at.get().is_some() { "" } else { "display: none" }},
             div {
                 class: "rinchmon-hover-line",
                 style: {move || format!("left: {:.2}%", at.get().map_or(0.0, |at| at.x))},

@@ -261,7 +261,7 @@ pub(super) fn network(data: Data) -> NodeHandle {
                 div { class: "rinchmon-facts",
                     {listed(__scope, latest, |frame| frame.interfaces.why)}
                     for interface in interfaces.get() {
-                        div { key: interface.key.clone(), {interface_item(__scope, latest, &interface)} }
+                        div { key: interface.key.clone(), class: "rinchmon-slot", {interface_item(__scope, latest, &interface)} }
                     }
                 }
             }
@@ -311,7 +311,7 @@ pub(super) fn disks(data: Data) -> NodeHandle {
                 div { class: "rinchmon-facts",
                     {listed(__scope, latest, |frame| frame.disks.why)}
                     for disk in disks.get() {
-                        div { key: disk.key.clone(), {disk_item(__scope, latest, &disk)} }
+                        div { key: disk.key.clone(), class: "rinchmon-slot", {disk_item(__scope, latest, &disk)} }
                     }
                 }
             }

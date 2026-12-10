@@ -233,6 +233,7 @@
    the GPUs drop their facts line. */
 @media (max-height: 1180px) {
   .rinchmon .rinchmon-temp-row:not([data-graphed=yes]):not([data-level=warm]):not([data-level=hot]){display:none}
+  .rinchmon .rinchmon-temp-group[data-quiet=yes]{display:none}
   .rinchmon :is([data-area=net],[data-area=gpu]) .rinchmon-facts{display:none}
 }
 /* swap, one part per device in proportion to its size, each filled as far as it is used */
@@ -242,6 +243,14 @@
 /* a key beside a glance picture, one row per value; the network's rates need the width */
 .rinchmon-glance-keys{display:flex;flex-direction:column;gap:3px}
 .rinchmon-glance-item[data-target=net] .rinchmon-glance-keyvalue{width:auto;min-width:68px}
+/* No room for the words in the strip: the swatches match the Network card's
+   Received and Sent, and each key says its name as a tooltip. */
+.rinchmon-glance-item[data-target=net] .rinchmon-glance-sublabel{display:none}
+.rinchmon-glance-side{flex-shrink:0}
 /* a GPU card's slot in the row */
 .rinchmon-gpu-slot{display:flex;flex-direction:column;min-width:0}
 .rinchmon-gpu-slot>.rinchmon-panel{flex:1}
+
+/* A keyed wrapper that exists only to carry a list item's key: it takes no
+   box of its own, so its item lays out as its parent's child. */
+.rinchmon-slot{display:contents}
