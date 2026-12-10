@@ -153,8 +153,9 @@ impl GpuReader {
         } else {
             served().filter_map(Gpu::pace_every).max()
         };
+        let one_asleep = !served().all(Gpu::is_awake);
         for gpu in self.gpus.iter_mut().filter(|gpu| gpu.has_library()) {
-            gpu.set_library_every(library_every);
+            gpu.set_library_pace(library_every, one_asleep);
         }
         let (paths, buf) = (&self.served, &mut self.check_buf);
         let mut may_open = || {
@@ -189,7 +190,7 @@ impl GpuReader {
             if self.wants[index] == Want::Read {
                 gpu.set_client_busy(self.clients.busy(index));
             }
-            gpu.finish(at, self.wants[index]);
+            gpu.finish(at, self.clients.read(index));
         }
     }
 

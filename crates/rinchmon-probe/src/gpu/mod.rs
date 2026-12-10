@@ -115,10 +115,11 @@ pub struct Gpu {
     takes: Takes,
     /// Whether its paced reads may be made in this sample.
     due: bool,
-    /// For a card read through NVML, how often the library is opened when
-    /// it cannot be held open: opening it attaches every card it serves,
-    /// so it waits for the slowest of their paces.
-    library_every: Option<std::time::Duration>,
+    /// For a card read through NVML, how often the library is opened,
+    /// and whether it waits for another card.
+    library_pace: LibraryPace,
+    /// When its clients were last read, for a busy share from them.
+    clients_read_at: Option<Instant>,
     /// Whether its own values were read in this sample.
     device_read: bool,
     /// Whether its driver gave a busy share of its own when last read.
@@ -411,7 +412,8 @@ impl Gpu {
             pace: Pace::new(&device),
             takes,
             due: true,
-            library_every: None,
+            library_pace: LibraryPace::default(),
+            clients_read_at: None,
             device_read: false,
             device_busy: false,
             read_at: None,
@@ -444,6 +446,18 @@ mod tests;
 #[cfg(test)]
 #[path = "drivers_tests.rs"]
 mod drivers_tests;
+
+/// When NVML is opened for a card it serves.
+#[derive(Debug, Clone, Copy, Default)]
+struct LibraryPace {
+    /// How often it is opened when it cannot be held open: opening it
+    /// attaches every card it serves, so it waits for the slowest of their
+    /// paces.
+    every: Option<std::time::Duration>,
+    /// Whether the card is awake but not read because another card NVML
+    /// serves is asleep.
+    waits: bool,
+}
 
 #[cfg(test)]
 #[path = "pace_tests.rs"]

@@ -53,6 +53,7 @@ fn card(data: Data, gpu: &Head) -> NodeHandle {
                     every: gpu.values.read_every,
                     busy_every: gpu.values.busy_read_every,
                     age: gpu.values.age,
+                    waiting: gpu.values.waiting,
                 })
             })
         }
@@ -82,8 +83,8 @@ fn card(data: Data, gpu: &Head) -> NodeHandle {
                     span { class: "rinchmon-unit", "%" }
                     span {
                         class: "rinchmon-readout-note",
-                        title: {move || BusyAbout(of_clients.get().is_ok(), pace.get().busy_every)},
-                        {move || BusyNote(asleep.get().is_ok(), of_clients.get().is_ok(), pace.get().busy_every)}
+                        title: {move || BusyAbout(of_clients.get().is_ok(), pace.get())},
+                        {move || BusyNote(asleep.get().is_ok(), of_clients.get().is_ok(), pace.get())}
                     }
                 }
                 {plot(__scope, &spec, data.store, Memo::new(|| 100.0), Memo::new(|| None))}
@@ -103,8 +104,8 @@ fn card(data: Data, gpu: &Head) -> NodeHandle {
                     {power_meter(__scope, read(|gpu| gpu.power), read(|gpu| gpu.power_limit))}
                 }
                 div { class: "rinchmon-gpu-pace",
-                    style: {move || if pace.get().every.is_some() { "" } else { "display: none" }},
-                    title: {move || PaceAbout(pace.get().every)},
+                    style: {move || if pace.get().is_shown() { "" } else { "display: none" }},
+                    title: {move || PaceAbout(pace.get())},
                     {move || PaceNote(pace.get())}
                 }
             }
@@ -175,16 +176,29 @@ struct Pace {
     /// How long ago its values were read, in seconds; `None` when it has
     /// none (asleep, or not read since it woke).
     age: Option<u32>,
+    /// Whether its values wait for another GPU, asleep, to wake.
+    waiting: bool,
 }
+
+impl Pace {
+    /// Whether the line that says its values are held is shown.
+    fn is_shown(self) -> bool {
+        self.every.is_some() || self.waiting
+    }
+}
+
+/// Why a GPU's values wait.
+const WAITING: &str = "Waiting: another NVIDIA GPU is asleep, and reading this one would \
+    wake it";
 
 /// What a GPU's busy figure is: not read while it sleeps, only this
 /// user's work when taken from its clients, and read only so often under
 /// runtime PM.
-struct BusyNote(bool, bool, Option<u32>);
+struct BusyNote(bool, bool, Pace);
 
 impl fmt::Display for BusyNote {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self(asleep, of_clients, every) = *self;
+        let Self(asleep, of_clients, pace) = *self;
         if asleep {
             return f.write_str("asleep, not read");
         }
@@ -193,7 +207,8 @@ impl fmt::Display for BusyNote {
         } else {
             "busy"
         })?;
-        match every {
+        match pace.busy_every {
+            _ if pace.waiting => f.write_str(", waiting"),
             Some(every) => write!(f, ", every {every} s"),
             None => Ok(()),
         }
@@ -201,19 +216,23 @@ impl fmt::Display for BusyNote {
 }
 
 /// The tooltip of a GPU's busy figure.
-struct BusyAbout(bool, Option<u32>);
+struct BusyAbout(bool, Pace);
 
 impl fmt::Display for BusyAbout {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self(of_clients, every) = *self;
+        let Self(of_clients, pace) = *self;
         if of_clients {
             f.write_str(CLIENTS_ONLY)?;
         }
-        if let Some(every) = every {
+        let about = Pace {
+            every: pace.busy_every,
+            ..pace
+        };
+        if about.is_shown() {
             if of_clients {
                 f.write_str(". ")?;
             }
-            PaceAbout(Some(every)).fmt(f)?;
+            PaceAbout(about).fmt(f)?;
         }
         Ok(())
     }
@@ -224,10 +243,13 @@ struct PaceNote(Pace);
 
 impl fmt::Display for PaceNote {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Some(every) = self.0.every else {
+        if self.0.waiting {
+            f.write_str("Waiting for another GPU")?;
+        } else if let Some(every) = self.0.every {
+            write!(f, "Updated every {every} s")?;
+        } else {
             return Ok(());
-        };
-        write!(f, "Updated every {every} s")?;
+        }
         match self.0.age {
             Some(0) => f.write_str(" \u{b7} now"),
             Some(age) => write!(f, " \u{b7} {age} s ago"),
@@ -237,11 +259,14 @@ impl fmt::Display for PaceNote {
 }
 
 /// Why a GPU's values are read only so often.
-struct PaceAbout(Option<u32>);
+struct PaceAbout(Pace);
 
 impl fmt::Display for PaceAbout {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.0 {
+        if self.0.waiting {
+            return f.write_str(WAITING);
+        }
+        match self.0.every {
             Some(every) => write!(
                 f,
                 "Read every {every} s while the GPU is awake: reading it more \
@@ -319,5 +344,71 @@ pub(super) fn cards(data: Data) -> NodeHandle {
                 div { key: gpu.key.clone(), class: "rinchmon-gpu-slot", {card(__scope, data, &gpu)} }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PACED: Pace = Pace {
+        every: Some(15),
+        busy_every: Some(15),
+        age: Some(4),
+        waiting: false,
+    };
+
+    #[test]
+    fn a_paced_gpu_says_how_often_and_how_long_ago() {
+        assert_eq!(
+            PaceNote(PACED).to_string(),
+            "Updated every 15 s \u{b7} 4 s ago"
+        );
+        let now = Pace {
+            age: Some(0),
+            ..PACED
+        };
+        assert_eq!(PaceNote(now).to_string(), "Updated every 15 s \u{b7} now");
+        assert_eq!(
+            BusyNote(false, false, PACED).to_string(),
+            "busy, every 15 s"
+        );
+        assert!(PaceAbout(PACED).to_string().starts_with("Read every 15 s"));
+    }
+
+    #[test]
+    fn a_gpu_held_by_a_sleeping_sibling_says_why_not_how_often() {
+        let waiting = Pace {
+            waiting: true,
+            ..PACED
+        };
+        assert_eq!(
+            PaceNote(waiting).to_string(),
+            "Waiting for another GPU \u{b7} 4 s ago"
+        );
+        assert_eq!(PaceAbout(waiting).to_string(), WAITING);
+        assert_eq!(BusyNote(false, false, waiting).to_string(), "busy, waiting");
+        assert_eq!(BusyAbout(false, waiting).to_string(), WAITING);
+        // Not paced at all (its runtime PM is off), but still held.
+        let unpaced = Pace {
+            every: None,
+            busy_every: None,
+            ..waiting
+        };
+        assert!(unpaced.is_shown());
+        assert_eq!(
+            PaceNote(unpaced).to_string(),
+            "Waiting for another GPU \u{b7} 4 s ago"
+        );
+    }
+
+    #[test]
+    fn an_unpaced_gpu_shows_no_pace() {
+        assert!(!Pace::default().is_shown());
+        assert_eq!(PaceNote(Pace::default()).to_string(), "");
+        assert_eq!(
+            BusyNote(false, true, Pace::default()).to_string(),
+            "busy, your processes"
+        );
     }
 }

@@ -108,9 +108,6 @@ const DT_ZONE_SUFFIX: &str = "-thermal";
 /// The SCSI peripheral device type of a disk (`TYPE_DISK`).
 const SCSI_DISK: u8 = 0;
 
-/// The PCI base class of display controllers.
-const PCI_DISPLAY: u32 = 0x03;
-
 impl Device {
     /// Every kind, in the graph's series order.
     pub const ALL: [Self; 5] = [Self::Cpu, Self::Gpu, Self::Drive, Self::Memory, Self::Other];
@@ -123,7 +120,7 @@ impl Device {
             | ChipParent::Scsi {
                 kind: Some(SCSI_DISK),
             } => Self::Drive,
-            ChipParent::Pci { class: Some(class) } if class >> 16 == PCI_DISPLAY => Self::Gpu,
+            parent if parent.is_display() => Self::Gpu,
             ChipParent::ThermalZone { kind: Some(kind) } => Self::of_zone(kind),
             _ => DRIVERS
                 .iter()

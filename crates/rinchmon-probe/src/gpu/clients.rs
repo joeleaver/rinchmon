@@ -159,8 +159,10 @@ enum Now {
     /// Leaves them alone.
     #[default]
     Unread,
-    /// Reads them; none has written usage yet.
+    /// Reads them; none has been read yet.
     Reading,
+    /// Reads them; one has been read, and none has written usage yet.
+    Read,
     /// Reads them; one has written usage.
     Wrote,
 }
@@ -259,6 +261,8 @@ impl Clients {
             let state = &mut self.cards[card];
             if !now.engines.is_empty() {
                 state.now = Now::Wrote;
+            } else if state.now == Now::Reading {
+                state.now = Now::Read;
             }
             add_classes(&mut self.shares[card], now);
             let id = now.client_id;
@@ -287,6 +291,16 @@ impl Clients {
             // engines a client never used).
             card.silent_until = (scanned && !card.writes).then(|| at + SILENT_FOR);
         }
+    }
+
+    /// Whether a client of card `card` was read in the last sample: its
+    /// clients were wanted, not silent, and one had a file that could be
+    /// read. Only such a read can have taken the card's runtime-PM
+    /// reference.
+    pub(crate) fn read(&self, card: usize) -> bool {
+        self.cards
+            .get(card)
+            .is_some_and(|card| matches!(card.now, Now::Read | Now::Wrote))
     }
 
     /// The busy share of card `card` from its clients' last two reads: its

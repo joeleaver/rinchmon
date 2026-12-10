@@ -142,6 +142,9 @@ pub struct GpuValues {
     /// How long ago, in whole seconds, its values were read, when they are
     /// held from an earlier sample.
     pub age: Option<u32>,
+    /// Whether its values are held because another GPU, which reading it
+    /// would wake, is asleep.
+    pub waiting: bool,
 }
 
 impl Clone for GpuValues {
@@ -165,6 +168,7 @@ impl Clone for GpuValues {
         self.read_every = source.read_every;
         self.busy_read_every = source.busy_read_every;
         self.age = source.age;
+        self.waiting = source.waiting;
     }
 }
 
@@ -183,6 +187,7 @@ impl Default for GpuValues {
             read_every: None,
             busy_read_every: None,
             age: None,
+            waiting: false,
         }
     }
 }

@@ -316,5 +316,68 @@ fn a_busy_share_from_clients_is_held_between_their_reads() {
         assert_eq!(gpu.driver(), Ok(Some("nouveau")));
         let expected = (second >= 15).then_some(Ok(0.25));
         assert_eq!(gpu.busy(), expected, "at {second} s");
+        // Its own values are read every second, its share when its
+        // clients were.
+        let at = start + SECOND * second;
+        assert_eq!(gpu.read_at(), Some(at));
+        let read = if second >= 15 { 15 } else { 0 };
+        let busy_read_at = (second >= 15).then(|| start + SECOND * read);
+        assert_eq!(gpu.busy_read_at(), busy_read_at, "at {second} s");
     }
+}
+
+#[test]
+fn a_card_whose_sibling_sleeps_says_it_waits() {
+    let (dir, source) = copy_fixture("doc-nvidia-desktop");
+    under_runtime_pm(&dir, "card0", "auto\n");
+    second_nvidia_card(&dir, "auto\n", "10000\n");
+    let status = "sys/class/drm/card1/device/power/runtime_status";
+    write(&dir, status, "suspended\n");
+    let mut reader = GpuReader::with_opener(&source, counts_opens);
+    OPENED.set(0);
+    let start = Instant::now();
+    let gpus = reader.sample(start).unwrap();
+    assert!(gpus[0].waits_for_another_gpu());
+    assert!(!gpus[1].waits_for_another_gpu(), "it is the one asleep");
+    assert_eq!(OPENED.get(), 0);
+
+    write(&dir, status, "active\n");
+    let gpus = reader.sample(start + SECOND).unwrap();
+    assert!(!gpus[0].waits_for_another_gpu());
+    assert_eq!(OPENED.get(), 1, "read as soon as both are awake");
+}
+
+#[test]
+fn a_card_whose_clients_were_not_read_is_not_held_by_its_pace() {
+    // nouveau, with a 7 s delay: its clients are read at most every
+    // 10.5 s. It has none at first, so it falls silent for a minute and
+    // none is read; its first client is read as soon as it is found, at
+    // the scan of 60 s, rather than at the pace's next slot after it.
+    let (dir, source) = copy_fixture("doc-intel-laptop");
+    under_runtime_pm(&dir, "card1", "auto\n");
+    write(
+        &dir,
+        "sys/class/drm/card1/device/power/autosuspend_delay_ms",
+        "7000\n",
+    );
+    std::fs::remove_dir_all(dir.path().join("proc/3300")).unwrap();
+    let mut reader = GpuReader::new(&source);
+    let start = Instant::now();
+    let mut first_share = None;
+    for second in 0..90_u32 {
+        if second == 5 {
+            std::os::unix::fs::symlink("/dev/dri/renderD129", dir.path().join("proc/2100/fd/41"))
+                .unwrap();
+        }
+        let busy_ns = u64::from(second) * 250_000_000;
+        let text =
+            format!("drm-driver:\tnouveau\ndrm-client-id:\t80\ndrm-engine-gr:\t{busy_ns} ns\n");
+        write(&dir, "proc/2100/fdinfo/41", &text);
+        let gpu = &reader.sample(start + SECOND * second).unwrap()[1];
+        if first_share.is_none() && gpu.busy().is_some() {
+            first_share = Some(second);
+        }
+    }
+    // Read at 60 s, and again 10.5 s on: at 71 s.
+    assert_eq!(first_share, Some(71));
 }

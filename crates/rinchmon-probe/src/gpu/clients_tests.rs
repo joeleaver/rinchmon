@@ -357,3 +357,33 @@ fn a_system_without_a_proc_listing_has_no_clients() {
     assert!(clients.files.is_empty());
     assert_eq!(clients.busy(0), None);
 }
+
+#[test]
+fn only_a_card_whose_clients_were_read_counts_as_read() {
+    // Only reading a client's `fdinfo` can take the card's runtime-PM
+    // reference, and only that read starts the wait for the next.
+    let mut clients = Clients::new(&intel_laptop());
+    clients.reset(2);
+    let start = Instant::now();
+    clients.sample(start, &[Read, Read], card_of);
+    assert!(clients.read(0));
+    assert!(
+        clients.read(1),
+        "nouveau's client, read once to learn it is silent"
+    );
+
+    clients.sample(start + Duration::from_secs(1), &[Hold, Read], card_of);
+    assert!(!clients.read(0), "held");
+    assert!(!clients.read(1), "silent: its clients were left alone");
+}
+
+#[test]
+fn a_card_with_no_clients_has_none_read() {
+    let (dir, source) = copy_fixture("doc-intel-laptop");
+    std::fs::remove_dir_all(dir.path().join("proc/3300")).unwrap();
+    let mut clients = Clients::new(&source);
+    clients.reset(2);
+    clients.sample(Instant::now(), &[Read, Read], card_of);
+    assert!(clients.read(0));
+    assert!(!clients.read(1), "nothing to read");
+}
