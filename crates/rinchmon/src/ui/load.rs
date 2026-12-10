@@ -39,15 +39,19 @@ impl Says {
     /// The verdict alone.
     fn verdict(self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
-            // Rounded up, so being over never reads as 0.0 over.
+            // To the nearest tenth, but never 0.0: being over at all shows
+            // as at least 0.1.
             Some(Verdict::OverCapacity(over)) => {
-                write!(f, "{:.1} over capacity", (over * 10.0).ceil() / 10.0)
+                write!(f, "{:.1} over capacity", over.max(SMALLEST_SHOWN))
             }
             Some(Verdict::Free(free)) => write!(f, "{free:.1} free"),
             None => Ok(()),
         }
     }
 }
+
+/// The least overage the verdict writes, which `{:.1}` shows as 0.1.
+const SMALLEST_SHOWN: f32 = 0.05;
 
 /// The class of the verdict: only being over capacity stands out.
 fn verdict_class(verdict: Option<Verdict>) -> &'static str {
@@ -147,16 +151,20 @@ pub(super) fn panel(data: Data) -> NodeHandle {
 
 #[cfg(test)]
 mod tests {
-    use rinchmon_probe::load_figures::Verdict;
+    use rinchmon_probe::load_figures::{LoadFigures, Verdict};
 
     use super::{Says, verdict_class};
 
     #[test]
     fn the_verdict_says_over_or_free() {
         assert_eq!(
-            Says(Some(Verdict::OverCapacity(3.25)), true).to_string(),
+            Says(Some(Verdict::OverCapacity(3.26)), true).to_string(),
             "3.3 over capacity"
         );
+        // An overage computed in f32 lands just off its tenth: 4 CPUs all
+        // busy and 0.3 waiting is 0.3000002 over, and reads 0.3.
+        let computed = LoadFigures::new(1.0, 4, Some(0.3), 0).verdict();
+        assert_eq!(Says(Some(computed), true).to_string(), "0.3 over capacity");
         assert_eq!(
             Says(Some(Verdict::OverCapacity(0.01)), true).to_string(),
             "0.1 over capacity"

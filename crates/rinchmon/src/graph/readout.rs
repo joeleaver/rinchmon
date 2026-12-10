@@ -182,9 +182,10 @@ impl At {
         if let Some(had) = had.and_then(|had| had.get(index)) {
             at.shown = std::array::from_fn(|which| had & (1 << which) != 0);
         }
+        let stack = Stack::had(series, had);
         for (which, history) in series.iter().take(MOST_SERIES).enumerate() {
             at.values[which] = history.get(index).filter(|value| value.is_finite());
-            at.bands[which] = Stack::had(series, had).band(which, index);
+            at.bands[which] = stack.band(which, index);
         }
         Some(at)
     }
