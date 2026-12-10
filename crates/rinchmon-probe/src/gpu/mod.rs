@@ -22,10 +22,13 @@
 //! still listed, with its driver's name, and each value it lacks is `None`.
 
 mod clients;
+mod fdinfo;
 mod name;
 mod nvml;
+mod pace;
 mod reader;
 mod readings;
+mod sample;
 
 use std::path::Path;
 use std::time::Instant;
@@ -36,7 +39,8 @@ use crate::sensors::{Sensor, SensorKind};
 use crate::sysfs;
 use name::PciIds;
 pub use name::{GpuName, NameSource};
-use nvml::{LibraryCard, LibraryState, Opener};
+use nvml::LibraryCard;
+use pace::{Pace, Takes};
 pub use reader::GpuReader;
 use readings::{GpuPaths, Readings};
 
@@ -84,7 +88,10 @@ struct Identity {
 /// when the card was not read because it was asleep or could not say
 /// whether it was (see [`is_suspended`](Gpu::is_suspended)); and an
 /// [`Unavailable`] when its files could not be read or parsed. One reading
-/// failing leaves the others.
+/// failing leaves the others. On a card under runtime PM, readings that
+/// take its runtime-PM reference are held between reads, which are made
+/// only so often ([`read_every`](Gpu::read_every)), with their age
+/// ([`read_at`](Gpu::read_at)).
 #[derive(Debug, Clone)]
 pub struct Gpu {
     card: String,
@@ -102,6 +109,18 @@ pub struct Gpu {
     nodes: Vec<String>,
     busy_source: Option<BusySource>,
     paths: GpuPaths,
+    /// How often its reads that take a runtime-PM reference may be made.
+    pace: Pace,
+    /// Which of its driver's reads take one.
+    takes: Takes,
+    /// Whether its paced reads may be made in this sample.
+    due: bool,
+    /// Whether its own values were read in this sample.
+    device_read: bool,
+    /// Whether its driver gave a busy share of its own when last read.
+    device_busy: bool,
+    /// When its own values were last read.
+    read_at: Option<Instant>,
 }
 
 /// The driver whose cards are read through NVML.
@@ -380,7 +399,17 @@ impl Gpu {
             }
             _ => None,
         };
+        let takes = pace::takes(match &identity {
+            Ok(identity) => identity.driver.as_deref(),
+            Err(_) => None,
+        });
         Self {
+            pace: Pace::new(&device),
+            takes,
+            due: true,
+            device_read: false,
+            device_busy: false,
+            read_at: None,
             card,
             identity,
             name,
@@ -393,42 +422,6 @@ impl Gpu {
             nodes,
             busy_source: None,
         }
-    }
-
-    /// Reads the card now, `at`, unless it sleeps or cannot say whether it
-    /// does. Its hwmon chip's device is the card, so the chip is told the
-    /// card's state rather than reading it again. A card read through NVML
-    /// opens it, with `open`, the first time one is awake.
-    fn sample(&mut self, at: Instant, library: &mut LibraryState, open: Opener, buf: &mut String) {
-        self.suspended = sysfs::is_suspended(&self.paths.runtime_status, buf);
-        let awake = self.suspended == Ok(false);
-        self.readings = match (&mut self.library, awake) {
-            (_, false) => {
-                self.paths.sleep();
-                if let Some((card, why)) = &mut self.library {
-                    card.clear();
-                    *why = None;
-                }
-                Readings::default()
-            }
-            (None, true) => self.paths.read(at, buf),
-            (Some((card, why)), true) => {
-                let read = library.get(open).and_then(|library| card.read(library));
-                *why = read.as_ref().err().copied();
-                if why.is_some() {
-                    card.clear();
-                }
-                read.unwrap_or_else(Readings::all)
-            }
-        };
-        self.busy_source = matches!(self.readings.busy, Some(Ok(_))).then_some(BusySource::Device);
-        self.hwmon.sample_awake(self.suspended, buf);
-    }
-
-    /// Whether its busy share is to be taken from its clients: it is awake,
-    /// and its driver gave none of its own.
-    fn wants_clients(&self) -> bool {
-        self.suspended == Ok(false) && self.readings.busy.is_none() && self.library.is_none()
     }
 }
 
@@ -446,3 +439,7 @@ mod tests;
 #[cfg(test)]
 #[path = "drivers_tests.rs"]
 mod drivers_tests;
+
+#[cfg(test)]
+#[path = "pace_tests.rs"]
+mod pace_tests;

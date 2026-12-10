@@ -23,8 +23,19 @@ graphs fed by a made-up source until the probe is wired in.
 ### GPUs
 
 Every card in `/sys/class/drm` is listed, with its driver's name, whether or
-not the driver reports anything else. A card that is runtime-suspended is
-left asleep: reading it would wake it. What each driver gives:
+not the driver reports anything else.
+
+rinchmon never keeps a GPU awake. A runtime-suspended card is not read, since
+reading it would wake it, and shows as asleep. Many of a driver's values
+take a runtime-PM reference to read, which restarts the card's autosuspend
+timer; on a card under runtime PM (`power/control` is `auto`) they are read
+no more often than about one and a half autosuspend delays, while it is
+awake, and the card says how often. So a GPU that sleeps when idle, such as
+a laptop's discrete GPU, shows its values updating only while something
+else is using it. NVML is closed after each such read, and opened only while
+every `nvidia` card is awake.
+
+What each driver gives:
 
 - **amdgpu:** how busy (`gpu_busy_percent`) and VRAM (`mem_info_vram_*`)
   from the device's attributes; temperatures, power, power cap, fan and

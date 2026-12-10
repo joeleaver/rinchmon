@@ -1,7 +1,8 @@
 //! GPUs of other drivers in the window: an Intel iGPU whose busy share is
 //! taken from this user's processes, with its clock, beside a sleeping
 //! `nouveau` card; and an NVIDIA card on a system without NVML, whose values
-//! each say what they need.
+//! each say what they need; and a card under runtime PM, whose values are
+//! read only so often.
 
 mod support;
 
@@ -113,5 +114,37 @@ fn an_nvidia_gpu_without_nvml_says_it_needs_it() {
     assert_eq!(
         texts(&app, ".rinchmon-gpu-clock .rinchmon-meter-value"),
         ["–"]
+    );
+}
+
+#[test]
+fn a_gpu_under_runtime_pm_says_its_values_are_read_only_so_often() {
+    let machine = tempfile::tempdir().expect("a directory");
+    copy_tree(Path::new(DESKTOP), machine.path()).expect("the desktop");
+    let power = machine.path().join("sys/class/drm/card0/device/power");
+    std::fs::create_dir_all(&power).expect("a directory");
+    std::fs::write(power.join("control"), "auto\n").expect("a file");
+    std::fs::write(power.join("autosuspend_delay_ms"), "10000\n").expect("a file");
+    std::fs::write(power.join("runtime_status"), "active\n").expect("a file");
+    let app = mounted(machine.path(), 2);
+
+    let notes = texts(&app, "[data-area=gpu] .rinchmon-readout-note");
+    assert_eq!(notes[0], "busy, every 15 s", "{notes:?}");
+    assert_eq!(notes[1], "busy", "card1 is not under runtime PM");
+    let pace = texts(&app, ".rinchmon-gpu-pace");
+    assert!(
+        pace[0].starts_with("Updated every 15 s \u{b7} "),
+        "{pace:?}"
+    );
+    assert_eq!(
+        attributes(&app, ".rinchmon-gpu-pace", "style"),
+        [Some(String::new()), Some("display: none".to_owned())]
+    );
+    let about = attributes(&app, ".rinchmon-gpu-pace", "title");
+    assert!(
+        about[0]
+            .as_deref()
+            .is_some_and(|title| title.contains("every 15 s while the GPU is awake")),
+        "{about:?}"
     );
 }

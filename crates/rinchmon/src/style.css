@@ -89,6 +89,7 @@
   font-weight:var(--rinchmon-figure-weight);line-height:1;letter-spacing:var(--rinchmon-figure-tracking)}
 .rinchmon-unit{font-size:var(--rinch-font-size-md);color:var(--rinch-color-dimmed)}
 .rinchmon-readout-note{color:var(--rinch-color-dimmed);font-size:var(--rinch-font-size-xs);margin-left:6px}
+.rinchmon-gpu-pace{color:var(--rinch-color-dimmed);font-size:var(--rinch-font-size-xs);margin-top:6px}
 .rinchmon-graph{display:block;width:100%;height:var(--rinchmon-graph-height)}
 .rinchmon-legend{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 14px}
 .rinchmon-legend-item{display:flex;align-items:center;gap:6px;white-space:nowrap}

@@ -11,18 +11,7 @@
 //! the figure is a lower bound, and is reported as
 //! [`BusySource::Clients`](super::BusySource::Clients).
 //!
-//! The keys read, as the document names them:
-//!
-//! - `drm-client-id`: one number per open DRM file. Several descriptors (a
-//!   `dup`, a child after `fork`) can share one; each is counted once.
-//! - `drm-engine-<class>: <ns> ns`: busy time on the engines of `class`
-//!   (i915: `render`, `copy`, `video`, `video-enhance`).
-//! - `drm-cycles-<class>` and `drm-total-cycles-<class>`: busy cycles, out
-//!   of the GPU's cycles in the same time (xe: `rcs`, `bcs`, `vcs`, `vecs`,
-//!   `ccs`). Cycles are used only with their total: a driver may write
-//!   busy cycles alone, beside the time (msm, panfrost), and those cannot
-//!   be set against wall time, so the time is used then.
-//! - `drm-engine-capacity-<class>`: how many engines of the class there
+//! The keys read are described in `gpu/fdinfo.rs`.
 //!   are, 1 when it is not written.
 //!
 //! A card's busy share is its busiest class's: the sum over its clients of
@@ -38,158 +27,12 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use super::fdinfo::{Usage, parse_fdinfo, share};
 use crate::process::listing::Lister;
 use crate::source::Source;
 
 /// How often every process's descriptors are looked through for DRM files.
 pub(crate) const SCAN_EVERY: Duration = Duration::from_secs(10);
-
-/// What one client's `fdinfo` says of one class of engines.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Engine {
-    /// The class, as the driver names it (`render`, `rcs`).
-    pub(crate) class: String,
-    /// The engines of the class.
-    pub(crate) capacity: u32,
-    /// Busy time in nanoseconds (`drm-engine-`).
-    pub(crate) time: Option<u64>,
-    /// Busy cycles (`drm-cycles-`).
-    pub(crate) cycles: Option<u64>,
-    /// The GPU's cycles in the same time (`drm-total-cycles-`).
-    pub(crate) total: Option<u64>,
-    /// Whether the last read wrote its busy time or cycles.
-    seen: bool,
-}
-
-/// What one client's `fdinfo` says: its id and its engines. Kept between
-/// reads, so a steady read allocates nothing.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Usage {
-    /// `drm-client-id`, when written.
-    pub(crate) client_id: Option<u64>,
-    pub(crate) engines: Vec<Engine>,
-}
-
-impl Usage {
-    /// The engine of `class`, added if it is new.
-    fn engine(&mut self, class: &str) -> &mut Engine {
-        let at = if let Some(at) = self.engines.iter().position(|e| e.class == class) {
-            at
-        } else {
-            self.engines.push(Engine {
-                class: class.to_owned(),
-                capacity: 1,
-                time: None,
-                cycles: None,
-                total: None,
-                seen: false,
-            });
-            self.engines.len() - 1
-        };
-        &mut self.engines[at]
-    }
-}
-
-/// The number a `fdinfo` value starts with (`12345 ns`, `\t4`).
-fn number(value: &str) -> Option<u64> {
-    value.split_whitespace().next()?.parse().ok()
-}
-
-/// A usage key of `fdinfo`, and the class it names.
-enum Key<'a> {
-    ClientId,
-    Capacity(&'a str),
-    TotalCycles(&'a str),
-    /// `drm-engine-<class>`, in nanoseconds.
-    Time(&'a str),
-    /// `drm-cycles-<class>`.
-    Cycles(&'a str),
-}
-
-impl<'a> Key<'a> {
-    fn parse(key: &'a str) -> Option<Self> {
-        if key == "drm-client-id" {
-            return Some(Self::ClientId);
-        }
-        // The capacity key is tried before `drm-engine-`, which it starts
-        // with.
-        if let Some(class) = key.strip_prefix("drm-engine-capacity-") {
-            return Some(Self::Capacity(class));
-        }
-        if let Some(class) = key.strip_prefix("drm-total-cycles-") {
-            return Some(Self::TotalCycles(class));
-        }
-        if let Some(class) = key.strip_prefix("drm-cycles-") {
-            return Some(Self::Cycles(class));
-        }
-        key.strip_prefix("drm-engine-").map(Self::Time)
-    }
-}
-
-/// Reads a client's `fdinfo` text into `usage`, replacing what it held:
-/// classes no longer written are dropped. Lines that are not usage keys,
-/// or whose value is not a number, are skipped: a driver may write keys of
-/// its own.
-pub(crate) fn parse_fdinfo(text: &str, usage: &mut Usage) {
-    usage.client_id = None;
-    for engine in &mut usage.engines {
-        engine.seen = false;
-        engine.capacity = 1;
-        engine.time = None;
-        engine.cycles = None;
-        engine.total = None;
-    }
-    for line in text.lines() {
-        let Some((key, value)) = line.split_once(':') else {
-            continue;
-        };
-        let (Some(key), Some(value)) = (Key::parse(key), number(value)) else {
-            continue;
-        };
-        match key {
-            Key::ClientId => usage.client_id = Some(value),
-            Key::Capacity(class) => {
-                if let Ok(capacity) = u32::try_from(value) {
-                    usage.engine(class).capacity = capacity.max(1);
-                }
-            }
-            Key::TotalCycles(class) => usage.engine(class).total = Some(value),
-            Key::Time(class) => {
-                let engine = usage.engine(class);
-                engine.time = Some(value);
-                engine.seen = true;
-            }
-            Key::Cycles(class) => {
-                let engine = usage.engine(class);
-                engine.cycles = Some(value);
-                engine.seen = true;
-            }
-        }
-    }
-    usage.engines.retain(|engine| engine.seen);
-}
-
-/// The share of one class's engines a client kept busy between two reads:
-/// `before` at `then` and `now` at `at`. Busy cycles over the GPU's cycles
-/// when both reads have both, as `drm-usage-stats.rst` says; otherwise busy
-/// time over wall time. `None` when there is no share to take: neither is
-/// in both reads, a counter went back, or no time passed.
-fn share(before: &Engine, then: Instant, now: &Engine, at: Instant) -> Option<f64> {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a share needs no exact integers"
-    )]
-    let ratio = |busy: u64, of: u64| busy as f64 / of as f64;
-    if let (Some(c0), Some(t0), Some(c1), Some(t1)) =
-        (before.cycles, before.total, now.cycles, now.total)
-    {
-        let total = t1.checked_sub(t0).filter(|total| *total > 0)?;
-        return Some(ratio(c1.checked_sub(c0)?, total));
-    }
-    let busy = now.time?.checked_sub(before.time?)?;
-    let nanos = u64::try_from(at.checked_duration_since(then)?.as_nanos()).ok()?;
-    (nanos > 0).then(|| ratio(busy, nanos))
-}
 
 /// One open DRM file, and its last two reads.
 #[derive(Debug)]
@@ -274,18 +117,53 @@ pub(crate) struct Clients {
     cards: Vec<Card>,
 }
 
+/// What a sample does with one card's clients.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Want {
+    /// Leave them alone and forget their reads: the card is asleep, or
+    /// gives its own busy share.
+    Skip,
+    /// Leave them alone and keep their last reads: a read is not due yet
+    /// (reading them takes the card's runtime-PM reference, see
+    /// `gpu/pace.rs`). The next read's share spans the time since.
+    Hold,
+    /// Read them.
+    Read,
+}
+
+/// How long a card whose clients wrote no usage at a scan is left before
+/// its clients are looked for and read again. A driver that writes none
+/// (nouveau) costs a scan only this often; one whose clients start to
+/// write some (panthor once profiling is switched on, a card's first
+/// client) is found within it.
+pub(crate) const SILENT_FOR: Duration = Duration::from_secs(60);
+
 /// What is known of one card's clients.
 #[derive(Debug, Clone, Copy, Default)]
 struct Card {
-    /// Whether its driver writes engine usage: `Some(true)` once a client
-    /// has written some, `Some(false)` once a client has been read with
-    /// none while none ever has. A driver that keeps usage writes it for
-    /// every client, so the first read decides; a silent card's clients
-    /// are not looked for or read again until the cards are found again.
-    writes: Option<bool>,
-    /// Whether a share was taken in this sample: one of its clients had
-    /// two reads to take it between.
+    /// Whether one of its clients has ever written engine usage, which
+    /// says its driver writes it.
+    writes: bool,
+    /// Until when its clients are left alone, when none wrote usage at
+    /// the last scan and none ever has.
+    silent_until: Option<Instant>,
+    /// Whether a share was taken in its last sample read: one of its
+    /// clients had two reads to take it between.
     paired: bool,
+    /// What this sample does with its clients.
+    now: Now,
+}
+
+/// What a sample does with one card's clients.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Now {
+    /// Leaves them alone.
+    #[default]
+    Unread,
+    /// Reads them; none has written usage yet.
+    Reading,
+    /// Reads them; one has written usage.
+    Wrote,
 }
 
 impl Clients {
@@ -315,49 +193,60 @@ impl Clients {
         self.cards.resize(cards, Card::default());
     }
 
-    /// Reads the clients of the cards `wanted` says to, `at`, looking
+    /// Reads the clients of the cards whose `wants` say to, `at`, looking
     /// through every process's descriptors first when a scan is due.
     /// `card_of` names the card of a DRM device node (`renderD128`,
-    /// `card0`). A card that is not wanted (asleep, or reporting its own
-    /// busy share) has its clients left alone: reading them can wake it.
-    /// So has a card whose driver writes no usage.
+    /// `card0`). A card that is not read has its clients left alone:
+    /// reading them can wake it, or keep it awake. So has a card whose
+    /// clients wrote no usage at the last scan, for [`SILENT_FOR`].
     pub(crate) fn sample(
         &mut self,
         at: Instant,
-        wanted: &[bool],
+        wants: &[Want],
         card_of: impl Fn(&str) -> Option<usize>,
     ) {
-        let cards = &self.cards;
-        let reads = |card: usize| {
-            wanted.get(card).copied().unwrap_or(false)
-                && cards.get(card).is_some_and(|c| c.writes != Some(false))
-        };
-        if !(0..wanted.len()).any(reads) {
-            // No card's clients are to be read: none are looked for.
+        let mut any = false;
+        for (index, card) in self.cards.iter_mut().enumerate() {
+            let want = wants.get(index).copied().unwrap_or(Want::Skip);
+            let silent = card.silent_until.is_some_and(|until| at < until);
+            card.now = if want == Want::Read && !silent {
+                Now::Reading
+            } else {
+                Now::Unread
+            };
+            any |= card.now != Now::Unread;
+        }
+        if !any {
+            // No card's clients are read: none are looked for.
             for client in &mut self.files {
-                client.forget();
+                if wants.get(client.card).copied().unwrap_or(Want::Skip) == Want::Skip {
+                    client.forget();
+                }
             }
             return;
         }
-        if self.next_scan.is_none_or(|due| at >= due) {
+        let scanned = self.next_scan.is_none_or(|due| at >= due);
+        if scanned {
             self.scan(&card_of);
             self.next_scan = Some(at + SCAN_EVERY);
         }
         self.counted.clear();
         for (shares, card) in self.shares.iter_mut().zip(&mut self.cards) {
-            card.paired = false;
-            for class in shares.iter_mut() {
-                class.share = 0.0;
+            if card.now != Now::Unread {
+                card.paired = false;
+                for class in shares.iter_mut() {
+                    class.share = 0.0;
+                }
             }
         }
         let mut index = 0;
         while index < self.files.len() {
             let client = &mut self.files[index];
             let card = client.card;
-            let read = wanted.get(card).copied().unwrap_or(false)
-                && self.cards[card].writes != Some(false);
-            if !read {
-                client.forget();
+            if self.cards[card].now == Now::Unread {
+                if wants.get(card).copied().unwrap_or(Want::Skip) == Want::Skip {
+                    client.forget();
+                }
                 index += 1;
                 continue;
             }
@@ -370,9 +259,7 @@ impl Clients {
             let (now, pair) = client.last_two();
             let state = &mut self.cards[card];
             if !now.engines.is_empty() {
-                state.writes = Some(true);
-            } else if state.writes.is_none() {
-                state.writes = Some(false);
+                state.now = Now::Wrote;
             }
             add_classes(&mut self.shares[card], now);
             let id = now.client_id;
@@ -380,8 +267,8 @@ impl Clients {
             // A descriptor reused for another client is a new client.
             if let (Some((then, before, at)), false) = (pair, counted)
                 && before.client_id == id
+                && add_shares(&mut self.shares[card], before, then, now, at)
             {
-                add_shares(&mut self.shares[card], before, then, now, at);
                 state.paired = true;
                 // Counted once it gave a share: a twin descriptor with no
                 // earlier read does not hide one that has one.
@@ -391,16 +278,26 @@ impl Clients {
             }
             index += 1;
         }
+        for card in &mut self.cards {
+            if card.now == Now::Unread {
+                continue;
+            }
+            card.writes |= card.now == Now::Wrote;
+            // Silent only from a whole scan's reads: some clients of a
+            // driver that writes usage may write none (amdgpu leaves out
+            // engines a client never used).
+            card.silent_until = (scanned && !card.writes).then(|| at + SILENT_FOR);
+        }
     }
 
     /// The busy share of card `card` from its clients' last two reads: its
     /// busiest class's, from 0 to 1. `None` until its driver is known to
     /// write usage keys, since one that writes none says nothing of how
-    /// busy it is, and in a sample with no two reads to take a share
-    /// between (the first, or the first after it woke).
+    /// busy it is, and when its last sample read had no two reads to take
+    /// a share between (the first, or the first after it woke).
     pub(crate) fn busy(&self, card: usize) -> Option<f32> {
         let state = self.cards.get(card)?;
-        if state.writes != Some(true) || !state.paired {
+        if !state.writes || !state.paired {
             return None;
         }
         let busiest = self.shares[card]
@@ -486,8 +383,15 @@ fn add_classes(into: &mut Vec<ClassShare>, usage: &Usage) {
 }
 
 /// Adds one client's shares between two reads to its card's, whose
-/// classes [`add_classes`] has made.
-fn add_shares(into: &mut [ClassShare], before: &Usage, then: Instant, now: &Usage, at: Instant) {
+/// classes [`add_classes`] has made. Whether there was a share to add.
+fn add_shares(
+    into: &mut [ClassShare],
+    before: &Usage,
+    then: Instant,
+    now: &Usage,
+    at: Instant,
+) -> bool {
+    let mut added = false;
     for engine in &now.engines {
         let Some(earlier) = before.engines.iter().find(|e| e.class == engine.class) else {
             continue;
@@ -498,8 +402,10 @@ fn add_shares(into: &mut [ClassShare], before: &Usage, then: Instant, now: &Usag
         if let Some(class) = into.iter_mut().find(|c| c.class == engine.class) {
             class.share += share;
             class.capacity = engine.capacity;
+            added = true;
         }
     }
+    added
 }
 
 #[cfg(test)]

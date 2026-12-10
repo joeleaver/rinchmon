@@ -13,6 +13,7 @@
 //! [`Source`]: crate::Source
 
 use std::fmt;
+use std::time::{Duration, Instant};
 
 use nvml_wrapper::enum_wrappers::device::{Clock, TemperatureSensor, TemperatureThreshold};
 use nvml_wrapper::error::NvmlError;
@@ -162,40 +163,67 @@ impl Library for Nvml {
     }
 }
 
-/// Whether a library was opened, for the cards that need it.
+/// How long a library that loaded but could not start is left before it
+/// is tried again.
+pub(crate) const RETRY_AFTER: Duration = Duration::from_secs(10);
+
+/// Whether a library is open, for the cards that need it.
+///
+/// It is opened only for a read, while every card it serves is awake (NVML
+/// attaches every GPU it finds, which would wake a sleeping one), and
+/// closed again ([`close`](Self::close)) as soon as one of them may sleep:
+/// the reader keeps it open only while none of them is under runtime PM.
+/// A library that is not installed is not looked for again; one that
+/// loaded but failed to start is tried again after [`RETRY_AFTER`].
 #[derive(Debug, Default)]
 pub(crate) enum LibraryState {
-    /// Not tried yet: no card bound to `nvidia` has been awake.
+    /// Not open.
     #[default]
-    Unopened,
-    /// Opened.
+    Closed,
+    /// Open.
     Open(Box<dyn Library>),
-    /// Could not be opened; tried again on the next rescan.
-    Failed(Unavailable),
+    /// Not installed, for the rest of the session.
+    Missing,
+    /// Loaded, but could not start, at the time given.
+    Failed(Unavailable, Instant),
 }
 
 impl LibraryState {
-    /// The library, opened with `open` if it has not been tried, or why
-    /// there is none.
-    pub(crate) fn get(&mut self, open: Opener) -> Result<&dyn Library, Unavailable> {
-        if matches!(self, Self::Unopened) {
+    /// The library, opened `at` with `open` if it is closed, or why there
+    /// is none.
+    pub(crate) fn get(&mut self, at: Instant, open: Opener) -> Result<&dyn Library, Unavailable> {
+        let retry = match self {
+            Self::Closed => true,
+            Self::Failed(_, when) => at
+                .checked_duration_since(*when)
+                .is_none_or(|since| since >= RETRY_AFTER),
+            Self::Open(_) | Self::Missing => false,
+        };
+        if retry {
             *self = match open() {
                 Ok(library) => Self::Open(library),
-                Err(reason) => Self::Failed(reason),
+                Err(Unavailable::NoLibrary(_)) => Self::Missing,
+                Err(reason) => Self::Failed(reason, at),
             };
         }
         match self {
             Self::Open(library) => Ok(&**library),
-            Self::Failed(reason) => Err(*reason),
-            Self::Unopened => Err(Unavailable::NoLibrary(NVML)),
+            Self::Failed(reason, _) => Err(*reason),
+            Self::Missing | Self::Closed => Err(Unavailable::NoLibrary(NVML)),
         }
     }
 
-    /// Forgets a failure to open, so the next card awake tries again.
-    pub(crate) fn retry(&mut self) {
-        if matches!(self, Self::Failed(_)) {
-            *self = Self::Unopened;
+    /// Closes the library if it is open (`nvmlShutdown`, when NVML's is
+    /// dropped), so that it holds no GPU.
+    pub(crate) fn close(&mut self) {
+        if matches!(self, Self::Open(_)) {
+            *self = Self::Closed;
         }
+    }
+
+    /// Whether it is open.
+    pub(crate) fn is_open(&self) -> bool {
+        matches!(self, Self::Open(_))
     }
 }
 
@@ -243,6 +271,12 @@ impl LibraryCard {
     /// Forgets what was read: the card is asleep, or there is no library.
     pub(crate) fn clear(&mut self) {
         self.temperature.raw = None;
+    }
+
+    /// Forgets the library's index of it: the library was closed, and the
+    /// next one opened may number the GPUs differently.
+    pub(crate) fn closed(&mut self) {
+        self.index = None;
     }
 
     /// Reads the card through `library`. The card must be awake: NVML wakes

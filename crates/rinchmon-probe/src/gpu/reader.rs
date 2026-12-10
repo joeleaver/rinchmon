@@ -5,10 +5,10 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use super::clients::Clients;
+use super::clients::{Clients, Want};
 use super::name::PciIds;
 use super::nvml::{self, LibraryState, Opener};
-use super::{BusySource, Gpu, is_card};
+use super::{Gpu, is_card};
 use crate::error::{ProbeError, Unavailable};
 use crate::source::Source;
 use crate::sysfs;
@@ -35,8 +35,8 @@ pub struct GpuReader {
     /// The cards' DRM clients, for the busy share of a card whose driver
     /// gives none.
     clients: Clients,
-    /// Which cards' clients to read in this sample.
-    wanted: Vec<bool>,
+    /// What this sample does with each card's clients.
+    wants: Vec<Want>,
 }
 
 /// The opener for a source that is not the live system: there is no
@@ -73,7 +73,7 @@ impl GpuReader {
             library: LibraryState::default(),
             open,
             clients: Clients::new(source),
-            wanted: Vec::new(),
+            wants: Vec::new(),
         }
     }
 
@@ -88,7 +88,6 @@ impl GpuReader {
     /// listed.
     pub fn rescan(&mut self) -> Result<(), ProbeError> {
         self.gpus.clear();
-        self.library.retry();
         let mut pci_ids = PciIds::new(&self.source);
         for name in sysfs::list_dir(&self.dir)? {
             if is_card(&name) {
@@ -102,8 +101,15 @@ impl GpuReader {
     }
 
     /// Reads every card now, `at`, in the order of their numbers. Power
-    /// taken from an energy counter is the power over the time since the
-    /// last sample.
+    /// taken from an energy counter is the power over the time since it
+    /// was last read.
+    ///
+    /// Nothing is read that would keep a card awake (`gpu/pace.rs`): a
+    /// card under runtime PM has its values held between reads made no
+    /// more often than its autosuspend delay allows
+    /// ([`Gpu::read_every`]), and NVML is open only while every card bound
+    /// to `nvidia` is awake, and kept open after a read only while none of
+    /// them can runtime suspend.
     ///
     /// # Errors
     ///
@@ -114,22 +120,40 @@ impl GpuReader {
         if !self.scanned {
             self.rescan()?;
         }
-        self.wanted.clear();
         for gpu in &mut self.gpus {
-            gpu.sample(at, &mut self.library, self.open, &mut self.buf);
-            self.wanted.push(gpu.wants_clients());
+            gpu.check(at, &mut self.buf);
+        }
+        let served = || self.gpus.iter().filter(|gpu| gpu.has_library());
+        let may_open = served().all(Gpu::is_awake);
+        let may_hold = served().all(Gpu::may_hold_library);
+        self.wants.clear();
+        for gpu in &mut self.gpus {
+            gpu.read(at, &mut self.library, self.open, may_open, &mut self.buf);
+            self.wants.push(gpu.clients_want());
+        }
+        if !may_hold && self.library.is_open() {
+            self.library.close();
+            for gpu in &mut self.gpus {
+                gpu.library_closed();
+            }
         }
         let gpus = &self.gpus;
-        self.clients.sample(at, &self.wanted, |node| {
+        self.clients.sample(at, &self.wants, |node| {
             gpus.iter()
                 .position(|gpu| gpu.nodes.iter().any(|n| n == node))
         });
         for (index, gpu) in self.gpus.iter_mut().enumerate() {
-            if self.wanted[index] {
-                gpu.readings.busy = self.clients.busy(index).map(Ok);
-                gpu.busy_source = gpu.readings.busy.is_some().then_some(BusySource::Clients);
+            if self.wants[index] == Want::Read {
+                gpu.set_client_busy(self.clients.busy(index));
             }
+            gpu.finish(at, self.wants[index]);
         }
         Ok(&self.gpus)
+    }
+
+    /// Whether its library is open.
+    #[cfg(test)]
+    pub(super) fn library_is_open(&self) -> bool {
+        self.library.is_open()
     }
 }

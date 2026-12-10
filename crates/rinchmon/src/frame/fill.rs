@@ -1,5 +1,7 @@
 //! How each collector's reading fills its part of a [`Frame`](super::Frame).
 
+use std::time::{Duration, Instant};
+
 use rinchmon_probe::Unavailable;
 use rinchmon_probe::disk::{Disk, DiskKind, DiskRates};
 use rinchmon_probe::gpu::{BusySource, Gpu};
@@ -200,8 +202,8 @@ fn temperatures(into: &mut Vec<Labelled>, sensors: &[Sensor]) -> bool {
     })
 }
 
-/// Each GPU.
-pub(super) fn gpus(into: &mut Items<GpuValues>, gpus: Result<&[Gpu], Unavailable>) {
+/// Each GPU, from a sample `taken` then.
+pub(super) fn gpus(into: &mut Items<GpuValues>, gpus: Result<&[Gpu], Unavailable>, taken: Instant) {
     into.fill(
         gpus.map(<[Gpu]>::iter),
         |gpu, item: &mut Item<GpuValues>| {
@@ -218,6 +220,13 @@ pub(super) fn gpus(into: &mut Items<GpuValues>, gpus: Result<&[Gpu], Unavailable
                 None => Err(None),
             };
             values.asleep = gpu.is_suspended() == Ok(true);
+            values.read_every = gpu.read_every().map(seconds);
+            values.busy_read_every = gpu.busy_read_every().map(seconds);
+            values.age = gpu
+                .read_at()
+                .and_then(|at| taken.checked_duration_since(at))
+                .filter(|age| !age.is_zero())
+                .map(seconds);
             values.power_limit = optional(gpu.power_limit());
             let mut changed = match gpu.sensors() {
                 Ok(sensors) => {
@@ -301,4 +310,10 @@ pub(super) fn chips(
         changed |= set_joined(&mut item.head.name, chip.disks().unwrap_or_default());
         changed | set_str(&mut item.head.label, name)
     });
+}
+
+/// A duration in whole seconds, rounded to the nearest.
+fn seconds(duration: Duration) -> u32 {
+    let rounded = duration + Duration::from_millis(500);
+    u32::try_from(rounded.as_secs()).unwrap_or(u32::MAX)
 }

@@ -177,23 +177,67 @@ thread_local! {
     static OPENED: Cell<u32> = const { Cell::new(0) };
 }
 
-fn fails_to_open() -> Result<Box<dyn Library>, Unavailable> {
+fn not_installed() -> Result<Box<dyn Library>, Unavailable> {
     OPENED.set(OPENED.get() + 1);
     Err(Unavailable::NoLibrary(NVML))
 }
 
+fn fails_to_start() -> Result<Box<dyn Library>, Unavailable> {
+    OPENED.set(OPENED.get() + 1);
+    Err(Unavailable::Unreadable(ErrorKind::Other))
+}
+
+#[expect(clippy::unnecessary_wraps, reason = "an `Opener`'s signature")]
+fn opens() -> Result<Box<dyn Library>, Unavailable> {
+    OPENED.set(OPENED.get() + 1);
+    Ok(Box::new(Fake::default()))
+}
+
 #[test]
-fn a_library_that_failed_to_open_is_tried_again_only_after_a_retry() {
+fn a_library_that_is_not_installed_is_not_looked_for_again() {
     OPENED.set(0);
     let mut state = LibraryState::default();
+    let at = Instant::now();
     assert_eq!(
-        state.get(fails_to_open).err(),
+        state.get(at, not_installed).err(),
         Some(Unavailable::NoLibrary(NVML))
     );
-    assert!(state.get(fails_to_open).is_err());
+    state.close();
+    let later = at + RETRY_AFTER * 100;
+    assert_eq!(
+        state.get(later, not_installed).err(),
+        Some(Unavailable::NoLibrary(NVML))
+    );
     assert_eq!(OPENED.get(), 1);
-    state.retry();
-    assert!(state.get(fails_to_open).is_err());
+}
+
+#[test]
+fn a_library_that_failed_to_start_is_tried_again_after_a_while() {
+    OPENED.set(0);
+    let mut state = LibraryState::default();
+    let at = Instant::now();
+    let failed = Some(Unavailable::Unreadable(ErrorKind::Other));
+    assert_eq!(state.get(at, fails_to_start).err(), failed, "its own error");
+    assert_eq!(
+        state.get(at + Duration::from_secs(1), fails_to_start).err(),
+        failed
+    );
+    assert_eq!(OPENED.get(), 1);
+    assert_eq!(state.get(at + RETRY_AFTER, fails_to_start).err(), failed);
+    assert_eq!(OPENED.get(), 2);
+}
+
+#[test]
+fn a_closed_library_is_opened_again_for_the_next_read() {
+    OPENED.set(0);
+    let mut state = LibraryState::default();
+    let at = Instant::now();
+    assert!(state.get(at, opens).is_ok());
+    assert!(state.get(at, opens).is_ok());
+    assert_eq!(OPENED.get(), 1, "kept while open");
+    state.close();
+    assert!(!state.is_open());
+    assert!(state.get(at, opens).is_ok());
     assert_eq!(OPENED.get(), 2);
 }
 
