@@ -41,14 +41,14 @@ static GLOBAL: heap::Counting = heap::Counting;
 
 /// The most live heap the window may hold, in bytes.
 ///
-/// Proposed from the measurements of 2026-12-10 (UI v1, 961c142): the
-/// heap's high-water mark in this test is 16.4 MiB in a release build and
-/// 17.5 MiB in a debug one, up to 18.4 MiB over longer runs, and heaptrack
-/// found 17.4 MB live in the running app, of which rinch's frame-sized
-/// buffers (the pixmap and a pool of clip masks) are 8.75 MB and its theme
-/// stylesheets 1.6 MB. The owner sets the budget; until then this is the
-/// proposal.
-const HEAP_BUDGET: usize = 20 << 20;
+/// Set by the owner on 2026-12-10. The heap's high-water mark in this test
+/// is 16.4 MiB in a release build and 17.5 MiB in a debug one, and reached
+/// 18.6 MiB on a loaded machine; heaptrack found 17.4 MB live in the
+/// running app, of which rinch's frame-sized buffers (the pixmap and a pool
+/// of clip masks) are 8.75 MB and its theme stylesheets 1.6 MB. 24 MiB
+/// leaves room for the features planned next while still catching a leak
+/// or a buffer that grows past what the window needs.
+const HEAP_BUDGET: usize = 24 << 20;
 
 /// Rounds before measuring: the window's caches and buffers reach their
 /// steady size.
