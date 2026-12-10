@@ -60,6 +60,30 @@ impl SensorKind {
     }
 }
 
+/// Which of the driver's limits a sensor's [`SensorLimit`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LimitKind {
+    /// Its critical limit (`temp1_crit`): where the hardware protects
+    /// itself, by throttling or shutting down.
+    Critical,
+    /// Its maximum (`temp1_max`, `fan1_max`), used when the driver gives no
+    /// critical limit: for a temperature, the drive's or module's warning
+    /// threshold; for a fan, its top speed.
+    Max,
+}
+
+/// A limit the driver reports for a sensor, in the same units as its
+/// reading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SensorLimit {
+    /// Which limit it is.
+    pub kind: LimitKind,
+    /// The limit in the kernel's units, or why its file could not be read
+    /// or parsed. `None` until the chip has been awake for a sample: limits
+    /// are read once, without waking a sleeping device.
+    pub raw: Option<Result<i64, Unavailable>>,
+}
+
 /// One sensor input of a chip.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sensor {
@@ -78,6 +102,12 @@ pub struct Sensor {
     /// whether it was, and was left alone (see [`HwmonChip::is_suspended`],
     /// or for a GPU's sensors [`Gpu::is_suspended`](crate::gpu::Gpu::is_suspended)).
     pub raw: Option<Result<i64, Unavailable>>,
+    /// The sensor's own limit: its critical limit (`_crit`), or else its
+    /// maximum (`_max`), when the critical limit is missing or unset.
+    /// `None` when the driver reports neither, or only temperature limits
+    /// the device leaves unset (an NVM Express drive's 65 261.85 °C, or a
+    /// Super I/O chip's 0 °C): nothing is guessed in its place.
+    pub limit: Option<SensorLimit>,
 }
 
 impl Sensor {
@@ -91,6 +121,21 @@ impl Sensor {
             reason = "sensor readings are far below f64's 2^53 exact range"
         )]
         let value = self
+            .raw
+            .map(|raw| raw.map(|raw| raw as f64 / self.kind.units_per_value()));
+        value
+    }
+
+    /// Its [`limit`](Self::limit) in the unit its reading is in. `None`
+    /// when it has none, or the limit has not been read yet.
+    #[must_use]
+    pub fn limit_value(&self) -> Option<Result<f64, Unavailable>> {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "sensor limits are far below f64's 2^53 exact range"
+        )]
+        let value = self
+            .limit?
             .raw
             .map(|raw| raw.map(|raw| raw as f64 / self.kind.units_per_value()));
         value

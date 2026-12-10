@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 
 use crate::error::ProbeError;
 
-/// A filesystem root that holds `proc/` and `sys/`.
+/// A filesystem root that holds `proc/` and `sys/`, and the system data
+/// the probe reads under `usr/share/` (the PCI ID database).
 ///
 /// The live system is [`Source::live`], rooted at `/`. Tests root one at a
 /// directory of captured files with [`Source::at`], so every collector is
@@ -42,6 +43,12 @@ impl Source {
     #[must_use]
     pub fn sys_path(&self, relative: impl AsRef<Path>) -> PathBuf {
         self.root.join("sys").join(relative)
+    }
+
+    /// The path of `relative` under `usr/share/`.
+    #[must_use]
+    pub fn share_path(&self, relative: impl AsRef<Path>) -> PathBuf {
+        self.root.join("usr/share").join(relative)
     }
 
     /// The path under the root of `absolute`, a path on the host such as a
@@ -120,6 +127,10 @@ mod tests {
         assert_eq!(
             source.sys_path("class/drm"),
             Path::new("/fixture/sys/class/drm")
+        );
+        assert_eq!(
+            source.share_path("hwdata/pci.ids"),
+            Path::new("/fixture/usr/share/hwdata/pci.ids")
         );
         assert_eq!(
             source.host_path("/home/user/src"),
