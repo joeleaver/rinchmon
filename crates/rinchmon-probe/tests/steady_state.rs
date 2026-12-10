@@ -69,6 +69,7 @@ fn a_second_sample_of_every_reader_allocates_nothing() {
 
     sample_all();
     let before = ALLOCATIONS.load(Ordering::Relaxed);
+    assert!(before > 0, "the counting allocator is installed and counts");
     sample_all();
     let during = ALLOCATIONS.load(Ordering::Relaxed) - before;
     assert_eq!(during, 0, "a steady sample allocated {during} times");
