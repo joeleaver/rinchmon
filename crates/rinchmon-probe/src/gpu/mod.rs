@@ -115,6 +115,10 @@ pub struct Gpu {
     takes: Takes,
     /// Whether its paced reads may be made in this sample.
     due: bool,
+    /// For a card read through NVML, how often the library is opened when
+    /// it cannot be held open: opening it attaches every card it serves,
+    /// so it waits for the slowest of their paces.
+    library_every: Option<std::time::Duration>,
     /// Whether its own values were read in this sample.
     device_read: bool,
     /// Whether its driver gave a busy share of its own when last read.
@@ -407,6 +411,7 @@ impl Gpu {
             pace: Pace::new(&device),
             takes,
             due: true,
+            library_every: None,
             device_read: false,
             device_busy: false,
             read_at: None,

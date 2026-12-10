@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use super::nvml::Library;
 use super::nvml::tests::full;
 use super::*;
+use crate::Source;
 use crate::test_support::{copy_fixture, write};
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -213,4 +214,107 @@ fn nvml_is_not_opened_when_a_card_fell_asleep_since_the_check() {
     );
     reader.sample(at + SECOND).unwrap();
     assert_eq!(OPENED.get(), 1);
+}
+
+/// A second NVIDIA card in the fixture in `dir`, `card1`, under runtime PM
+/// as `control` with an autosuspend delay of `delay_ms`.
+fn second_nvidia_card(dir: &tempfile::TempDir, control: &str, delay_ms: &str) {
+    let device = "sys/class/drm/card1/device";
+    write(
+        dir,
+        &format!("{device}/uevent"),
+        "DRIVER=nvidia\nPCI_CLASS=30000\nPCI_ID=10DE:2684\nPCI_SUBSYS_ID=10DE:167C\n\
+         PCI_SLOT_NAME=0000:02:00.0\n",
+    );
+    write(dir, &format!("{device}/power/control"), control);
+    write(
+        dir,
+        &format!("{device}/power/autosuspend_delay_ms"),
+        delay_ms,
+    );
+    write(dir, &format!("{device}/power/runtime_status"), "active\n");
+}
+
+/// How many times NVML is opened over the first 31 s of a reader of
+/// `source` sampled every second, and the cards' `read_every` after.
+fn opens_over_31_s(source: &Source) -> (u32, Vec<Option<Duration>>) {
+    OPENED.set(0);
+    let mut reader = GpuReader::with_opener(source, counts_opens);
+    let start = Instant::now();
+    let mut every = Vec::new();
+    for second in 0..31_u32 {
+        let gpus = reader.sample(start + SECOND * second).unwrap();
+        every = gpus.iter().map(Gpu::read_every).collect();
+        assert!(!reader.library_is_open(), "closed after each read");
+    }
+    (OPENED.get(), every)
+}
+
+#[test]
+fn nvml_waits_for_a_card_under_runtime_pm_beside_one_that_is_not() {
+    // Opening NVML attaches both cards: the one kept on is read only when
+    // the other may be.
+    let (dir, source) = copy_fixture("doc-nvidia-desktop");
+    under_runtime_pm(&dir, "card0", "on\n");
+    second_nvidia_card(&dir, "auto\n", "10000\n");
+    let (opened, every) = opens_over_31_s(&source);
+    assert_eq!(opened, 3, "at 0, 15 and 30 s");
+    let window = Some(Duration::from_secs(15));
+    assert_eq!(every, [window, window]);
+}
+
+#[test]
+fn nvml_waits_for_the_slowest_pace_of_the_cards_it_serves() {
+    // A 4 s delay alone would open it every 6 s, which would keep the card
+    // with a 10 s delay from ever sleeping.
+    let (dir, source) = copy_fixture("doc-nvidia-desktop");
+    under_runtime_pm(&dir, "card0", "auto\n");
+    write(
+        &dir,
+        "sys/class/drm/card0/device/power/autosuspend_delay_ms",
+        "4000\n",
+    );
+    second_nvidia_card(&dir, "auto\n", "10000\n");
+    let (opened, _) = opens_over_31_s(&source);
+    assert_eq!(opened, 3, "at 0, 15 and 30 s");
+}
+
+#[test]
+fn nvml_is_not_held_open_on_a_card_that_suspends_with_no_delay() {
+    // No autosuspend delay: the card suspends as soon as it is idle, so it
+    // is read every sample, but NVML is closed after each.
+    let (dir, source) = copy_fixture("doc-nvidia-desktop");
+    under_runtime_pm(&dir, "card0", "auto\n");
+    std::fs::remove_file(
+        dir.path()
+            .join("sys/class/drm/card0/device/power/autosuspend_delay_ms"),
+    )
+    .unwrap();
+    let (opened, every) = opens_over_31_s(&source);
+    assert_eq!(opened, 31);
+    assert_eq!(every, [None]);
+}
+
+#[test]
+fn a_busy_share_from_clients_is_held_between_their_reads() {
+    // nouveau's own values take no reference and are read every sample;
+    // its clients' are presumed to, and are read every 15 s. The share
+    // they give lasts until the next.
+    let (dir, source) = copy_fixture("doc-intel-laptop");
+    under_runtime_pm(&dir, "card1", "auto\n");
+    std::os::unix::fs::symlink("/dev/dri/renderD129", dir.path().join("proc/2100/fd/41")).unwrap();
+    let fdinfo = "proc/2100/fdinfo/41";
+    let mut reader = GpuReader::new(&source);
+    let start = Instant::now();
+    for second in 0..17_u32 {
+        // The client draws 0.25 s of every second.
+        let busy_ns = u64::from(second) * 250_000_000;
+        let text =
+            format!("drm-driver:\tnouveau\ndrm-client-id:\t80\ndrm-engine-gr:\t{busy_ns} ns\n");
+        write(&dir, fdinfo, &text);
+        let gpu = &reader.sample(start + SECOND * second).unwrap()[1];
+        assert_eq!(gpu.driver(), Ok(Some("nouveau")));
+        let expected = (second >= 15).then_some(Ok(0.25));
+        assert_eq!(gpu.busy(), expected, "at {second} s");
+    }
 }

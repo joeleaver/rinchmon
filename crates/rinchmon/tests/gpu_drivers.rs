@@ -126,7 +126,7 @@ fn a_gpu_under_runtime_pm_says_its_values_are_read_only_so_often() {
     std::fs::write(power.join("control"), "auto\n").expect("a file");
     std::fs::write(power.join("autosuspend_delay_ms"), "10000\n").expect("a file");
     std::fs::write(power.join("runtime_status"), "active\n").expect("a file");
-    let app = mounted(machine.path(), 2);
+    let mut app = mounted(machine.path(), 2);
 
     let notes = texts(&app, "[data-area=gpu] .rinchmon-readout-note");
     assert_eq!(notes[0], "busy, every 15 s", "{notes:?}");
@@ -146,5 +146,17 @@ fn a_gpu_under_runtime_pm_says_its_values_are_read_only_so_often() {
             .as_deref()
             .is_some_and(|title| title.contains("every 15 s while the GPU is awake")),
         "{about:?}"
+    );
+    // Asleep, it has no values to be held, and no line that says so.
+    std::fs::write(power.join("runtime_status"), "suspended\n").expect("a file");
+    wait_for(&mut app, "the card, asleep", |app| {
+        texts(app, "[data-area=gpu] .rinchmon-readout-note")[0] == "asleep, not read"
+    });
+    assert_eq!(
+        attributes(&app, ".rinchmon-gpu-pace", "style"),
+        [
+            Some("display: none".to_owned()),
+            Some("display: none".to_owned())
+        ]
     );
 }

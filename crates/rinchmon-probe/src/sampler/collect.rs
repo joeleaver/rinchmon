@@ -171,6 +171,14 @@ impl Collectors {
             }
         };
 
+        let gpus = self.gpus.sample(at).map_err(|e| Unavailable::from(&e));
+        // A GPU's chip is read by the GPU reader, at its card's pace.
+        let owned = gpus.as_deref().unwrap_or_default();
+        let sensors = read_sensors.then(|| {
+            self.sensors
+                .sample_leaving(|id| owned.iter().any(|gpu| gpu.hwmon_chip() == Some(id)))
+                .map_err(|e| Unavailable::from(&e))
+        });
         Sample {
             taken: at,
             cpu,
@@ -187,8 +195,8 @@ impl Collectors {
             zram: self.zram.sample().map_err(|e| Unavailable::from(&e)),
             disks,
             interfaces,
-            gpus: self.gpus.sample(at).map_err(|e| Unavailable::from(&e)),
-            sensors: read_sensors.then(|| self.sensors.sample().map_err(|e| Unavailable::from(&e))),
+            gpus,
+            sensors,
         }
     }
 }

@@ -127,6 +127,13 @@ impl HwmonInputs {
         self.sample_awake(suspended, buf);
     }
 
+    /// Forgets every input's value: the chip is read by someone else.
+    pub(crate) fn leave(&mut self) {
+        for sensor in &mut self.sensors {
+            sensor.raw = None;
+        }
+    }
+
     /// Reads every input's value now, given whether the chip's device is
     /// `suspended`, as read by whoever owns the device (a GPU reads its own
     /// power state, which is its chip's too).

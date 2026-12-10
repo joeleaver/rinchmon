@@ -220,13 +220,12 @@ pub(super) fn gpus(into: &mut Items<GpuValues>, gpus: Result<&[Gpu], Unavailable
                 None => Err(None),
             };
             values.asleep = gpu.is_suspended() == Ok(true);
-            values.read_every = gpu.read_every().map(seconds);
-            values.busy_read_every = gpu.busy_read_every().map(seconds);
-            values.age = gpu
-                .read_at()
-                .and_then(|at| taken.checked_duration_since(at))
-                .filter(|age| !age.is_zero())
-                .map(seconds);
+            // A card asleep, or not read yet since it woke, has no values to
+            // be held: nothing says how old they are.
+            let read_at = gpu.read_at();
+            values.read_every = read_at.and(gpu.read_every()).map(seconds);
+            values.busy_read_every = read_at.and(gpu.busy_read_every()).map(seconds);
+            values.age = read_at.map(|at| seconds(taken.saturating_duration_since(at)));
             values.power_limit = optional(gpu.power_limit());
             let mut changed = match gpu.sensors() {
                 Ok(sensors) => {

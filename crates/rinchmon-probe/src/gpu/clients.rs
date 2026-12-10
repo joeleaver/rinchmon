@@ -12,7 +12,6 @@
 //! [`BusySource::Clients`](super::BusySource::Clients).
 //!
 //! The keys read are described in `gpu/fdinfo.rs`.
-//!   are, 1 when it is not written.
 //!
 //! A card's busy share is its busiest class's: the sum over its clients of
 //! each one's share of the time since the last sample, divided by the

@@ -101,6 +101,11 @@ pub(crate) struct Pace {
     delay: PathBuf,
     /// The least time between paced reads; `None`: every sample.
     every: Option<Duration>,
+    /// Whether the card can runtime suspend: its runtime PM is on and no
+    /// negative delay stops it. A card with no delay written suspends as
+    /// soon as it is idle, so its reads are not paced, but nothing may be
+    /// held open on it.
+    may_suspend: bool,
     /// When the policy is next read.
     next_policy: Option<Instant>,
     /// When the paced reads were last made.
@@ -115,6 +120,7 @@ impl Pace {
             control: device.join("power/control"),
             delay: device.join("power/autosuspend_delay_ms"),
             every: None,
+            may_suspend: false,
             next_policy: None,
             last: None,
         }
@@ -132,6 +138,7 @@ impl Pace {
         let auto = control && buf.trim() == "auto";
         let delay = sysfs::read_value::<i64>(&self.delay, buf).ok();
         self.every = interval(auto.then_some("auto"), delay);
+        self.may_suspend = auto && delay.is_none_or(|delay| delay >= 0);
     }
 
     /// Whether the paced reads may be made `at`: they are not paced, have
@@ -153,6 +160,11 @@ impl Pace {
     /// The least time between paced reads, when they are paced.
     pub(crate) fn every(&self) -> Option<Duration> {
         self.every
+    }
+
+    /// Whether the card can runtime suspend, as its policy was last read.
+    pub(crate) fn may_suspend(&self) -> bool {
+        self.may_suspend
     }
 }
 

@@ -172,7 +172,8 @@ struct Pace {
     every: Option<u32>,
     /// Its busy share, in seconds.
     busy_every: Option<u32>,
-    /// How long ago its values were read, in seconds.
+    /// How long ago its values were read, in seconds; `None` when it has
+    /// none (asleep, or not read since it woke).
     age: Option<u32>,
 }
 
@@ -228,8 +229,9 @@ impl fmt::Display for PaceNote {
         };
         write!(f, "Updated every {every} s")?;
         match self.0.age {
+            Some(0) => f.write_str(" \u{b7} now"),
             Some(age) => write!(f, " \u{b7} {age} s ago"),
-            None => f.write_str(" \u{b7} now"),
+            None => Ok(()),
         }
     }
 }

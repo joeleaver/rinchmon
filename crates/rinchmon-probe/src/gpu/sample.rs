@@ -23,18 +23,21 @@ impl Gpu {
     /// would keep it awake if done every sample.
     #[must_use]
     pub fn read_every(&self) -> Option<Duration> {
-        self.pace.every().filter(|_| self.takes.device)
+        if self.library.is_some() {
+            self.library_every
+        } else {
+            self.pace.every().filter(|_| self.takes.device)
+        }
     }
 
     /// How often its [`busy`](Self::busy) share is read while it is awake,
     /// when not every sample, as for [`read_every`](Self::read_every).
     #[must_use]
     pub fn busy_read_every(&self) -> Option<Duration> {
-        let takes = match self.busy_source? {
-            BusySource::Device => self.takes.device,
-            BusySource::Clients => self.takes.clients,
-        };
-        self.pace.every().filter(|_| takes)
+        match self.busy_source? {
+            BusySource::Device => self.read_every(),
+            BusySource::Clients => self.pace.every().filter(|_| self.takes.clients),
+        }
     }
 
     /// Whether it was awake at this sample's check.
@@ -45,6 +48,22 @@ impl Gpu {
     /// Whether it is read through a library (NVML).
     pub(super) fn has_library(&self) -> bool {
         self.library.is_some()
+    }
+
+    /// Whether NVML may be opened for it this sample, as far as it alone
+    /// goes: it is awake, and its paced reads are due or not paced.
+    pub(super) fn may_open_library(&self) -> bool {
+        self.is_awake() && self.due
+    }
+
+    /// The least time between its paced reads, when they are paced.
+    pub(super) fn pace_every(&self) -> Option<Duration> {
+        self.pace.every()
+    }
+
+    /// Sets how often NVML is opened for the cards it serves.
+    pub(super) fn set_library_every(&mut self, every: Option<Duration>) {
+        self.library_every = every;
     }
 
     /// Its `power/runtime_status` attribute.
@@ -65,9 +84,10 @@ impl Gpu {
     /// whether it does, or its pace holds them. Its hwmon chip's device is
     /// the card, so the chip is told the card's state rather than reading
     /// it again. A card read through NVML opens it with `open`, only when
-    /// `may_open` says, just before, that every card it serves is awake:
-    /// opening it attaches them all, and would wake one that fell asleep
-    /// since this sample's check.
+    /// `may_open` says, just before, that every card it serves is awake and
+    /// due: opening it attaches them all, so it would wake one that fell
+    /// asleep since this sample's check, and restart the timer of one whose
+    /// pace holds it.
     pub(super) fn read(
         &mut self,
         at: Instant,
@@ -92,6 +112,10 @@ impl Gpu {
         if self.takes.device && !self.due {
             return;
         }
+        // A busy share from its clients outlives this read of the card's
+        // own values: its clients are read on their own pace.
+        let from_clients = self.busy_source == Some(BusySource::Clients);
+        let client_busy = self.readings.busy.filter(|_| from_clients);
         self.readings = match &mut self.library {
             None => self.paths.read(at, buf),
             // Opening it would wake a sleeping card it serves: the last
@@ -107,7 +131,12 @@ impl Gpu {
             }
         };
         self.device_busy = self.readings.busy.is_some();
-        self.busy_source = matches!(self.readings.busy, Some(Ok(_))).then_some(BusySource::Device);
+        self.busy_source = if self.device_busy {
+            matches!(self.readings.busy, Some(Ok(_))).then_some(BusySource::Device)
+        } else {
+            self.readings.busy = client_busy;
+            client_busy.map(|_| BusySource::Clients)
+        };
         self.hwmon.sample_awake(self.suspended, buf);
         self.device_read = true;
         self.read_at = Some(at);
@@ -146,7 +175,7 @@ impl Gpu {
     /// and cannot runtime suspend, so holding NVML keeps nothing awake that
     /// would sleep.
     pub(super) fn may_hold_library(&self) -> bool {
-        self.is_awake() && self.pace.every().is_none()
+        self.is_awake() && !self.pace.may_suspend()
     }
 
     /// Forgets its library's numbering: the library was closed.

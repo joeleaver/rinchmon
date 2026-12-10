@@ -39,9 +39,10 @@ else is using it. Which values update slowly, on such a card:
   power and sensors. How busy it is still updates every second: its
   clients' `fdinfo` takes no reference.
 - **xe:** everything, how busy it is included.
-- **nvidia:** everything; NVML is opened for each read and closed after,
-  and only while every `nvidia` card is awake. On a card whose runtime PM
-  is off it is kept open.
+- **nvidia:** everything. Opening NVML attaches every NVIDIA card, so it
+  is opened only while all of them are awake and due a read, and closed
+  after it: their values update at the slowest of their paces. It is kept
+  open only when none of them can runtime suspend.
 - **nouveau:** its hwmon chip takes no reference, and updates every second.
 - **Any other driver:** everything, since nothing says its reads take no
   reference.

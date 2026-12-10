@@ -146,8 +146,16 @@ impl GpuReader {
     /// Reads, `at`, what each card's sleep and pace allow.
     pub(super) fn read(&mut self, at: Instant) {
         let served = || self.gpus.iter().filter(|gpu| gpu.has_library());
-        let checked = served().all(Gpu::is_awake);
+        let checked = served().all(Gpu::may_open_library);
         let may_hold = served().all(Gpu::may_hold_library);
+        let library_every = if may_hold {
+            None
+        } else {
+            served().filter_map(Gpu::pace_every).max()
+        };
+        for gpu in self.gpus.iter_mut().filter(|gpu| gpu.has_library()) {
+            gpu.set_library_every(library_every);
+        }
         let (paths, buf) = (&self.served, &mut self.check_buf);
         let mut may_open = || {
             checked

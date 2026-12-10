@@ -169,12 +169,18 @@ pub(crate) const RETRY_AFTER: Duration = Duration::from_secs(10);
 
 /// Whether a library is open, for the cards that need it.
 ///
-/// It is opened only for a read, while every card it serves is awake (NVML
-/// attaches every GPU it finds, which would wake a sleeping one), and
-/// closed again ([`close`](Self::close)) as soon as one of them may sleep:
-/// the reader keeps it open only while none of them is under runtime PM.
-/// A library that is not installed is not looked for again; one that
-/// loaded but failed to start is tried again after [`RETRY_AFTER`].
+/// It is opened only for a read, while every card it serves is awake and
+/// due one (NVML attaches every GPU it finds, which would wake a sleeping
+/// one and restart an awake one's autosuspend timer), and closed again
+/// ([`close`](Self::close)) as soon as one of them may sleep: the reader
+/// keeps it open only while none of them can runtime suspend. A library
+/// that is not installed is not looked for again; one that loaded but
+/// failed to start is tried again after [`RETRY_AFTER`].
+///
+/// Opening it allocates (the library's handle, and whatever NVML itself
+/// does in `nvmlInit`), so a sample that opens it is not free of
+/// allocation as other samples are. That is the price of letting the cards
+/// sleep, paid once per pace, every 15 s for a 10 s autosuspend delay.
 #[derive(Debug, Default)]
 pub(crate) enum LibraryState {
     /// Not open.
