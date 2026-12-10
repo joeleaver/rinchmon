@@ -107,7 +107,7 @@ fn main() -> Result<(), ProbeError> {
         let at = Instant::now();
         let processes = reader.sample(at, &Reads::default())?;
         let start = Instant::now();
-        apps.update(processes, at);
+        apps.update(processes, at, true);
         grouping += start.elapsed();
     }
     println!(

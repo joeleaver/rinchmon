@@ -9,7 +9,9 @@ use std::time::Instant;
 use super::Process;
 use super::listing::Lister;
 use super::load::Waits;
-use super::parse::{parse_cgroup, parse_schedstat, parse_smaps_rollup, parse_stat, parse_status};
+use super::parse::{
+    Status, parse_cgroup, parse_schedstat, parse_smaps_rollup, parse_stat, parse_status,
+};
 use super::project::{RepoRoot, find_repo, project_of};
 use crate::error::{ProbeError, Unavailable};
 use crate::source::Source;
@@ -40,7 +42,8 @@ pub struct Reads<'a> {
     /// Read the proportional memory of these processes, by pid, even when
     /// [`memory`](Self::memory) is off: the rows the user has expanded.
     pub memory_of: &'a [u32],
-    /// Read every process's working folder and cgroup again.
+    /// Read every process's working folder, cgroup and `status` (its user,
+    /// the parts of its resident memory, and swap) again.
     pub refresh: bool,
 }
 
@@ -113,6 +116,8 @@ struct Files {
     lister: Lister,
     tids: Vec<u32>,
     ticks_per_second: u64,
+    /// The size of a memory page, in bytes, which `stat` counts in.
+    page_size: u64,
     /// Whether the kernel's delay accounting is on, read with the waits.
     delay_accounting: bool,
 }
@@ -132,6 +137,7 @@ impl ProcessReader {
                 lister: Lister::new(),
                 tids: Vec::new(),
                 ticks_per_second: rustix::param::clock_ticks_per_second(),
+                page_size: rustix::param::page_size() as u64,
                 delay_accounting: false,
             },
             proc_dir,
@@ -265,6 +271,7 @@ impl Files {
             process.comm.push_str(comm);
         }
         process.stat = stat;
+        process.resident = stat.rss_pages.saturating_mul(self.page_size);
         process.load.advance_cpu(
             &mut process.counters,
             stat.cpu_ticks(),
@@ -272,10 +279,15 @@ impl Files {
             self.ticks_per_second,
         );
 
-        self.set_path(pid, "status");
-        process.status = self
-            .read_text()
-            .and_then(|()| parse_status(&self.buf).map_err(|error| Unavailable::from(&error)));
+        if stat.kernel_thread {
+            // A kernel thread's `status` names no memory and user 0.
+            process.status = Ok(Status::default());
+        } else if is_new || reads.refresh {
+            self.set_path(pid, "status");
+            process.status = self
+                .read_text()
+                .and_then(|()| parse_status(&self.buf).map_err(|error| Unavailable::from(&error)));
+        }
 
         if is_new || renamed {
             self.read_cmdline(process);

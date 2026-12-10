@@ -43,12 +43,12 @@ fn apps(source: &Source) -> (Vec<(String, AppKind, Vec<u32>)>, AppTracker) {
     for second in 0..2 {
         let at = at + Duration::from_secs(second);
         let processes = reader.sample(at, &reads).expect("lists");
-        tracker.update(processes, at);
+        tracker.update(processes, at, true);
     }
     let processes = reader
         .sample(at + Duration::from_secs(2), &reads)
         .expect("lists");
-    tracker.update(processes, at + Duration::from_secs(2));
+    tracker.update(processes, at + Duration::from_secs(2), true);
     let mut apps: Vec<_> = tracker
         .apps()
         .iter()

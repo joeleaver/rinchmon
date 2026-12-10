@@ -9,6 +9,10 @@ const KONSOLE: &str =
     "/user.slice/user-1000.slice/user@1000.service/app.slice/app-org.kde.konsole-2574662.scope";
 
 /// The captured processes, read once.
+/// 64 KiB in bytes: a whole number of pages on every page size Linux
+/// uses, so that a fake process's memory survives `stat`'s count of pages.
+const UNIT: u64 = 64 * 1_024;
+
 fn captured() -> Vec<Process> {
     let mut reader = ProcessReader::new(&desktop());
     reader
@@ -55,7 +59,7 @@ fn app_named<'a>(tracker: &'a AppTracker, name: &str) -> (usize, &'a App) {
 fn the_captured_processes_in_their_apps() {
     let processes = captured();
     let mut tracker = tracker();
-    tracker.update(&processes, Instant::now());
+    tracker.update(&processes, Instant::now(), true);
     let apps: Vec<(&str, AppKind)> = tracker
         .apps()
         .iter()
@@ -101,7 +105,7 @@ fn the_captured_processes_in_their_apps() {
 fn subtrees_add_up() {
     let processes = captured();
     let mut tracker = tracker();
-    tracker.update(&processes, Instant::now());
+    tracker.update(&processes, Instant::now(), true);
     let nodes = tracker.nodes();
     let at = |pid: u32| {
         processes
@@ -132,7 +136,7 @@ fn a_units_cgroup_is_read() {
     let processes = captured();
     let mut tracker = tracker();
     let at = Instant::now();
-    tracker.update(&processes, at);
+    tracker.update(&processes, at, true);
     let (_, claude) = app_named(&tracker, "Claude");
     let stats = claude.cgroup().expect("a unit has its cgroup read");
     assert!(stats.memory.is_ok_and(|bytes| bytes > 0));
@@ -152,7 +156,7 @@ fn a_units_cgroup_is_read() {
         Ok(11_533_674_100)
     );
     assert_eq!(stats.cpu_using, None, "one reading measures no rate");
-    tracker.update(&processes, at + Duration::from_secs(1));
+    tracker.update(&processes, at + Duration::from_secs(1), true);
     let (_, claude) = app_named(&tracker, "Claude");
     assert_eq!(claude.cgroup().expect("read").cpu_using, Some(0.0));
     let (_, kernel) = app_named(&tracker, "Kernel");
@@ -160,10 +164,33 @@ fn a_units_cgroup_is_read() {
 }
 
 #[test]
+fn cgroups_are_read_again_only_when_asked() {
+    let processes = captured();
+    let mut tracker = tracker();
+    let at = Instant::now();
+    tracker.update(&processes, at, false);
+    let (_, claude) = app_named(&tracker, "Claude");
+    assert!(
+        claude.cgroup().expect("a unit").cpu.is_ok(),
+        "a new app's cgroup is read without being asked"
+    );
+    tracker.update(&processes, at + Duration::from_secs(1), false);
+    let (_, claude) = app_named(&tracker, "Claude");
+    assert_eq!(
+        claude.cgroup().expect("a unit").cpu_using,
+        None,
+        "not read again"
+    );
+    tracker.update(&processes, at + Duration::from_secs(2), true);
+    let (_, claude) = app_named(&tracker, "Claude");
+    assert_eq!(claude.cgroup().expect("a unit").cpu_using, Some(0.0));
+}
+
+#[test]
 fn an_app_without_a_desktop_entry_is_named_by_its_id() {
     let processes = captured();
     let mut tracker = AppTracker::new(&desktop(), 4).with_desktop_dirs(Vec::new());
-    tracker.update(&processes, Instant::now());
+    tracker.update(&processes, Instant::now(), true);
     let names: Vec<&str> = tracker.apps().iter().map(App::name).collect();
     assert_eq!(names, ["Kernel", "init", "pipewire", "Claude", "konsole"]);
 }
@@ -196,7 +223,7 @@ fn without_units_processes_are_grouped_under_the_one_heading_them() {
         .expect("lists")
         .to_vec();
     let mut tracker = AppTracker::new(&source, 4).with_desktop_dirs(Vec::new());
-    tracker.update(&processes, Instant::now());
+    tracker.update(&processes, Instant::now(), true);
     let apps: Vec<(&str, AppKind, u32)> = tracker
         .apps()
         .iter()
@@ -219,7 +246,7 @@ fn a_history_is_kept_while_its_app_lasts_and_reused_after() {
     let first = FakeProcess {
         pid: 100,
         args: &["one"],
-        rss_kib: 1,
+        rss_kib: 64,
         ..FakeProcess::default()
     };
     fake_process(&dir, &first);
@@ -227,17 +254,26 @@ fn a_history_is_kept_while_its_app_lasts_and_reused_after() {
     let mut tracker = AppTracker::new(&source, 3).with_desktop_dirs(Vec::new());
     let at = Instant::now();
     for (second, rss_kib) in [(0, 1), (1, 2), (2, 4), (3, 8)] {
-        fake_process(&dir, &FakeProcess { rss_kib, ..first });
+        fake_process(
+            &dir,
+            &FakeProcess {
+                rss_kib: rss_kib * 64,
+                ..first
+            },
+        );
         let processes = reader
             .sample(at + Duration::from_secs(second), &Reads::default())
             .expect("lists");
-        tracker.update(processes, at + Duration::from_secs(second));
+        tracker.update(processes, at + Duration::from_secs(second), true);
     }
     let history = tracker.apps()[0].history();
     assert_eq!(history.ram.len(), 3, "the ring holds three samples");
-    assert_eq!(history.ram.back(0), Some(8 * 1_024));
-    assert_eq!(history.memory_change(10), Some((8 - 2) * 1_024));
-    assert_eq!(history.memory_change(1), Some((8 - 4) * 1_024));
+    assert_eq!(history.ram.back(0), Some(8 * UNIT));
+    assert_eq!(
+        history.memory_change(10),
+        Some((8 - 2) * UNIT.cast_signed())
+    );
+    assert_eq!(history.memory_change(1), Some((8 - 4) * UNIT.cast_signed()));
 
     // It ends and another starts: the new app has a history of its own.
     std::fs::remove_dir_all(dir.path().join("proc/100")).expect("removed");
@@ -252,7 +288,7 @@ fn a_history_is_kept_while_its_app_lasts_and_reused_after() {
     let processes = reader
         .sample(at + Duration::from_secs(4), &Reads::default())
         .expect("lists");
-    tracker.update(processes, at + Duration::from_secs(4));
+    tracker.update(processes, at + Duration::from_secs(4), true);
     let apps = tracker.apps();
     assert_eq!(apps.len(), 1);
     assert_eq!(apps[0].name(), "two");
@@ -270,7 +306,7 @@ fn an_app_ending_between_others_leaves_them_in_line() {
         let head = FakeProcess {
             pid,
             args: &args,
-            rss_kib,
+            rss_kib: rss_kib * 64,
             ..FakeProcess::default()
         };
         fake_process(&dir, &head);
@@ -292,7 +328,7 @@ fn an_app_ending_between_others_leaves_them_in_line() {
             .sample(at, &Reads::default())
             .expect("lists")
             .to_vec();
-        tracker.update(&processes, at);
+        tracker.update(&processes, at, true);
         processes
     };
     sample(&mut tracker, 0);
@@ -318,7 +354,7 @@ fn an_app_ending_between_others_leaves_them_in_line() {
             "{}: kept through the drop",
             apps[app].name()
         );
-        assert_eq!(history.ram.back(0), Some(2 * rss_kib * 1_024));
-        assert_eq!(history.ram.back(3), Some(2 * rss_kib * 1_024));
+        assert_eq!(history.ram.back(0), Some(2 * rss_kib * UNIT));
+        assert_eq!(history.ram.back(3), Some(2 * rss_kib * UNIT));
     }
 }

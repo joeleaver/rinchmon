@@ -191,7 +191,7 @@ fn processes_and_apps_on_the_fixture() -> impl FnMut() {
         at += Duration::from_secs(1);
         let processes = reader.sample(at, &reads).unwrap();
         assert_eq!(processes.len(), 19);
-        tracker.update(processes, at);
+        tracker.update(processes, at, true);
         assert_eq!(tracker.apps().len(), 5);
     }
 }

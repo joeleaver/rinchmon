@@ -21,6 +21,7 @@ fn stat_of_a_claude_code_session() {
             nice: 0,
             threads: 21,
             start_ticks: 8_735_818,
+            rss_pages: 47_343,
             blkio_ticks: 0,
         }
     );
@@ -68,6 +69,7 @@ fn a_name_with_spaces_and_parentheses() {
     assert_eq!(stat.nice, -5);
     assert_eq!(stat.threads, 2);
     assert_eq!(stat.start_ticks, 99);
+    assert_eq!(stat.rss_pages, 0);
     assert_eq!(stat.blkio_ticks, 0, "fewer than 42 fields");
 }
 

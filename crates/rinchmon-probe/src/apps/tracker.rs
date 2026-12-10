@@ -49,6 +49,8 @@ pub struct App {
     flatpak: bool,
     cgroup: Option<CgroupStats>,
     last_cpu: Option<(Instant, u64)>,
+    /// Whether its cgroup has been read since it appeared.
+    cgroup_read: bool,
     totals: Totals,
     first_root: Option<usize>,
     history: History,
@@ -195,9 +197,15 @@ impl AppTracker {
 
     /// Groups `processes` (in order of pid, as a
     /// [`ProcessReader`](crate::process::ProcessReader) gives them) into
-    /// apps, reads each unit's cgroup, and adds a value to each app's
-    /// history. `at` is when the processes were read.
-    pub fn update(&mut self, processes: &[Process], at: Instant) {
+    /// apps, and adds a value to each app's history. `at` is when the
+    /// processes were read.
+    ///
+    /// With `read_cgroups`, each unit's cgroup files are read again (six
+    /// files an app, a third of the cost of an update on a desktop);
+    /// without it, only those of apps that appeared since the last update
+    /// are, and the others keep what they last read, which their
+    /// [`CgroupStats::cpu_using`] is taken over.
+    pub fn update(&mut self, processes: &[Process], at: Instant, read_cgroups: bool) {
         for app in &mut self.apps {
             app.seen = false;
         }
@@ -223,8 +231,11 @@ impl AppTracker {
             }
         }
         for app in &mut self.apps {
-            if let (Key::Cgroup(path), Some(stats)) = (&app.key, &mut app.cgroup) {
+            if let (Key::Cgroup(path), Some(stats)) = (&app.key, &mut app.cgroup)
+                && (read_cgroups || !app.cgroup_read)
+            {
                 self.cgroups.read(path, stats, &mut app.last_cpu, at);
+                app.cgroup_read = true;
             }
             let totals = &app.totals;
             app.history.ram.push(totals.ram);
@@ -287,6 +298,7 @@ impl AppTracker {
                         flatpak: false,
                         cgroup: None,
                         last_cpu: None,
+                        cgroup_read: false,
                         totals: Totals::default(),
                         first_root: None,
                         history: History::new(0),
@@ -321,6 +333,7 @@ impl AppTracker {
                     flatpak,
                     cgroup: accounted.then(CgroupStats::default),
                     last_cpu: None,
+                    cgroup_read: false,
                     totals: Totals::default(),
                     first_root: None,
                     history: History::new(0),
@@ -354,6 +367,7 @@ impl AppTracker {
                     flatpak: false,
                     cgroup: None,
                     last_cpu: None,
+                    cgroup_read: false,
                     totals: Totals::default(),
                     first_root: None,
                     history: History::new(0),

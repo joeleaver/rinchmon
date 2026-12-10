@@ -320,6 +320,44 @@ fn a_reused_pid_is_a_new_process() {
 }
 
 #[test]
+fn resident_memory_every_sample_and_status_on_refresh() {
+    let (dir, source) = scratch();
+    let shell = FakeProcess {
+        pid: 50,
+        rss_kib: 4_096,
+        ..FakeProcess::default()
+    };
+    fake_process(&dir, &shell);
+    let mut reader = ProcessReader::new(&source);
+    let processes = reader
+        .sample(Instant::now(), &Reads::default())
+        .expect("lists");
+    assert_eq!(processes[0].resident(), 4 << 20);
+    assert_eq!(processes[0].status().map(|status| status.rss), Ok(4 << 20));
+    let grown = FakeProcess {
+        rss_kib: 8_192,
+        ..shell
+    };
+    fake_process(&dir, &grown);
+    let processes = reader
+        .sample(Instant::now(), &Reads::default())
+        .expect("lists");
+    assert_eq!(processes[0].resident(), 8 << 20, "from `stat`");
+    assert_eq!(processes[0].ram(), 8 << 20);
+    assert_eq!(
+        processes[0].status().map(|status| status.rss),
+        Ok(4 << 20),
+        "`status` is not read again until a refresh"
+    );
+    let refresh = Reads {
+        refresh: true,
+        ..Reads::default()
+    };
+    let processes = reader.sample(Instant::now(), &refresh).expect("lists");
+    assert_eq!(processes[0].status().map(|status| status.rss), Ok(8 << 20));
+}
+
+#[test]
 fn a_new_program_reads_its_command_line_again() {
     let (dir, source) = scratch();
     let shell = FakeProcess {
@@ -375,7 +413,7 @@ fn unreadable_files_make_their_values_unavailable() {
     assert_eq!(process.cgroup().map(|_| ()), missing);
     assert_eq!(process.cwd().map(|_| ()), missing);
     assert_eq!(process.memory().expect("asked for").1.map(|_| ()), missing);
-    assert_eq!(process.ram(), 0);
+    assert_eq!(process.ram(), 1 << 20, "the resident memory in `stat`");
 }
 
 #[test]

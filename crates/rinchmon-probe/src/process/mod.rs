@@ -5,8 +5,11 @@
 //! process's files. What is cheap is read on every sample; what is not is
 //! read when the caller asks, through [`Reads`]:
 //!
-//! - every sample: `stat` (CPU time, threads, nice, state, start time) and
-//!   `status` (user, resident memory, swap);
+//! - every sample: `stat` (CPU time, threads, nice, state, start time,
+//!   resident memory);
+//! - when a process first appears and on [`Reads::refresh`]: `status`
+//!   (user, the parts of its resident memory, swap), which a kernel thread
+//!   has nothing in and is not read for;
 //! - [`Reads::waiting_of`]: each thread's `schedstat` and, with the
 //!   kernel's delay accounting on, its `stat`, for the time spent waiting
 //!   for a CPU and for I/O, of the processes asked for.
@@ -60,6 +63,8 @@ pub struct Process {
     read: bool,
     comm: String,
     stat: ProcStat,
+    /// Its resident memory in bytes, from `stat` on every sample.
+    resident: u64,
     status: Result<Status, Unavailable>,
     cmdline: String,
     cmdline_read: Result<(), Unavailable>,
@@ -87,6 +92,7 @@ impl Process {
             read: false,
             comm: String::new(),
             stat: ProcStat::default(),
+            resident: 0,
             status: Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound)),
             cmdline: String::new(),
             cmdline_read: UNREAD,
@@ -110,6 +116,7 @@ impl Process {
         self.read = false;
         self.comm.clear();
         self.stat = ProcStat::default();
+        self.resident = 0;
         self.status = Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound));
         self.cmdline.clear();
         self.cmdline_read = UNREAD;
@@ -152,7 +159,10 @@ impl Process {
         &self.stat
     }
 
-    /// What `/proc/<pid>/status` said: its user and resident memory.
+    /// What `/proc/<pid>/status` said when last read (when the process
+    /// appeared, and on each [`Reads::refresh`]): its user, the parts of
+    /// its resident memory, and its swap. A kernel thread's is empty, as
+    /// the kernel writes it, and not read.
     ///
     /// # Errors
     ///
@@ -233,20 +243,26 @@ impl Process {
     /// read of `smaps_rollup`, which divides each shared page among the
     /// processes that map it, so that sums count it once. Until one has
     /// been read (or when it could not be), its resident memory (RSS) from
-    /// `status`, which counts shared pages in full, and
-    /// [`proportional`](Self::proportional) says so; 0 when neither could
-    /// be read.
+    /// this sample's `stat`, which counts shared pages in full, and
+    /// [`proportional`](Self::proportional) says so.
     #[must_use]
     pub fn ram(&self) -> u64 {
         match self.proportional_memory() {
             Some(detail) => detail.pss,
-            None => self.status.as_ref().map_or(0, |status| status.rss),
+            None => self.resident,
         }
     }
 
+    /// Its resident memory (RSS) in bytes, from this sample's `stat`:
+    /// shared pages counted in full, in every process that maps them.
+    #[must_use]
+    pub fn resident(&self) -> u64 {
+        self.resident
+    }
+
     /// Its swapped-out memory in bytes, as [`ram`](Self::ram) is:
-    /// `SwapPss` once `smaps_rollup` has been read, `VmSwap` from `status`
-    /// until then.
+    /// `SwapPss` once `smaps_rollup` has been read, `VmSwap` from the last
+    /// read of `status` until then.
     #[must_use]
     pub fn swap(&self) -> u64 {
         match self.proportional_memory() {
