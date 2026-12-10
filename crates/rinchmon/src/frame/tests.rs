@@ -224,3 +224,6 @@ fn what_stops_being_readable_is_not_shown_as_current() {
     );
     assert_eq!(frame.hottest()[super::Device::Gpu.index()], None);
 }
+
+#[path = "facts_tests.rs"]
+mod facts;

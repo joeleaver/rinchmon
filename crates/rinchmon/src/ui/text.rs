@@ -86,9 +86,32 @@ impl fmt::Display for Why {
     }
 }
 
+/// A link speed in megabits a second, after a comma: `, 2.5 Gbit/s`,
+/// `, 100 Mbit/s`; nothing when there is none.
+pub(super) struct LinkSpeed(pub Option<u32>);
+
+impl fmt::Display for LinkSpeed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some(megabits) if megabits >= 1000 => {
+                let gigabits = f64::from(megabits) / 1000.0;
+                if megabits % 1000 == 0 {
+                    write!(f, ", {gigabits:.0} Gbit/s")
+                } else if megabits % 100 == 0 {
+                    write!(f, ", {gigabits:.1} Gbit/s")
+                } else {
+                    write!(f, ", {gigabits:.2} Gbit/s")
+                }
+            }
+            Some(megabits) => write!(f, ", {megabits} Mbit/s"),
+            None => Ok(()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Left, Number, Segment, Width, level, share};
+    use super::{Left, LinkSpeed, Number, Segment, Width, level, share};
 
     #[test]
     fn a_level_turns_warm_then_hot() {
@@ -111,5 +134,16 @@ mod tests {
             "width: 25.00%; background: red"
         );
         assert_eq!(share(Some(1.0), Some(0.0)), None);
+    }
+
+    #[test]
+    fn a_link_speed_is_written_in_the_largest_whole_unit() {
+        let speed = |megabits| LinkSpeed(megabits).to_string();
+        assert_eq!(speed(Some(100)), ", 100 Mbit/s");
+        assert_eq!(speed(Some(1000)), ", 1 Gbit/s");
+        assert_eq!(speed(Some(2500)), ", 2.5 Gbit/s");
+        assert_eq!(speed(Some(25_000)), ", 25 Gbit/s");
+        assert_eq!(speed(Some(1250)), ", 1.25 Gbit/s");
+        assert_eq!(speed(None), "");
     }
 }

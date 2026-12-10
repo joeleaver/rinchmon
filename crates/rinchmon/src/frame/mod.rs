@@ -22,7 +22,7 @@ use rinchmon_probe::sampler::Sample;
 
 pub use device::{DRIVERS, Device};
 pub use fill::bytes;
-pub use items::{Head, Item, Items, Labelled, Reading, fill_vec, set, set_str};
+pub use items::{Head, Item, Items, Labelled, Reading, fill_vec, set, set_joined, set_str};
 pub use system::{HostNow, LoadNow, MountValues};
 pub use totals::MemorySplit;
 
@@ -102,6 +102,10 @@ pub struct NetValues {
     pub rates: Option<(f64, f64)>,
     /// Whether its link is up.
     pub up: bool,
+    /// Its link speed in megabits a second, or why it could not be read;
+    /// `None` when its driver reports none: wireless and virtual links, a
+    /// link that is down or unknown.
+    pub speed: Option<Result<u32, Unavailable>>,
 }
 
 /// A GPU at one sample.
@@ -113,6 +117,9 @@ pub struct GpuValues {
     pub vram: Result<(u64, u64), Option<Unavailable>>,
     /// The power it draws, in watts.
     pub power: Reading,
+    /// The power it is held to, in watts: its board power cap, or its
+    /// sustained limit. `Err(None)` when its driver reports none.
+    pub power_limit: Reading,
     /// Its temperatures, in degrees Celsius.
     pub temperatures: Vec<Labelled>,
     /// Why its sensors could not be listed; `None` when they could.
@@ -133,6 +140,7 @@ impl Clone for GpuValues {
         self.busy = source.busy;
         self.vram = source.vram;
         self.power = source.power;
+        self.power_limit = source.power_limit;
         self.temperatures.clone_from(&source.temperatures);
         self.sensors_why = source.sensors_why;
         self.asleep = source.asleep;
@@ -145,6 +153,7 @@ impl Default for GpuValues {
             busy: Err(None),
             vram: Err(None),
             power: Err(None),
+            power_limit: Err(None),
             temperatures: Vec::new(),
             sensors_why: None,
             asleep: false,

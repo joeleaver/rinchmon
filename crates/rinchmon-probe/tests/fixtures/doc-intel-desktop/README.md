@@ -12,7 +12,10 @@ plausible, not measured.
 - `sys/class/hwmon`: `coretemp` (`temp1_crit` and `temp1_max`), an
   `nct6775`-family Super I/O chip whose temperature has `temp1_max` and
   `temp1_max_hyst` but no `temp1_crit` (`Documentation/hwmon/nct6775.rst`),
-  and the GPU's `i915` chip.
+  the GPU's `i915` chip, and `drivetemp` on a SATA hard disk
+  (`Documentation/hwmon/drivetemp.rst`: `temp1_input`, `temp1_min`,
+  `temp1_max`, `temp1_lcrit` and `temp1_crit`), whose `device` is the
+  SCSI disk (`type` 0) holding `block/sda`.
 - `sys/class/net`: `enp5s0` (igc) up at 2500 Mbit/s, and `eno1` (e1000e)
   with its link down, whose `speed` is -1
   (`Documentation/ABI/testing/sysfs-class-net`).

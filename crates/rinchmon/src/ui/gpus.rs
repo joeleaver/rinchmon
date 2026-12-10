@@ -1,5 +1,6 @@
 //! The GPU cards: one per GPU, up to four side by side, then a further row.
 
+use std::fmt;
 use std::rc::Rc;
 
 use rinch::prelude::*;
@@ -31,6 +32,17 @@ fn card(data: Data, gpu: &Head) -> NodeHandle {
     };
     let busy = read(|gpu| gpu.busy);
     let power = read(|gpu| gpu.power);
+    let power_limit = read(|gpu| gpu.power_limit);
+    let limit = Memo::new(move || power_limit.get().ok().filter(|limit| *limit > 0.0));
+    // Why the power, or else its limit, could not be read.
+    let power_why = Memo::new(move || {
+        power
+            .get()
+            .err()
+            .flatten()
+            .or_else(|| power_limit.get().err().flatten())
+    });
+    let power_share = Memo::new(move || share(power.get().ok(), limit.get()));
     let vram_used = read(|gpu| gpu.vram.map(|(used, _)| bytes(used)));
     let vram_size = read(|gpu| gpu.vram.map(|(_, size)| bytes(size)));
     let asleep = read(|gpu| if gpu.asleep { Ok(1.0) } else { Err(None) });
@@ -46,16 +58,12 @@ fn card(data: Data, gpu: &Head) -> NodeHandle {
         interval: data.interval,
         ..PlotSpec::default()
     };
-    let sub = if gpu.extra.is_empty() {
-        gpu.label.clone()
-    } else {
-        format!("{}, {}", gpu.label, gpu.extra)
-    };
+    let (sub, about) = subtitle(gpu);
     rsx! {
         section { class: "rinchmon-panel", "data-area": "gpu",
             header { class: "rinchmon-panel-head",
                 h2 { class: "rinchmon-panel-title", {gpu.key.clone()} }
-                span { class: "rinchmon-panel-sub", {sub} }
+                span { class: "rinchmon-panel-sub", title: {about.clone()}, {sub} }
             }
             div { class: "rinchmon-panel-body",
                 div { class: "rinchmon-readout",
@@ -83,15 +91,65 @@ fn card(data: Data, gpu: &Head) -> NodeHandle {
                             div { class: "rinchmon-meter-fill", style: {move || Segment(vram_share.get(), Colour::Gpu.css())} }
                         }
                     }
-                }
-                dl { class: "rinchmon-facts",
-                    div {
-                        dt { "Power" }
-                        dd { title: {move || Why(power.get().err().flatten())}, {move || Value(power.get().ok(), Unit::Watts)} }
+                    // Power has no level: a GPU at its power cap is working
+                    // as meant, not in trouble.
+                    div { class: "rinchmon-meter rinchmon-gpu-power",
+                        div { class: "rinchmon-meter-head",
+                            span { class: "rinchmon-meter-label", "Power" }
+                            span { class: "rinchmon-meter-value", title: {move || Why(power_why.get())},
+                                {move || Value(power.get().ok(), Unit::Watts)}
+                                {move || OfLimit(limit.get())}
+                            }
+                        }
+                        div { class: "rinchmon-meter-track",
+                            style: {move || if limit.get().is_some() { "" } else { "display: none" }},
+                            div { class: "rinchmon-meter-fill", style: {move || Segment(power_share.get(), Colour::Gpu.css())} }
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+/// " of" a power limit, when there is one; nothing when there is not.
+struct OfLimit(Option<f64>);
+
+impl fmt::Display for OfLimit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some(limit) => write!(f, " of {}", Value(Some(limit), Unit::Watts)),
+            None => Ok(()),
+        }
+    }
+}
+
+/// A GPU's driver, and its PCI id when known: `amdgpu, 1002:744c`.
+fn driver(gpu: &Head) -> String {
+    if gpu.extra.is_empty() {
+        gpu.label.clone()
+    } else {
+        format!("{}, {}", gpu.label, gpu.extra)
+    }
+}
+
+/// What a GPU is called: its marketing name, or else its driver and PCI
+/// id.
+pub(super) fn gpu_name(gpu: &Head) -> String {
+    if gpu.name.is_empty() {
+        driver(gpu)
+    } else {
+        gpu.name.clone()
+    }
+}
+
+/// A GPU card's subtitle, and its tooltip: the GPU's marketing name, with
+/// its driver and PCI id in the tooltip, or else its driver and PCI id.
+fn subtitle(gpu: &Head) -> (String, String) {
+    if gpu.name.is_empty() {
+        (driver(gpu), String::new())
+    } else {
+        (gpu.name.clone(), driver(gpu))
     }
 }
 

@@ -104,14 +104,17 @@ pub(super) fn dial(
     }
 }
 
-/// A temperature, `celsius`, set into a main dial: the figure alone, in a
-/// badge, as no limit is known to draw it against; hidden while there is
-/// none.
+/// A temperature, `celsius`, set into a main dial as a figure in a badge;
+/// hidden while there is none. `share` is how near the device runs to its
+/// sensors' own limits: the badge is `warm` or `hot` from it, as a
+/// temperature row is, and has no level (`none`) while no sensor reports a
+/// limit.
 #[component]
-pub(super) fn subdial(celsius: Memo<Option<f64>>) -> NodeHandle {
+pub(super) fn subdial(celsius: Memo<Option<f64>>, share: Memo<Option<f64>>) -> NodeHandle {
     rsx! {
         div {
             class: "rinchmon-subdial",
+            "data-level": {move || if share.get().is_some() { level(share.get()) } else { "none" }},
             style: {move || if celsius.get().is_some() { "" } else { "display: none" }},
             span { class: "rinchmon-subdial-value", {move || Degrees(celsius.get())} }
         }

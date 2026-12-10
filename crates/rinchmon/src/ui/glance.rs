@@ -8,8 +8,9 @@ use std::fmt;
 use rinch::prelude::*;
 
 use super::Data;
-use super::cards::Value;
+use super::cards::{Value, heads};
 use super::gauge::{Ring, dial, rings, subdial};
+use super::gpus::gpu_name;
 use super::text::{Number, level, share};
 use crate::frame::{Device, Frame, bytes};
 use crate::graph::{Colour, Unit, spark_peak, write_spark_half};
@@ -123,19 +124,46 @@ impl fmt::Display for KeyValue {
     }
 }
 
-/// A cell of one dial, `label`, of `value` in percent, with a temperature
-/// badge while `celsius` has one; left out while `shown` is false.
+/// A device's temperature, as a dial's badge shows it.
+#[derive(Debug, Clone, Copy)]
+struct Temperature {
+    /// Its hottest reading, in degrees Celsius.
+    celsius: Memo<Option<f64>>,
+    /// How near it runs to its sensors' own limits, as
+    /// [`Frame::nearest_limit`] gives it.
+    share: Memo<Option<f64>>,
+}
+
+impl Temperature {
+    /// The temperature of `device` in `latest`.
+    fn of(latest: Signal<Frame>, device: Device) -> Self {
+        let at = device.index();
+        Self {
+            celsius: reading_of(latest, move |frame| frame.hottest()[at]),
+            share: reading_of(latest, move |frame| frame.nearest_limit()[at]),
+        }
+    }
+}
+
+/// A cell of one dial, `label`, of `value` in percent, with a badge of
+/// `temperature` while it has a reading and `about` as its tooltip when
+/// given; left out while `shown` is false.
 #[component]
 fn dial_cell(
     target: &'static str,
     label: Memo<&'static str>,
     value: Memo<Option<f64>>,
-    celsius: Option<Memo<Option<f64>>>,
+    temperature: Option<Temperature>,
     shown: Memo<bool>,
+    about: Option<Memo<String>>,
 ) -> NodeHandle {
-    let badge = celsius.map(|celsius| subdial(__scope, celsius));
-    let badged = Memo::new(move || celsius.is_some_and(|celsius| celsius.get().is_some()));
+    let badge = temperature.map(|it| subdial(__scope, it.celsius, it.share));
+    let badged = Memo::new(move || temperature.is_some_and(|it| it.celsius.get().is_some()));
     let main = dial(__scope, label, value, "%", badge);
+    let main = match about {
+        Some(about) => rsx! { div { title: {move || about.get()}, {main} } },
+        None => main,
+    };
     let share = Memo::new(move || value.get().map(|value| value / 100.0));
     cell(__scope, target, share, badged, shown, main, None)
 }
@@ -158,7 +186,7 @@ pub(super) fn strip(data: Data) -> NodeHandle {
     let cpu = reading_of(latest, |frame| {
         frame.cpu.as_ref().ok().and_then(|cpu| cpu.busy)
     });
-    let cpu_temp = reading_of(latest, |frame| frame.hottest()[Device::Cpu.index()]);
+    let cpu_temp = Temperature::of(latest, Device::Cpu);
     let memory = reading_of(latest, |frame| {
         let split = frame.memory_split()?;
         share(Some(bytes(split.used())), Some(bytes(split.total))).map(|share| share * 100.0)
@@ -168,7 +196,7 @@ pub(super) fn strip(data: Data) -> NodeHandle {
         share(Some(bytes(used)), Some(bytes(size))).map(|share| share * 100.0)
     });
     let gpu = reading_of(latest, Frame::busiest_gpu);
-    let gpu_temp = reading_of(latest, |frame| frame.hottest()[Device::Gpu.index()]);
+    let gpu_temp = Temperature::of(latest, Device::Gpu);
     let gpu_label = Memo::new(move || {
         if latest.with(|frame| frame.gpus.list.len()) > 1 {
             "GPUs"
@@ -176,6 +204,7 @@ pub(super) fn strip(data: Data) -> NodeHandle {
             "GPU"
         }
     });
+    let gpu_names = gpu_names(latest);
     let vram = reading_of(latest, |frame| {
         frame.fullest_vram().map(|share| share * 100.0)
     });
@@ -186,11 +215,35 @@ pub(super) fn strip(data: Data) -> NodeHandle {
     let has_swap = Memo::new(move || latest.with(Frame::has_swap));
     let has_gpu = Memo::new(move || latest.with(Frame::has_gpu));
 
-    let cpu_cell = dial_cell(__scope, "cpu", fixed("CPU"), cpu, Some(cpu_temp), always);
-    let memory_cell = dial_cell(__scope, "mem", fixed("MEM"), memory, None, always);
-    let swap_cell = dial_cell(__scope, "mem", fixed("SWAP"), swap, None, has_swap);
-    let gpu_cell = dial_cell(__scope, "gpu", gpu_label, gpu, Some(gpu_temp), has_gpu);
-    let vram_cell = dial_cell(__scope, "gpu", fixed("VRAM"), vram, None, has_gpu);
+    let cpu_cell = dial_cell(
+        __scope,
+        "cpu",
+        fixed("CPU"),
+        cpu,
+        Some(cpu_temp),
+        always,
+        None,
+    );
+    let memory_cell = dial_cell(__scope, "mem", fixed("MEM"), memory, None, always, None);
+    let swap_cell = dial_cell(__scope, "mem", fixed("SWAP"), swap, None, has_swap, None);
+    let gpu_cell = dial_cell(
+        __scope,
+        "gpu",
+        gpu_label,
+        gpu,
+        Some(gpu_temp),
+        has_gpu,
+        Some(gpu_names),
+    );
+    let vram_cell = dial_cell(
+        __scope,
+        "gpu",
+        fixed("VRAM"),
+        vram,
+        None,
+        has_gpu,
+        Some(gpu_names),
+    );
     let psi_cell = pressure_cell(__scope, latest);
     let io_dial = dial(__scope, fixed("IO"), io, "%", None);
     let io_spark = spark(__scope, store, |store| store.disks.series());
@@ -211,6 +264,25 @@ pub(super) fn strip(data: Data) -> NodeHandle {
             {cpu_cell} {memory_cell} {swap_cell} {gpu_cell} {vram_cell} {psi_cell} {io_cell} {net_cell}
         }
     }
+}
+
+/// The GPUs' names, one a line, for the GPU dials' tooltip: each GPU's
+/// marketing name where it is known, else its driver and PCI id. Read
+/// again only when the GPUs change.
+fn gpu_names(latest: Signal<Frame>) -> Memo<String> {
+    let gpus = heads(latest, |frame| &frame.gpus);
+    Memo::new(move || {
+        let mut names = String::new();
+        for gpu in &gpus.get() {
+            if !names.is_empty() {
+                names.push('\n');
+            }
+            names.push_str(&gpu.key);
+            names.push_str(": ");
+            names.push_str(&gpu_name(gpu));
+        }
+        names
+    })
 }
 
 /// The pressure cell: a ring for each of CPU, memory and I/O, and a key.

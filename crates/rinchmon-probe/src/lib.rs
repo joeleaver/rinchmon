@@ -21,6 +21,7 @@
 //! hands each sample to a callback.
 
 pub mod apps;
+mod chip_parent;
 pub mod cpu;
 pub mod cpu_online;
 pub mod disk;

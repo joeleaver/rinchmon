@@ -154,6 +154,34 @@ impl Frame {
         hottest
     }
 
+    /// How near each kind of device runs to its sensors' own limits, in
+    /// [`Device::ALL`]'s order: the highest share any of its sensors reads
+    /// of its own limit (critical, else maximum). The sensor nearest its
+    /// limit counts, not the hottest reading, since sensors on one device
+    /// have different limits. `None` for a kind none of whose sensors
+    /// reports a limit, as none is guessed. The chips' are from their last
+    /// read.
+    #[must_use]
+    pub fn nearest_limit(&self) -> [Option<f64>; 5] {
+        let mut nearest = [None; 5];
+        let mut take = |device: Device, temperatures: &[Labelled]| {
+            let slot = &mut nearest[device.index()];
+            *slot = temperatures.iter().filter_map(Labelled::share).fold(
+                *slot,
+                |nearest: Option<f64>, share| {
+                    Some(nearest.map_or(share, |nearest| nearest.max(share)))
+                },
+            );
+        };
+        for chip in &self.chips.list {
+            take(chip.values.device, &chip.values.temperatures);
+        }
+        for gpu in &self.gpus.list {
+            take(Device::Gpu, &gpu.values.temperatures);
+        }
+        nearest
+    }
+
     /// The busiest GPU's busy share, in percent.
     #[must_use]
     pub fn busiest_gpu(&self) -> Option<f64> {
