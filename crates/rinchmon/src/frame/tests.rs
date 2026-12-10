@@ -150,14 +150,18 @@ fn a_disk_and_an_interface_of_unknown_type_are_shown_with_why() {
     assert_eq!(interfaces, [("eth0", false), ("eth1", true)]);
 }
 
-/// Copies the tree at `from` to `to`.
+/// Copies the tree at `from` to `to`, keeping symbolic links as links.
 fn copy_tree(from: &Path, to: &Path) {
     for entry in std::fs::read_dir(from).expect("read_dir") {
         let entry = entry.expect("entry");
         let target = to.join(entry.file_name());
-        if entry.file_type().expect("file type").is_dir() {
+        let kind = entry.file_type().expect("file type");
+        if kind.is_dir() {
             std::fs::create_dir_all(&target).expect("mkdir");
             copy_tree(&entry.path(), &target);
+        } else if kind.is_symlink() {
+            let link = std::fs::read_link(entry.path()).expect("read_link");
+            std::os::unix::fs::symlink(link, target).expect("symlink");
         } else {
             std::fs::copy(entry.path(), target).expect("copy");
         }

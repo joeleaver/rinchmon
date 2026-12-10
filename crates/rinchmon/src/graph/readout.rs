@@ -52,7 +52,10 @@ pub(super) fn readout(
         let graphed = spec.graphed.clone();
         Memo::new(move || {
             let hover = f64::from(hover.get().unwrap_or(0.0));
-            store.with(|store| graphed.with(store, |series| At::of(series, hover, store.latest)))
+            store.with(|store| {
+                let had = graphed.had(store);
+                graphed.with(store, |series| At::of(series, had, hover, store.latest))
+            })
         })
     };
     let floor = spec.floor;
@@ -71,17 +74,9 @@ pub(super) fn readout(
         .filter(|(_, series)| series.drawn)
         .cloned()
         .collect();
-    // Whether the machine has series `which`; each row and dot reads it
-    // while the readout is drawn.
-    let shown = {
-        let graphed = spec.graphed.clone();
-        Memo::new(move || {
-            store.with(|store| {
-                std::array::from_fn::<bool, MOST_SERIES, _>(|which| graphed.shown(store, which))
-            })
-        })
-    };
-    let shown = move |which: usize| shown.get().get(which).copied().unwrap_or(true);
+    // Whether the machine had series `which` at the sample under the
+    // pointer.
+    let shown = move |which: usize| at.get().is_none_or(|at| at.shown[which]);
     let total = spec.total.clone();
     let has_total = !total.is_empty();
 
@@ -99,7 +94,7 @@ pub(super) fn readout(
                 div {
                     key: which,
                     class: "rinchmon-hover-dot",
-                    style: {move || DotStyle { at: at.get(), shown: shown(which), which, kind, floor, top: top.get(), colour: series.colour.css() }},
+                    style: {move || DotStyle { at: at.get(), which, kind, floor, top: top.get(), colour: series.colour.css() }},
                 }
             }
             div {
@@ -157,13 +152,21 @@ struct At {
     values: [Option<f64>; MOST_SERIES],
     /// Each series' stacked band there.
     bands: [Option<(f64, f64)>; MOST_SERIES],
+    /// Whether the machine had each series then, so the readout lists it.
+    shown: [bool; MOST_SERIES],
     /// When the newest sample was recorded.
     latest: Option<SystemTime>,
 }
 
 impl At {
-    /// The sample `hover` of the way across a graph of `series`.
-    fn of(series: &[History<f64>], hover: f64, latest: Option<SystemTime>) -> Option<Self> {
+    /// The sample `hover` of the way across a graph of `series`, which had
+    /// the series whose bits are set in `had` at each sample, when it says.
+    fn of(
+        series: &[History<f64>],
+        had: Option<&History<u8>>,
+        hover: f64,
+        latest: Option<SystemTime>,
+    ) -> Option<Self> {
         let (index, len, ago) = sample_at(series, hover)?;
         let capacity = series[0].capacity();
         let mut at = Self {
@@ -172,8 +175,12 @@ impl At {
             count: series.len().min(MOST_SERIES),
             values: [None; MOST_SERIES],
             bands: [None; MOST_SERIES],
+            shown: [true; MOST_SERIES],
             latest,
         };
+        if let Some(had) = had.and_then(|had| had.get(index)) {
+            at.shown = std::array::from_fn(|which| had & (1 << which) != 0);
+        }
         for (which, history) in series.iter().take(MOST_SERIES).enumerate() {
             at.values[which] = history.get(index).filter(|value| value.is_finite());
             at.bands[which] = stack_band(series, which, index);
@@ -212,8 +219,6 @@ impl fmt::Display for LineStyle {
 struct DotStyle {
     /// The sample under the pointer.
     at: Option<At>,
-    /// Whether the machine has the series.
-    shown: bool,
     /// The series.
     which: usize,
     /// How the graph draws its series.
@@ -230,7 +235,7 @@ impl fmt::Display for DotStyle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let y = self
             .at
-            .filter(|_| self.shown)
+            .filter(|at| at.shown[self.which])
             .and_then(|at| match self.kind {
                 PlotKind::Stacked => at
                     .bands
@@ -340,9 +345,10 @@ pub fn write_readout(
     hover: f64,
     top: f64,
 ) -> fmt::Result {
+    let had = spec.graphed.had(store);
     let at = spec
         .graphed
-        .with(store, |series| At::of(series, hover, store.latest));
+        .with(store, |series| At::of(series, had, hover, store.latest));
     write!(out, "{}{}", LineStyle(at), CardSide(at))?;
     write!(
         out,
@@ -351,10 +357,8 @@ pub fn write_readout(
         Clock(at, spec.interval)
     )?;
     for (which, series) in spec.series.iter().enumerate() {
-        let shown = spec.graphed.shown(store, which);
         let dot = DotStyle {
             at,
-            shown,
             which,
             kind: spec.kind,
             floor: spec.floor,
@@ -372,7 +376,7 @@ pub fn write_readout(
 
 #[cfg(test)]
 mod tests {
-    use super::{Ago, sample_at};
+    use super::{Ago, At, sample_at};
     use crate::history::History;
 
     fn held(capacity: usize, len: usize) -> History<f64> {
@@ -407,5 +411,20 @@ mod tests {
         assert_eq!(Ago(Some(3), 0.5).to_string(), "2 s ago");
         assert_eq!(Ago(Some(120), 1.0).to_string(), "2 min ago");
         assert_eq!(Ago(Some(75), 2.0).to_string(), "2 min 30 s ago");
+    }
+
+    #[test]
+    fn a_series_is_listed_where_the_machine_had_it_not_where_it_has_it_now() {
+        let series = [held(4, 4), held(4, 4)];
+        let mut had = History::new(4);
+        for bits in [0b11, 0b11, 0b01, 0b01] {
+            had.push(bits);
+        }
+        let oldest = At::of(&series, Some(&had), 0.0, None).unwrap();
+        assert_eq!(oldest.shown[..2], [true, true]);
+        let newest = At::of(&series, Some(&had), 1.0, None).unwrap();
+        assert_eq!(newest.shown[..2], [true, false]);
+        let always = At::of(&series, None, 1.0, None).unwrap();
+        assert_eq!(always.shown[..2], [true, true]);
     }
 }

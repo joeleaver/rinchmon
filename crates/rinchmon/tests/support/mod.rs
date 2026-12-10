@@ -75,14 +75,18 @@ pub(crate) fn has_rates(app: &TestApp) -> bool {
         .is_some_and(|figure| figure != "–")
 }
 
-/// Copies the directory tree `from` into `to`, which exists.
+/// Copies the directory tree `from` into `to`, which exists, keeping
+/// symbolic links as links.
 pub(crate) fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     for entry in std::fs::read_dir(from)? {
         let entry = entry?;
         let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
             std::fs::create_dir(&target)?;
             copy_tree(&entry.path(), &target)?;
+        } else if kind.is_symlink() {
+            std::os::unix::fs::symlink(std::fs::read_link(entry.path())?, &target)?;
         } else {
             std::fs::copy(entry.path(), &target)?;
         }

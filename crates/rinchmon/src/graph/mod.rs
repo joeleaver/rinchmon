@@ -54,6 +54,7 @@ pub enum Colour {
     TempGpu,
     TempDrive,
     TempMem,
+    TempOther,
     GaugeTrack,
     GaugeOk,
     GaugeWarm,
@@ -84,6 +85,7 @@ impl Colour {
             Self::TempGpu => "var(--rinchmon-color-temp-gpu)",
             Self::TempDrive => "var(--rinchmon-color-temp-drive)",
             Self::TempMem => "var(--rinchmon-color-temp-mem)",
+            Self::TempOther => "var(--rinchmon-color-temp-other)",
             Self::GaugeTrack => "var(--rinchmon-color-gauge-track)",
             Self::GaugeOk => "var(--rinchmon-color-gauge-ok)",
             Self::GaugeWarm => "var(--rinchmon-color-gauge-warm)",
@@ -113,6 +115,7 @@ impl Colour {
             Self::TempGpu => "background: var(--rinchmon-color-temp-gpu)",
             Self::TempDrive => "background: var(--rinchmon-color-temp-drive)",
             Self::TempMem => "background: var(--rinchmon-color-temp-mem)",
+            Self::TempOther => "background: var(--rinchmon-color-temp-other)",
             Self::GaugeTrack => "background: var(--rinchmon-color-gauge-track)",
             Self::GaugeOk => "background: var(--rinchmon-color-gauge-ok)",
             Self::GaugeWarm => "background: var(--rinchmon-color-gauge-warm)",
@@ -160,16 +163,16 @@ impl Graphed {
         }
     }
 
-    /// Whether series `which` is one the machine has, so the readout lists
-    /// it: not a zram store without zram, nor a kind of device without a
-    /// temperature sensor.
+    /// Which of its series the machine had at each sample, as bits in
+    /// series order, for a graph whose series come and go: not a zram store
+    /// without zram, nor a kind of device without a temperature sensor.
+    /// `None` for a graph that always has all of them.
     #[must_use]
-    pub fn shown(&self, store: &Store, which: usize) -> bool {
-        let shown: &[bool] = match self {
-            Self::Memory => &store.memory_shown,
-            Self::Temperatures => &store.temperatures_shown,
-            _ => &[],
-        };
-        shown.get(which).copied().unwrap_or(true)
+    pub fn had<'a>(&self, store: &'a Store) -> Option<&'a History<u8>> {
+        match self {
+            Self::Memory => Some(&store.memory_had),
+            Self::Temperatures => Some(&store.temperatures_had),
+            _ => None,
+        }
     }
 }

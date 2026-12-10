@@ -12,8 +12,8 @@ use rinchmon_probe::swap::SwapDevice;
 use rinchmon_probe::zram::ZramDevice;
 
 use super::{
-    ChipValues, CpuNow, DiskRatesNow, DiskValues, GpuValues, Item, Items, Labelled, MemoryNow,
-    NetValues, Reading, SwapValues, ZramNow, fill_vec, set, set_str,
+    ChipValues, CpuNow, Device, DiskRatesNow, DiskValues, GpuValues, Item, Items, Labelled,
+    MemoryNow, NetValues, Reading, SwapValues, ZramNow, fill_vec, set, set_str,
 };
 
 /// `bytes` as a value to draw or write.
@@ -281,6 +281,7 @@ pub(super) fn chips(
         };
         changed |= set_str(&mut item.head.key, chip.id());
         let name = chip.name().and_then(Result::ok).unwrap_or("");
+        changed |= set(&mut values.device, Device::of_chip(name, chip.parent()));
         changed | set_str(&mut item.head.label, name)
     });
 }

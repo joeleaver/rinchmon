@@ -3,7 +3,7 @@
 //! interfaces' rates, and the hottest temperature of each kind of device.
 
 use super::fill::bytes;
-use super::{Frame, Item, Items, Labelled};
+use super::{Device, Frame, Item, Items, Labelled};
 
 /// RAM split the way the Memory card stacks it, in bytes: the four add up
 /// to the RAM there is.
@@ -26,58 +26,6 @@ impl MemorySplit {
     #[must_use]
     pub fn used(self) -> u64 {
         self.programs + self.zram
-    }
-}
-
-/// A kind of device whose hottest temperature the Temperatures graph draws.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Device {
-    /// The processor.
-    Cpu,
-    /// The graphics cards.
-    Gpu,
-    /// The drives.
-    Drive,
-    /// The memory modules.
-    Memory,
-}
-
-impl Device {
-    /// Every kind, in the graph's series order.
-    pub const ALL: [Self; 4] = [Self::Cpu, Self::Gpu, Self::Drive, Self::Memory];
-
-    /// What a sensor chip of driver `name` measures, if it is one of these.
-    #[must_use]
-    pub fn of_chip(name: &str) -> Option<Self> {
-        match name {
-            "k10temp" | "coretemp" | "zenpower" => Some(Self::Cpu),
-            "nvme" | "drivetemp" => Some(Self::Drive),
-            "spd5118" | "jc42" | "ee1004" => Some(Self::Memory),
-            "amdgpu" | "radeon" | "nouveau" | "i915" | "xe" => Some(Self::Gpu),
-            _ => None,
-        }
-    }
-
-    /// Its series index in the graph.
-    #[must_use]
-    pub fn index(self) -> usize {
-        match self {
-            Self::Cpu => 0,
-            Self::Gpu => 1,
-            Self::Drive => 2,
-            Self::Memory => 3,
-        }
-    }
-
-    /// Its name, as the Temperatures card groups its sensors under.
-    #[must_use]
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Cpu => "CPU",
-            Self::Gpu => "GPU",
-            Self::Drive => "Drive",
-            Self::Memory => "Memory",
-        }
     }
 }
 
@@ -161,18 +109,23 @@ impl Frame {
         !self.gpus.list.is_empty() || self.gpus.why.is_some()
     }
 
-    /// Whether any temperature sensor of each kind of device is listed, in
-    /// [`Device::ALL`]'s order.
+    /// Whether each kind of device, in [`Device::ALL`]'s order, has a line
+    /// in the Temperatures graph: a kind with a temperature sensor listed,
+    /// GPUs included. [`Device::Other`] has one only when it is the only
+    /// kind, so that a machine whose sensors are all unclassified still
+    /// gets a line.
     #[must_use]
-    pub fn sensed(&self) -> [bool; 4] {
-        let mut sensed = [false; 4];
+    pub fn sensed(&self) -> [bool; 5] {
+        let mut sensed = [false; 5];
         for chip in &self.chips.list {
-            if let Some(device) = Device::of_chip(&chip.head.label) {
-                sensed[device.index()] |= !chip.values.temperatures.is_empty();
-            }
+            sensed[chip.values.device.index()] |= !chip.values.temperatures.is_empty();
         }
         for gpu in &self.gpus.list {
             sensed[Device::Gpu.index()] |= !gpu.values.temperatures.is_empty();
+        }
+        let other = Device::Other.index();
+        if sensed[..other].iter().any(|&kind| kind) {
+            sensed[other] = false;
         }
         sensed
     }
@@ -181,8 +134,8 @@ impl Frame {
     /// Celsius, in [`Device::ALL`]'s order. The chips' are from their last
     /// read.
     #[must_use]
-    pub fn hottest(&self) -> [Option<f64>; 4] {
-        let mut hottest = [None; 4];
+    pub fn hottest(&self) -> [Option<f64>; 5] {
+        let mut hottest = [None; 5];
         let mut take = |device: Device, temperatures: &[Labelled]| {
             let slot = &mut hottest[device.index()];
             *slot = temperatures
@@ -193,9 +146,7 @@ impl Frame {
                 });
         };
         for chip in &self.chips.list {
-            if let Some(device) = Device::of_chip(&chip.head.label) {
-                take(device, &chip.values.temperatures);
-            }
+            take(chip.values.device, &chip.values.temperatures);
         }
         for gpu in &self.gpus.list {
             take(Device::Gpu, &gpu.values.temperatures);

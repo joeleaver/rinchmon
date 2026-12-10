@@ -1,6 +1,11 @@
 //! The Temperatures card: every sensor's reading, grouped by device, and
 //! the hottest sensor of each kind of device drawn over time.
 //!
+//! Chips are grouped by the kind of device they measure
+//! ([`Device::of_chip`]). A chip of no known kind is headed by its own
+//! name, in a neutral colour, and gets a line only when no other kind has
+//! a sensor.
+//!
 //! A sensor gets no bar and no warm or hot colour: those need its own
 //! critical limit, which is not read yet, and a limit made up here would
 //! colour sensors on a guess.
@@ -34,8 +39,8 @@ struct Group {
     from: From,
     /// Its heading.
     title: String,
-    /// The kind of device it is, when it is known.
-    device: Option<Device>,
+    /// The kind of device it is.
+    device: Device,
     /// Its sensors' labels, in order.
     sensors: Vec<String>,
 }
@@ -59,13 +64,11 @@ impl Group {
     }
 
     /// Whether sensor `index` is the one the graph draws for its kind of
-    /// device: the hottest of that kind.
+    /// device: the hottest of that kind, while that kind has a line.
     fn graphed(&self, frame: &Frame, index: usize) -> bool {
-        let Some(device) = self.device else {
-            return false;
-        };
+        let which = self.device.index();
         let reading = self.reading(frame, index);
-        reading.is_some() && reading == frame.hottest()[device.index()]
+        reading.is_some() && frame.sensed()[which] && reading == frame.hottest()[which]
     }
 
     /// Whether any of its sensors is graphed: what the compact form keeps.
@@ -75,17 +78,19 @@ impl Group {
 }
 
 /// The groups in `frame`, in the card's two columns: CPUs and drives, then
-/// GPUs, memory and the rest.
+/// GPUs, memory and the rest. A chip of no known kind is headed by its own
+/// name.
 fn groups(frame: &Frame) -> [Vec<Group>; 2] {
     let mut columns = [Vec::new(), Vec::new()];
     for chip in &frame.chips.list {
-        let device = Device::of_chip(&chip.head.label);
+        let device = chip.values.device;
         let title = match device {
-            Some(Device::Cpu) => "CPU".to_owned(),
-            Some(device) => format!("{} · {}", device.name(), chip.head.key),
-            None => format!("{} · {}", chip.head.label, chip.head.key),
+            Device::Cpu => "CPU".to_owned(),
+            Device::Other if chip.head.label.is_empty() => chip.head.key.clone(),
+            Device::Other => format!("{} · {}", chip.head.label, chip.head.key),
+            device => format!("{} · {}", device.name(), chip.head.key),
         };
-        let column = usize::from(!matches!(device, Some(Device::Cpu | Device::Drive)));
+        let column = usize::from(!matches!(device, Device::Cpu | Device::Drive));
         columns[column].push(Group {
             from: From::Chip(chip.head.key.clone()),
             title,
@@ -107,7 +112,7 @@ fn groups(frame: &Frame) -> [Vec<Group>; 2] {
             Group {
                 from: From::Gpu(gpu.head.key.clone()),
                 title: format!("GPU · {}", gpu.head.key),
-                device: Some(Device::Gpu),
+                device: Device::Gpu,
                 sensors: gpu
                     .values
                     .temperatures
@@ -127,6 +132,7 @@ fn colour(device: Device) -> Colour {
         Device::Gpu => Colour::TempGpu,
         Device::Drive => Colour::TempDrive,
         Device::Memory => Colour::TempMem,
+        Device::Other => Colour::TempOther,
     }
 }
 
@@ -157,7 +163,7 @@ fn row(latest: Signal<Frame>, group: &Group, index: usize) -> NodeHandle {
         let group = group.clone();
         Memo::new(move || latest.with(|frame| group.graphed(frame, index)))
     };
-    let swatch = device.map_or("", |device| colour(device).background());
+    let swatch = colour(device).background();
     rsx! {
         div {
             class: "rinchmon-temp-row",

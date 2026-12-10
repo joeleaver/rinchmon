@@ -1,6 +1,6 @@
 use std::time::SystemTime;
 
-use super::{MEMORY_SWAP, Store};
+use super::{MEMORY_SWAP, MEMORY_ZRAM, Store};
 use crate::frame::{
     CpuNow, DiskRatesNow, DiskValues, Frame, GpuValues, Head, Item, MemoryNow, SwapValues, ZramNow,
 };
@@ -156,4 +156,19 @@ fn a_gpu_that_goes_loses_its_ring() {
         2,
         "the other keeps its history"
     );
+}
+
+#[test]
+fn what_the_machine_had_is_kept_for_each_sample() {
+    let mut store = Store::new(10);
+    store.record(&frame(&[], 0.0), SystemTime::now());
+    let mut gone = frame(&[], 0.0);
+    gone.swaps.list.clear();
+    gone.zram = Ok(ZramNow::default());
+    store.record(&gone, SystemTime::now());
+    store.skip();
+    let had: Vec<u8> = store.memory_had.iter().collect();
+    let without = 0b1_1111 & !(1 << MEMORY_SWAP) & !(1 << MEMORY_ZRAM);
+    assert_eq!(had, [0b1_1111, without, without], "a gap keeps what it had");
+    assert_eq!(store.temperatures_had.iter().collect::<Vec<_>>(), [0, 0, 0]);
 }

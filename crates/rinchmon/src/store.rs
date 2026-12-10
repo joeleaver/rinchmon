@@ -9,7 +9,7 @@
 
 use std::time::SystemTime;
 
-use crate::frame::{Frame, bytes};
+use crate::frame::{Device, Frame, bytes};
 use crate::graph::Samples;
 use crate::history::History;
 
@@ -49,8 +49,8 @@ pub struct Store {
     pub disks: Samples,
     /// Bytes received and sent a second, every physical interface together.
     pub net: Samples,
-    /// The hottest CPU, GPU, drive and memory temperatures, in degrees
-    /// Celsius ([`Device::ALL`](crate::frame::Device::ALL)'s order).
+    /// The hottest CPU, GPU, drive, memory and other temperatures, in
+    /// degrees Celsius ([`Device::ALL`]'s order).
     pub temperatures: Samples,
     /// Each GPU's, in the frame's order.
     pub gpus: Vec<GpuHistory>,
@@ -58,12 +58,13 @@ pub struct Store {
     gpus_generation: Option<u64>,
     /// When the latest frame was recorded.
     pub latest: Option<SystemTime>,
-    /// Which memory series the machine has, as of the latest frame: no
-    /// zram store without zram, nothing swapped out without swap.
-    pub memory_shown: [bool; MEMORY_SERIES],
-    /// Which kinds of device have a temperature sensor, as of the latest
-    /// frame.
-    pub temperatures_shown: [bool; 4],
+    /// Which memory series the machine had at each sample, as bits in
+    /// series order: no zram store without zram, nothing swapped out
+    /// without swap.
+    pub memory_had: History<u8>,
+    /// Which kinds of device had a line in the Temperatures graph at each
+    /// sample ([`Frame::sensed`]), as bits in series order.
+    pub temperatures_had: History<u8>,
 }
 
 impl Store {
@@ -76,12 +77,12 @@ impl Store {
             pressure: Samples::new(3, capacity),
             disks: Samples::new(2, capacity),
             net: Samples::new(2, capacity),
-            temperatures: Samples::new(4, capacity),
+            temperatures: Samples::new(Device::ALL.len(), capacity),
             gpus: Vec::new(),
             gpus_generation: None,
             latest: None,
-            memory_shown: [true; MEMORY_SERIES],
-            temperatures_shown: [false; 4],
+            memory_had: History::new(capacity),
+            temperatures_had: History::new(capacity),
         }
     }
 
@@ -94,9 +95,11 @@ impl Store {
     /// Adds `frame`'s values, recorded at `at`, to every history.
     pub fn record(&mut self, frame: &Frame, at: SystemTime) {
         self.latest = Some(at);
-        self.memory_shown[MEMORY_ZRAM] = frame.has_zram();
-        self.memory_shown[MEMORY_SWAP] = frame.has_swap();
-        self.temperatures_shown = frame.sensed();
+        let mut memory_had = [true; MEMORY_SERIES];
+        memory_had[MEMORY_ZRAM] = frame.has_zram();
+        memory_had[MEMORY_SWAP] = frame.has_swap();
+        self.memory_had.push(bits(memory_had));
+        self.temperatures_had.push(bits(frame.sensed()));
         let load = frame.cpu.ok().and_then(|cpu| {
             let busy = cpu.busy?;
             Some([busy / 100.0 * f64::from(cpu.cores), count(cpu.blocked)])
@@ -139,6 +142,11 @@ impl Store {
             &mut self.temperatures,
         ] {
             samples.push_gap();
+        }
+        // What the machine had stays as it was: a gap is a sample not
+        // read, not a change of hardware.
+        for had in [&mut self.memory_had, &mut self.temperatures_had] {
+            had.push(had.latest().unwrap_or(u8::MAX));
         }
         for gpu in &mut self.gpus {
             gpu.busy.push(f64::NAN);
@@ -194,6 +202,14 @@ fn push(samples: &mut Samples, values: Option<&[f64]>) {
 )]
 fn count(tasks: u64) -> f64 {
     tasks as f64
+}
+
+/// `flags` as bits, the first the lowest.
+fn bits<const N: usize>(flags: [bool; N]) -> u8 {
+    flags
+        .iter()
+        .enumerate()
+        .fold(0, |bits, (which, &flag)| bits | (u8::from(flag) << which))
 }
 
 #[cfg(test)]

@@ -9,6 +9,7 @@
 //! gets, in which units, and which disks, interfaces and sensor chips it
 //! shows at all.
 
+mod device;
 mod fill;
 mod items;
 #[cfg(test)]
@@ -18,9 +19,10 @@ mod totals;
 use rinchmon_probe::Unavailable;
 use rinchmon_probe::sampler::Sample;
 
+pub use device::{DRIVERS, Device};
 pub use fill::bytes;
 pub use items::{Head, Item, Items, Labelled, Reading, fill_vec, set, set_str};
-pub use totals::{Device, MemorySplit};
+pub use totals::MemorySplit;
 
 /// The CPUs at one sample.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -151,6 +153,8 @@ impl Default for GpuValues {
 /// A sensor chip's temperatures at one sample.
 #[derive(Debug, Default, PartialEq)]
 pub struct ChipValues {
+    /// What kind of device it measures.
+    pub device: Device,
     /// Its temperatures, in degrees Celsius.
     pub temperatures: Vec<Labelled>,
     /// Why its sensors could not be listed; `None` when they could.
@@ -166,6 +170,7 @@ impl Clone for ChipValues {
 
     /// Copies into the buffers `self` already has.
     fn clone_from(&mut self, source: &Self) {
+        self.device = source.device;
         self.temperatures.clone_from(&source.temperatures);
         self.sensors_why = source.sensors_why;
     }
