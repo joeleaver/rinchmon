@@ -1,0 +1,13 @@
+Name:	sshd
+State:	S (sleeping)
+Tgid:	410
+Pid:	410
+PPid:	1
+Uid:	0	0	0	0
+Gid:	0	0	0	0
+VmRSS:	2048 kB
+RssAnon:	1024 kB
+RssFile:	1024 kB
+RssShmem:	0 kB
+VmSwap:	0 kB
+Threads:	1

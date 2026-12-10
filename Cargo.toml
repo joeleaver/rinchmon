@@ -23,8 +23,10 @@ publish = false
 # a member adds the features it needs on top.
 rinch = { git = "https://github.com/joeleaver/rinch", branch = "main", default-features = false, features = ["windowing"] }
 rinchmon-probe = { path = "crates/rinchmon-probe" }
-# `statvfs` without `unsafe`, for the probe's per-mount usage.
-rustix = { version = "1.1.6", default-features = false, features = ["std", "fs"] }
+# Listing `/proc`, reading symbolic links into reused buffers (which `std`
+# cannot do without allocating on every call), and `statvfs` without
+# `unsafe` for the probe's per-mount usage.
+rustix = { version = "1.1.6", default-features = false, features = ["std", "fs", "param", "process"] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 

@@ -10,10 +10,17 @@
 //! the time between them, such as [`cpu::CpuTimes::usage_since`] and
 //! [`vmstat::VmStat::rates_since`].
 //!
+//! The [`process`] module reads every process (what it runs, where, its
+//! CPU, waiting and memory), and [`apps`] groups them into the apps a
+//! person knows (by systemd unit, else by the process heading them), with
+//! each app's tree, cgroup accounting and history. The sampler does not
+//! read them yet: what to read how often is the app's to choose.
+//!
 //! The [`sampler`] reads every collector together on a thread of its own,
 //! once a second by default, takes the rates against the sample before, and
 //! hands each sample to a callback.
 
+pub mod apps;
 pub mod cpu;
 pub mod cpu_online;
 pub mod disk;
@@ -33,6 +40,7 @@ pub mod mounts;
 pub mod net;
 mod parse;
 pub mod pressure;
+pub mod process;
 mod rate;
 pub mod sampler;
 pub mod schedstat;
