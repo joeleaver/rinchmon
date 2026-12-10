@@ -9,9 +9,9 @@
 //! spends moving the fixture on. It is the heap only: the binary's pages,
 //! the fonts' mapped files and the compositor's shared frame buffers are
 //! outside it, and are measured from `/proc/<pid>/smaps_rollup` of the
-//! running app (the budgets card's measurements). The histories are allocated whole when the window opens
-//! and the graphs draw at most 200 points, so how full the history is
-//! barely changes the heap.
+//! running app (the budgets card's measurements). The histories are
+//! allocated whole when the window opens and the graphs draw at most 200
+//! points, so how full the history is barely changes the heap.
 //!
 //! The counter is process-wide, so this is its own test binary with a single
 //! test: nothing else runs while it measures.

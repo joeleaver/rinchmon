@@ -1,5 +1,5 @@
-//! The system's counters and gauges: CPU time, network and disk traffic,
-//! free memory and pressure stalls.
+//! The system's counters: CPU time, network and disk traffic and pressure
+//! stalls.
 
 use std::fmt::Write as _;
 use std::io;
@@ -8,8 +8,8 @@ use std::path::Path;
 use super::files::rewrite;
 use super::{Mover, Random};
 
-/// Moves `/proc/stat`, `/proc/net/dev`, `/proc/diskstats`, `/proc/meminfo`
-/// and `/proc/pressure/*` on by a sample.
+/// Moves `/proc/stat`, `/proc/net/dev`, `/proc/diskstats` and
+/// `/proc/pressure/*` on by a sample.
 pub(crate) struct Counters;
 
 impl Mover for Counters {
@@ -67,28 +67,6 @@ impl Mover for Counters {
                     _ => write!(out, " {field}")?,
                 }
             }
-            Ok(true)
-        })?;
-        rewrite(&root.join("proc/meminfo"), random, |random, line, out| {
-            let Some((name, rest)) = line.split_once(':') else {
-                return Ok(false);
-            };
-            if !matches!(name, "MemFree" | "MemAvailable" | "Cached") {
-                return Ok(false);
-            }
-            let value: u64 = rest
-                .trim()
-                .trim_end_matches("kB")
-                .trim()
-                .parse()
-                .unwrap_or(0);
-            // Within a tenth either way of the captured value.
-            let wander = value / 10;
-            write!(
-                out,
-                "{name}: {} kB",
-                value - wander + random.below(2 * wander + 1)
-            )?;
             Ok(true)
         })?;
         for kind in ["cpu", "memory", "io"] {

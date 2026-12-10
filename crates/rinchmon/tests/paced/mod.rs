@@ -2,7 +2,8 @@
 //! over a machine whose readings move ([`Churn`]), each followed by the
 //! frame that shows it.
 //!
-//! A round is [`Paced::step`], then [`Paced::show`]. The sampler runs on
+//! A round is [`Paced::step`], then [`Paced::show`], then [`Paced::look`]
+//! to check the window kept up. The sampler runs on
 //! its own thread, and each round pauses one sampling interval before
 //! letting the window catch up, so a round is usually one sample and one
 //! frame. Nothing measured depends on that: a round that sees no sample or
@@ -70,7 +71,8 @@ impl Paced {
 
     /// Notes what the Load figure shows now, counting each change, so a test
     /// can tell the window kept up with the samples. Reads text, which
-    /// allocates: call it after measuring the heap, not before.
+    /// allocates a few bytes: a test that reads the live heap between
+    /// rounds reads it before this.
     pub(crate) fn look(&mut self) {
         let figure = self
             .app

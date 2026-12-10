@@ -7,7 +7,10 @@
 //! string kept per value, a cache keyed by text.
 //!
 //! Each kind of reading is moved by a [`Mover`] of its own: [`Counters`]
-//! for the system's counters and gauges, [`Sensors`] for the hardware's.
+//! for the system's counters, [`Memory`] for its memory gauges and
+//! [`Sensors`] for the hardware's readings. A kind the fixture lacks (no
+//! GPU, no pressure stall information) has nothing to move, so any fixture
+//! machine can churn.
 //! Another kind of churn (processes starting and exiting, say) is another
 //! `Mover`, added to the list in [`Churn::new`].
 //!
@@ -18,6 +21,7 @@
 
 mod counters;
 mod files;
+mod memory;
 mod random;
 mod sensors;
 
@@ -25,6 +29,7 @@ use std::io;
 use std::path::Path;
 
 pub(crate) use counters::Counters;
+pub(crate) use memory::Memory;
 pub(crate) use random::Random;
 pub(crate) use sensors::Sensors;
 
@@ -47,8 +52,11 @@ impl Churn {
     pub(crate) fn new(fixture: &str) -> io::Result<Self> {
         let dir = tempfile::tempdir()?;
         crate::fixture::copy_tree(Path::new(fixture), dir.path())?;
-        let movers: Vec<Box<dyn Mover>> =
-            vec![Box::new(Counters), Box::new(Sensors::find(dir.path())?)];
+        let movers: Vec<Box<dyn Mover>> = vec![
+            Box::new(Counters),
+            Box::new(Memory::capture(dir.path())?),
+            Box::new(Sensors::find(dir.path())?),
+        ];
         Ok(Self {
             dir,
             random: Random::new(),

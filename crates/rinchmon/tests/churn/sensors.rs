@@ -1,10 +1,9 @@
 //! The hardware's readings: GPU load and temperatures.
 
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::files::replace;
+use super::files::{entries, replace};
 use super::{Mover, Random};
 
 /// Gives every GPU a new load and every temperature sensor a new reading,
@@ -15,27 +14,24 @@ pub(crate) struct Sensors {
 }
 
 impl Sensors {
-    /// The GPUs and temperature sensors the copy at `root` has.
+    /// The GPUs and temperature sensors the copy at `root` has, if any.
     pub(crate) fn find(root: &Path) -> io::Result<Self> {
         let mut gpus = Vec::new();
-        for card in fs::read_dir(root.join("sys/class/drm"))? {
-            let busy = card?.path().join("device/gpu_busy_percent");
+        for card in entries(&root.join("sys/class/drm"))? {
+            let busy = card.join("device/gpu_busy_percent");
             if busy.is_file() {
                 gpus.push(busy);
             }
         }
         let mut temperatures = Vec::new();
-        for chip in fs::read_dir(root.join("sys/class/hwmon"))? {
-            for file in fs::read_dir(chip?.path())? {
-                let path = file?.path();
+        for chip in entries(&root.join("sys/class/hwmon"))? {
+            for path in entries(&chip)? {
                 let name = path.file_name().and_then(|name| name.to_str());
                 if name.is_some_and(|name| name.starts_with("temp") && name.ends_with("_input")) {
                     temperatures.push(path);
                 }
             }
         }
-        gpus.sort();
-        temperatures.sort();
         Ok(Self { gpus, temperatures })
     }
 }
