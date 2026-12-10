@@ -86,16 +86,6 @@ impl fmt::Display for Why {
     }
 }
 
-/// Text that is `with` when `yes` holds, else `without`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Either(pub bool, pub &'static str, pub &'static str);
-
-impl fmt::Display for Either {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(if self.0 { self.1 } else { self.2 })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{Left, Number, Segment, Width, level, share};

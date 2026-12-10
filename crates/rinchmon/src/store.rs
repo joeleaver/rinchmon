@@ -13,8 +13,9 @@ use crate::frame::{Device, Frame, bytes};
 use crate::graph::Samples;
 use crate::history::History;
 
-/// The Load graph's series: threads using a CPU, and blocked on I/O.
-pub const LOAD_SERIES: usize = 2;
+/// The Load graph's series, stacked in this order: threads using a CPU,
+/// waiting for one, and blocked on I/O.
+pub const LOAD_SERIES: usize = 3;
 /// The Memory graph's series, stacked in this order: programs, zram's
 /// store, the cache, free RAM, and swap in use, so that swap sits above the
 /// RAM there is.
@@ -38,7 +39,7 @@ pub struct GpuHistory {
 /// Every history the window draws.
 #[derive(Debug, PartialEq)]
 pub struct Store {
-    /// Threads using a CPU, and blocked on I/O.
+    /// Threads using a CPU, waiting for one, and blocked on I/O.
     pub load: Samples,
     /// Memory, in bytes: see [`MEMORY_SERIES`].
     pub memory: Samples,
@@ -140,11 +141,11 @@ impl Store {
         memory_had[MEMORY_SWAP] = frame.has_swap();
         self.memory_had.push(bits(memory_had));
         self.temperatures_had.push(bits(sensed));
-        let load = frame.cpu.ok().and_then(|cpu| {
-            let busy = cpu.busy?;
-            Some([busy / 100.0 * f64::from(cpu.cores), count(cpu.blocked)])
-        });
-        push(&mut self.load, load.as_ref().map(<[f64; 2]>::as_slice));
+        // Each figure on its own: one that cannot be read is a gap in its
+        // band alone.
+        let load = frame.load();
+        let load = [load.using, load.waiting, load.io].map(|reading| reading.unwrap_or(f64::NAN));
+        push(&mut self.load, Some(&load));
 
         let memory = frame.memory_split().map(|split| {
             let swapped = frame.swap_total().map_or(f64::NAN, |(used, _)| bytes(used));
@@ -217,15 +218,6 @@ fn push(samples: &mut Samples, values: Option<&[f64]>) {
         // Every caller passes as many values as the samples have series.
         Some(Err(_)) | None => samples.push_gap(),
     }
-}
-
-/// A count of tasks as a value to draw.
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "task counts are far below f64's 2^53 exact range"
-)]
-fn count(tasks: u64) -> f64 {
-    tasks as f64
 }
 
 /// `flags` as bits, the first the lowest.

@@ -1,49 +1,69 @@
-//! The Load panel: how many threads are using a CPU or waiting for I/O,
-//! against the threads the CPUs can run, its history, and the app tree's
-//! slot (filled by a later card).
+//! The Load panel: how many threads are using a CPU, waiting for one, and
+//! waiting for I/O, against the threads the CPUs can run; whether they fit;
+//! its history; and the app tree's slot (filled by a later card).
+
+use std::fmt;
 
 use rinch::prelude::*;
+use rinchmon_probe::load_figures::Verdict;
 
 use super::Data;
 use super::cards::{Legend, legend};
-use super::text::{Either, Left, Number, Segment, Why};
-use rinchmon_probe::Unavailable;
+use super::text::{Left, Number, Segment, Why};
 
-use crate::frame::Frame;
+use crate::frame::{Frame, LoadNow, Reading};
 use crate::graph::{Colour, Graphed, PlotKind, PlotSeries, PlotSpec, Unit, plot, stacked_peak};
 
 /// How far past the threads the CPUs can run the bar's scale reaches, so
 /// overload shows past the capacity line.
 const HEADROOM: f64 = 1.25;
 
-/// The load now: threads using a CPU, threads blocked on I/O, and the
-/// threads the CPUs can run; or why it is not known. Until a second sample
-/// there is no rate, and so no reason either.
-fn load(frame: &Frame) -> Result<(f64, f64, u32), Option<Unavailable>> {
-    let cpu = frame.cpu.as_ref().map_err(|reason| Some(*reason))?;
-    let using = cpu.busy.ok_or(None)? / 100.0 * f64::from(cpu.cores);
-    // Threads blocked on I/O: never near u32's range, saturating if so.
-    let blocked = f64::from(u32::try_from(cpu.blocked).unwrap_or(u32::MAX));
-    Ok((using, blocked, cpu.cores))
+/// The verdict as the panel writes it: `3.3 over capacity`, `13.5 free`;
+/// nothing when it is not known.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Says(Option<Verdict>);
+
+impl fmt::Display for Says {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some(Verdict::OverCapacity(over)) => write!(f, "{over:.1} over capacity"),
+            Some(Verdict::Free(free)) => write!(f, "{free:.1} free"),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The class of the verdict: only being over capacity stands out.
+fn verdict_class(verdict: Option<Verdict>) -> &'static str {
+    match verdict {
+        Some(Verdict::OverCapacity(_)) => "rinchmon-readout-note rinchmon-verdict",
+        _ => "rinchmon-readout-note",
+    }
 }
 
 /// The Load panel.
 #[component]
 pub(super) fn panel(data: Data) -> NodeHandle {
     let latest = data.latest;
-    let now = Memo::new(move || latest.with(load));
-    let cores = Memo::new(move || now.get().ok().map(|(_, _, cores)| f64::from(cores)));
-    let total = Memo::new(move || now.get().ok().map(|(using, io, _)| using + io));
-    let why = Memo::new(move || now.get().err().flatten());
+    let now = Memo::new(move || latest.with(Frame::load));
+    let part = move |of: fn(&LoadNow) -> Reading| Memo::new(move || of(&now.get()));
+    let using = part(|load| load.using);
+    let waiting = part(|load| load.waiting);
+    let io = part(|load| load.io);
+    let cores = Memo::new(move || now.get().capacity.ok().map(f64::from));
+    let total = Memo::new(move || {
+        now.get()
+            .figures
+            .ok()
+            .map(|figures| f64::from(figures.total()))
+    });
+    let why = Memo::new(move || now.get().figures.err().flatten());
+    let verdict = Memo::new(move || now.get().figures.ok().map(|figures| figures.verdict()));
     let scale = Memo::new(move || cores.get().map(|cores| cores * HEADROOM));
-    let share = move |part: Option<f64>| match (part, scale.get()) {
-        (Some(part), Some(scale)) if scale > 0.0 => Some(part / scale),
+    let share = move |part: Reading| match (part, scale.get()) {
+        (Ok(part), Some(scale)) if scale > 0.0 => Some(part / scale),
         _ => None,
     };
-    let over = Memo::new(move || match (total.get(), cores.get()) {
-        (Some(total), Some(cores)) if total > cores => Some(total - cores),
-        _ => None,
-    });
     let store = data.store;
     let top = Memo::new(move || {
         let peak = store.with(|store| stacked_peak(store.load.series()));
@@ -54,6 +74,7 @@ pub(super) fn panel(data: Data) -> NodeHandle {
         kind: PlotKind::Stacked,
         series: vec![
             PlotSeries::new("Using CPU", Colour::LoadUsing),
+            PlotSeries::new("Waiting for CPU", Colour::LoadWaiting),
             PlotSeries::new("Waiting for I/O", Colour::LoadIo),
         ],
         unit: Unit::Plain,
@@ -64,16 +85,9 @@ pub(super) fn panel(data: Data) -> NodeHandle {
         interval: data.interval,
     };
     let rows = vec![
-        Legend::new(
-            "Using CPU",
-            Colour::LoadUsing,
-            Memo::new(move || now.get().map(|(using, _, _)| using)),
-        ),
-        Legend::new(
-            "Waiting for I/O",
-            Colour::LoadIo,
-            Memo::new(move || now.get().map(|(_, io, _)| io)),
-        ),
+        Legend::new("Using CPU", Colour::LoadUsing, using),
+        Legend::new("Waiting for CPU", Colour::LoadWaiting, waiting),
+        Legend::new("Waiting for I/O", Colour::LoadIo, io),
     ];
 
     rsx! {
@@ -90,21 +104,15 @@ pub(super) fn panel(data: Data) -> NodeHandle {
                             }
                             span { class: "rinchmon-unit", "of " {move || Number(cores.get(), 0)} " threads" }
                             span {
-                                class: "rinchmon-readout-note rinchmon-verdict",
-                                style: {move || Either(over.get().is_some(), "", "display: none")},
-                                {move || Number(over.get(), 1)} " over capacity"
+                                class: {move || verdict_class(verdict.get())},
+                                {move || Says(verdict.get())}
                             }
                         }
                         div { class: "rinchmon-capbar",
-                            div {
-                                class: "rinchmon-seg",
-                                style: {move || Segment(share(now.get().ok().map(|(using, _, _)| using)), Colour::LoadUsing.css())},
-                            }
-                            div {
-                                class: "rinchmon-seg",
-                                style: {move || Segment(share(now.get().ok().map(|(_, io, _)| io)), Colour::LoadIo.css())},
-                            }
-                            div { class: "rinchmon-capbar-line", style: {move || Left(share(cores.get()))} }
+                            div { class: "rinchmon-seg", style: {move || Segment(share(using.get()), Colour::LoadUsing.css())} }
+                            div { class: "rinchmon-seg", style: {move || Segment(share(waiting.get()), Colour::LoadWaiting.css())} }
+                            div { class: "rinchmon-seg", style: {move || Segment(share(io.get()), Colour::LoadIo.css())} }
+                            div { class: "rinchmon-capbar-line", style: {move || Left(share(cores.get().ok_or(None)))} }
                         }
                         {legend(__scope, rows)}
                     }
@@ -113,5 +121,24 @@ pub(super) fn panel(data: Data) -> NodeHandle {
                 div { class: "rinchmon-apptree", "data-kind": "load" }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rinchmon_probe::load_figures::Verdict;
+
+    use super::{Says, verdict_class};
+
+    #[test]
+    fn the_verdict_says_over_or_free() {
+        assert_eq!(
+            Says(Some(Verdict::OverCapacity(3.25))).to_string(),
+            "3.2 over capacity"
+        );
+        assert_eq!(Says(Some(Verdict::Free(13.46))).to_string(), "13.5 free");
+        assert_eq!(Says(None).to_string(), "");
+        assert!(verdict_class(Some(Verdict::OverCapacity(1.0))).contains("rinchmon-verdict"));
+        assert!(!verdict_class(Some(Verdict::Free(1.0))).contains("rinchmon-verdict"));
     }
 }

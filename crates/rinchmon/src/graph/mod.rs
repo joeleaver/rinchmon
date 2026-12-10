@@ -37,6 +37,7 @@ pub use scale::{Mark, Scale, Shown, Unit, nice_ceiling};
 pub enum Colour {
     #[default]
     LoadUsing,
+    LoadWaiting,
     LoadIo,
     MemUsed,
     MemZram,
@@ -68,6 +69,7 @@ impl Colour {
     pub fn css(self) -> &'static str {
         match self {
             Self::LoadUsing => "var(--rinchmon-color-load-using)",
+            Self::LoadWaiting => "var(--rinchmon-color-load-waiting)",
             Self::LoadIo => "var(--rinchmon-color-load-io)",
             Self::MemUsed => "var(--rinchmon-color-mem-used)",
             Self::MemZram => "var(--rinchmon-color-mem-zram)",
@@ -98,6 +100,7 @@ impl Colour {
     pub fn background(self) -> &'static str {
         match self {
             Self::LoadUsing => "background: var(--rinchmon-color-load-using)",
+            Self::LoadWaiting => "background: var(--rinchmon-color-load-waiting)",
             Self::LoadIo => "background: var(--rinchmon-color-load-io)",
             Self::MemUsed => "background: var(--rinchmon-color-mem-used)",
             Self::MemZram => "background: var(--rinchmon-color-mem-zram)",

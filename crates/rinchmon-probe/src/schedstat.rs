@@ -41,13 +41,29 @@ pub struct CpuSched {
 
 /// What `/proc/schedstat` says at one moment: a line per online CPU, in the
 /// kernel's order (ascending CPU number).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct SchedStat {
     /// The format's version, from the file's first line: one of those
     /// whose fields are known, or the file is refused.
     pub version: u64,
     /// Each online CPU's counters.
     pub cpus: Vec<CpuSched>,
+}
+
+impl Clone for SchedStat {
+    fn clone(&self) -> Self {
+        Self {
+            version: self.version,
+            cpus: self.cpus.clone(),
+        }
+    }
+
+    /// Copies into the buffer `self` already has: a steady sample keeps
+    /// the one before without allocating.
+    fn clone_from(&mut self, source: &Self) {
+        self.version = source.version;
+        self.cpus.clone_from(&source.cpus);
+    }
 }
 
 impl SchedStat {

@@ -23,6 +23,8 @@ fn frame(gpus: &[&str], busy: f64) -> Frame {
             available: 9 * GIB,
             cache: 5 * GIB,
         }),
+        online: Ok(8),
+        waiting: Ok(2.5),
         zram: Ok(ZramNow {
             data: 3 * GIB,
             ram: GIB,
@@ -60,7 +62,8 @@ fn load_counts_threads() {
     store.record(&frame(&[], 0.0), SystemTime::now());
     let series = store.load.series();
     assert_eq!(series[0].latest(), Some(4.0), "half of 8 CPUs busy");
-    assert_eq!(series[1].latest(), Some(1.0), "one task blocked");
+    assert_eq!(series[1].latest(), Some(2.5), "waiting for a CPU");
+    assert_eq!(series[2].latest(), Some(1.0), "one task blocked");
 }
 
 #[test]
@@ -86,6 +89,11 @@ fn what_cannot_be_read_is_a_gap() {
     unread.memory = Frame::default().memory;
     store.record(&unread, SystemTime::now());
     assert!(store.load.series()[0].latest().unwrap().is_nan());
+    assert_eq!(
+        store.load.series()[1].latest(),
+        Some(2.5),
+        "waiting does not come from the CPU times, so stays"
+    );
     assert!(store.memory.series()[0].latest().unwrap().is_nan());
     assert_eq!(store.load.len(), 1, "a gap keeps the rings in step");
 }
