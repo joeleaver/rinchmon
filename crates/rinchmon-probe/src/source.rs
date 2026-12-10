@@ -42,6 +42,16 @@ impl Source {
         self.root.join("sys").join(relative)
     }
 
+    /// Writes into `into` the path of `absolute`, a path on the system such
+    /// as a mount point, under this root, replacing what `into` held and
+    /// reusing its buffer.
+    pub(crate) fn path_into(&self, absolute: &str, into: &mut PathBuf) {
+        let path = into.as_mut_os_string();
+        path.clear();
+        path.push(self.root.as_os_str());
+        into.push(absolute.trim_start_matches('/'));
+    }
+
     /// Reads the file at `path` into `buf`, replacing what `buf` held.
     ///
     /// Collectors keep one buffer each and pass it here on every sample, so
@@ -82,6 +92,17 @@ mod tests {
             source.sys_path("class/drm"),
             Path::new("/fixture/sys/class/drm")
         );
+    }
+
+    #[test]
+    fn system_paths_are_under_the_root() {
+        let mut path = PathBuf::from("/something/else/entirely");
+        Source::at("/fixture").path_into("/mnt/data", &mut path);
+        assert_eq!(path, Path::new("/fixture/mnt/data"));
+        Source::live().path_into("/", &mut path);
+        assert_eq!(path, Path::new("/"));
+        Source::live().path_into("/boot/efi", &mut path);
+        assert_eq!(path, Path::new("/boot/efi"));
     }
 
     #[test]

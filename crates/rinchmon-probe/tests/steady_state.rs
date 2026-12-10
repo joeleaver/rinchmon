@@ -10,7 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use rinchmon_probe::{
-    Source, cpu, disk, gpu, load, memory, net, pressure, sampler, sensors, swap, vmstat, zram,
+    Source, cpu, disk, gpu, host, load, memory, mounts, net, pressure, sampler, schedstat, sensors,
+    swap, vmstat, zram,
 };
 
 /// The system allocator, counting every allocation and reallocation.
@@ -92,6 +93,9 @@ fn every_reader_on_the_fixture() -> impl FnMut() {
     let mut interfaces = net::NetReader::new(&source);
     let mut gpus = gpu::GpuReader::new(&source);
     let mut chips = sensors::SensorsReader::new(&source);
+    let mut hostname = host::HostnameReader::new(&source);
+    let mut schedstat = schedstat::SchedStatReader::new(&source);
+    let mut mounts = mounts::MountsReader::new(&source);
     move || {
         stat.sample().unwrap();
         meminfo.sample().unwrap();
@@ -105,6 +109,14 @@ fn every_reader_on_the_fixture() -> impl FnMut() {
         assert_eq!(interfaces.sample().unwrap().len(), 7);
         assert!(gpus.sample().unwrap()[1].busy().is_some());
         assert_eq!(chips.sample().unwrap().len(), 8);
+        assert_eq!(hostname.sample().unwrap(), "desktop");
+        assert_eq!(schedstat.sample().unwrap().cpus.len(), 32);
+        // `/` stands for the fixture's own root, so its `statvfs` succeeds;
+        // the other two mount points are missing, so theirs fail.
+        let mounts = mounts.sample().unwrap();
+        assert_eq!(mounts.len(), 3);
+        assert!(mounts[0].usage.is_ok());
+        assert!(mounts[1..].iter().all(|m| m.usage.is_err()));
     }
 }
 
