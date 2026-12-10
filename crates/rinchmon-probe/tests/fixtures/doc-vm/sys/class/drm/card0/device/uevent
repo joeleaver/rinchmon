@@ -1,0 +1,2 @@
+DRIVER=virtio_gpu
+MODALIAS=virtio:d00000010v00001AF4

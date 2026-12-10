@@ -2,7 +2,7 @@ use std::io::ErrorKind;
 
 use super::*;
 use crate::hwmon::{ValueFile, parse_input_name};
-use crate::test_support::{desktop, scratch, write};
+use crate::test_support::{desktop, intel_desktop, scratch, write};
 
 const A_DIRECTORY: Unavailable = Unavailable::Unreadable(ErrorKind::IsADirectory);
 
@@ -108,7 +108,7 @@ fn a_gpu_chip_has_every_kind_in_order() {
 
 /// Writes `files` (path, contents) under a fresh `sys/class/hwmon`, and a
 /// reader of it.
-fn hwmon_tree(files: &[(&str, &str)]) -> (tempfile::TempDir, SensorsReader) {
+pub(super) fn hwmon_tree(files: &[(&str, &str)]) -> (tempfile::TempDir, SensorsReader) {
     let (root, source) = scratch();
     for (path, contents) in files {
         write(&root, &format!("sys/class/hwmon/{path}"), contents);
@@ -269,77 +269,195 @@ fn a_reading_now_wins_over_an_average() {
     assert_eq!(sensors[0].raw, Some(Ok(3_000_000)));
 }
 
-#[test]
-fn each_chip_says_what_device_it_is_on() {
-    let mut reader = SensorsReader::new(&desktop());
-    let parents: Vec<_> = reader
-        .sample()
+/// Each temperature's limit on chip `index` of the capture machine.
+fn temperature_limits(chips: &[HwmonChip], index: usize) -> Vec<Option<(LimitKind, f64)>> {
+    chips[index]
+        .sensors()
         .unwrap()
         .iter()
-        .map(|chip| chip.parent().clone())
-        .collect();
-    let pci = |class| ChipParent::Pci { class: Some(class) };
-    let other = |name: &str| ChipParent::Other(name.to_owned());
+        .filter(|s| s.kind == SensorKind::Temperature)
+        .map(|s| Some((s.limit?.kind, s.limit_value()?.unwrap())))
+        .collect()
+}
+
+#[test]
+fn real_chips_report_their_own_limits() {
+    let mut reader = SensorsReader::new(&desktop());
+    let chips = reader.sample().unwrap();
+    let critical = |degrees| Some((LimitKind::Critical, degrees));
     assert_eq!(
-        parents,
-        [
-            ChipParent::Nvme,
-            ChipParent::Nvme,
-            pci(0x06_00_00),
-            other("i2c"),
-            other("i2c"),
-            other("platform"),
-            pci(0x03_00_00),
-            pci(0x03_00_00),
-        ]
+        temperature_limits(chips, 0),
+        [critical(92.85), None, None],
+        "NVMe: the composite's critical limit; the other sensors' maximum is \
+         the drive's 'unset', 65 261.85 °C"
     );
-}
+    assert_eq!(temperature_limits(chips, 1), [critical(81.85), None]);
+    assert_eq!(
+        temperature_limits(chips, 2),
+        [None, None, None],
+        "k10temp reports no limit"
+    );
+    assert_eq!(
+        temperature_limits(chips, 3),
+        [critical(85.0)],
+        "spd5118: its critical limit, not its 55 °C maximum"
+    );
+    assert_eq!(temperature_limits(chips, 4), [critical(85.0)]);
+    assert_eq!(
+        temperature_limits(chips, 6),
+        [critical(110.0), critical(110.0), critical(108.0)],
+        "amdgpu: edge, junction, mem"
+    );
+    assert_eq!(temperature_limits(chips, 7), [None], "the integrated GPU");
 
-/// Links `hwmon0`'s device into `subsystem`, under `root`.
-fn link_subsystem(root: &tempfile::TempDir, subsystem: &str) {
-    std::os::unix::fs::symlink(
-        format!("../../../../../{subsystem}"),
-        root.path().join("sys/class/hwmon/hwmon0/device/subsystem"),
-    )
-    .unwrap();
-}
-
-#[test]
-fn a_scsi_chip_says_its_device_type() {
-    let (root, mut reader) = hwmon_tree(&[
-        ("hwmon0/temp1_input", "30000\n"),
-        ("hwmon0/device/type", "0\n"),
-    ]);
-    link_subsystem(&root, "bus/scsi");
-    let chips = reader.sample().unwrap();
-    assert_eq!(chips[0].parent(), &ChipParent::Scsi { kind: Some(0) });
-}
-
-#[test]
-fn an_unreadable_class_or_type_is_left_out_and_the_bus_kept() {
-    let (root, mut reader) = hwmon_tree(&[
-        ("hwmon0/temp1_input", "30000\n"),
-        ("hwmon0/device/class", "display\n"),
-    ]);
-    link_subsystem(&root, "bus/pci");
-    let chips = reader.sample().unwrap();
-    assert_eq!(chips[0].parent(), &ChipParent::Pci { class: None });
-}
-
-#[test]
-fn a_chip_on_no_device_says_so() {
-    let (_root, mut reader) = hwmon_tree(&[("hwmon0/temp1_input", "30000\n")]);
-    assert_eq!(reader.sample().unwrap()[0].parent(), &ChipParent::None);
+    let fan = sensor(&chips[6], SensorKind::Fan, 1);
+    assert_eq!(
+        fan.limit,
+        Some(SensorLimit {
+            kind: LimitKind::Max,
+            raw: Some(Ok(6_000))
+        }),
+        "a fan's top speed"
+    );
+    assert_eq!(fan.limit_value(), Some(Ok(6_000.0)));
+    assert_eq!(sensor(&chips[6], SensorKind::Power, 1).limit, None);
 }
 
 #[test]
-fn a_device_without_a_subsystem_is_unavailable() {
+fn a_maximum_stands_in_for_a_missing_critical_limit() {
     let (_root, mut reader) = hwmon_tree(&[
-        ("hwmon0/temp1_input", "30000\n"),
-        ("hwmon0/device/power/runtime_status", "active\n"),
+        ("hwmon0/temp1_input", "40000\n"),
+        ("hwmon0/temp1_max", "70000\n"),
+        ("hwmon0/temp2_input", "40000\n"),
+        ("hwmon0/temp2_crit_hyst", "95000\n"),
+        ("hwmon0/temp2_emergency", "105000\n"),
     ]);
+    let chip = &reader.sample().unwrap()[0];
+    let one = sensor(chip, SensorKind::Temperature, 1);
+    assert_eq!(one.limit.unwrap().kind, LimitKind::Max);
+    assert_eq!(one.limit_value(), Some(Ok(70.0)));
     assert_eq!(
-        reader.sample().unwrap()[0].parent(),
-        &ChipParent::Unavailable(Unavailable::Unreadable(ErrorKind::NotFound))
+        sensor(chip, SensorKind::Temperature, 2).limit,
+        None,
+        "no `_crit` or `_max`: nothing is guessed from its other limits"
     );
 }
+
+#[test]
+fn limits_wait_for_an_awake_chip_and_are_read_once() {
+    let (root, mut reader) = hwmon_tree(&[
+        ("hwmon0/temp1_input", "40000\n"),
+        ("hwmon0/temp1_crit", "100000\n"),
+        ("hwmon0/device/power/runtime_status", "suspended\n"),
+    ]);
+    let chip = &reader.sample().unwrap()[0];
+    let limit = sensor(chip, SensorKind::Temperature, 1).limit.unwrap();
+    assert_eq!(limit.kind, LimitKind::Critical);
+    assert_eq!(limit.raw, None, "not read while the chip sleeps");
+
+    write(
+        &root,
+        "sys/class/hwmon/hwmon0/device/power/runtime_status",
+        "active\n",
+    );
+    let chip = &reader.sample().unwrap()[0];
+    let temp = sensor(chip, SensorKind::Temperature, 1);
+    assert_eq!(temp.limit_value(), Some(Ok(100.0)));
+
+    write(&root, "sys/class/hwmon/hwmon0/temp1_crit", "90000\n");
+    let chip = &reader.sample().unwrap()[0];
+    assert_eq!(
+        sensor(chip, SensorKind::Temperature, 1).limit_value(),
+        Some(Ok(100.0)),
+        "kept until the next rescan"
+    );
+    reader.rescan().unwrap();
+    let chip = &reader.sample().unwrap()[0];
+    assert_eq!(
+        sensor(chip, SensorKind::Temperature, 1).limit_value(),
+        Some(Ok(90.0))
+    );
+}
+
+#[test]
+fn an_unreadable_limit_is_unavailable_and_tried_again() {
+    let (root, mut reader) = hwmon_tree(&[
+        ("hwmon0/temp1_input", "40000\n"),
+        ("hwmon0/temp1_crit", "hot\n"),
+    ]);
+    let chip = &reader.sample().unwrap()[0];
+    let temp = sensor(chip, SensorKind::Temperature, 1);
+    assert_eq!(temp.raw, Some(Ok(40_000)), "the reading is read as usual");
+    assert_eq!(
+        temp.limit_value(),
+        Some(Err(Unavailable::Malformed { line: 1 }))
+    );
+
+    write(&root, "sys/class/hwmon/hwmon0/temp1_crit", "95000\n");
+    let chip = &reader.sample().unwrap()[0];
+    assert_eq!(
+        sensor(chip, SensorKind::Temperature, 1).limit_value(),
+        Some(Ok(95.0))
+    );
+}
+
+#[test]
+fn chips_of_another_machine_report_their_own_limits() {
+    let mut reader = SensorsReader::new(&intel_desktop());
+    let chips = reader.sample().unwrap();
+    let names: Vec<_> = chips.iter().map(|c| c.name().unwrap().unwrap()).collect();
+    assert_eq!(names, ["coretemp", "nct6798", "i915"]);
+    assert_eq!(
+        temperature_limits(chips, 0),
+        [Some((LimitKind::Critical, 100.0))]
+    );
+    assert_eq!(
+        temperature_limits(chips, 1),
+        [Some((LimitKind::Max, 80.0))],
+        "no temp1_crit: its maximum"
+    );
+    assert_eq!(
+        sensor(&chips[1], SensorKind::Fan, 1).limit,
+        None,
+        "fan1_min is not a limit"
+    );
+    let i915 = chips[2].sensors().unwrap();
+    assert_eq!(i915.len(), 1, "in0 only: energy1 is not a reading");
+    assert_eq!(i915[0].limit, None);
+}
+
+#[test]
+fn an_unset_limit_gives_way_to_the_next_or_to_none() {
+    let (_root, mut reader) = hwmon_tree(&[
+        ("hwmon0/temp1_input", "40000\n"),
+        ("hwmon0/temp1_crit", "65261850\n"),
+        ("hwmon0/temp1_max", "70000\n"),
+        ("hwmon0/temp2_input", "40000\n"),
+        ("hwmon0/temp2_max", "0\n"),
+        ("hwmon0/fan1_input", "900\n"),
+        ("hwmon0/fan1_max", "0\n"),
+    ]);
+    let chip = &reader.sample().unwrap()[0];
+    let one = sensor(chip, SensorKind::Temperature, 1).limit.unwrap();
+    assert_eq!(
+        (one.kind, one.raw),
+        (LimitKind::Max, Some(Ok(70_000))),
+        "NVM Express's unset critical limit: its maximum"
+    );
+    assert_eq!(
+        sensor(chip, SensorKind::Temperature, 2).limit,
+        None,
+        "a Super I/O chip's unset 0 °C maximum"
+    );
+    assert_eq!(
+        sensor(chip, SensorKind::Fan, 1).limit_value(),
+        Some(Ok(0.0)),
+        "only temperatures have an unset value"
+    );
+    let chip = &reader.sample().unwrap()[0];
+    assert_eq!(sensor(chip, SensorKind::Temperature, 2).limit, None);
+}
+
+/// Which device each chip is on.
+#[path = "sensors_parent_tests.rs"]
+mod parent;

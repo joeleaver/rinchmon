@@ -1,0 +1,35 @@
+#
+#	List of PCI IDs
+#
+#	Version: 2026.02.12
+#	Date:    2026-02-12 03:15:02
+#
+#	Maintained by Albert Pool, Martin Mares, and other volunteers from
+#	the PCI ID Project at https://pci-ids.ucw.cz/.
+#
+#	New data are always welcome, especially if they are accurate. If you have
+#	anything to contribute, please follow the instructions at the web site.
+#
+#	This file can be distributed under either the GNU General Public License
+#	(version 2 or higher) or the 3-clause BSD License.
+#
+#	The database is a compilation of factual data, and as such the copyright
+#	only covers the aggregation and formatting. The copyright is held by
+#	Martin Mares and Albert Pool.
+#
+
+# Excerpt for rinchmon's tests: the header, AMD's two GPUs on the capture
+# machine with the lines around them, and the start of the class list.
+
+1002  Advanced Micro Devices, Inc. [AMD/ATI]
+	13c0  Granite Ridge [Radeon Graphics]
+	7550  Navi 48 [Radeon RX 9070/9070 XT/9070 GRE]
+		148c 2435  Reaper Radeon RX 9070 XT 16GB GDDR6 (RX9070XT 16G-A)
+		1da2 e490  Navi 48 XTX [Sapphire Pulse Radeon RX 9070 XT]
+	7551  Navi 48 [Radeon AI PRO R9700]
+1022  Advanced Micro Devices, Inc. [AMD]
+	1100  K8 [Athlon64/Opteron] HyperTransport Technology Configuration
+
+C 00  Unclassified device
+	00  Non-VGA unclassified device
+	01  VGA compatible unclassified device

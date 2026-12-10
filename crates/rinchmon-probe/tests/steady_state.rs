@@ -215,7 +215,8 @@ fn every_collector_with_rates() -> impl FnMut() {
 /// Samples readers whose every item fails: a root with no pressure files,
 /// a zram device without `mm_stat` (as on kernels before 4.1), and a disk,
 /// an interface, a GPU and a sensor each with one file that cannot be read
-/// (a directory in its place) and one that is garbled.
+/// (a directory in its place) and one that is garbled; and an interface's
+/// link speed, a GPU's power limit and a sensor's limit that cannot be read.
 #[cfg(test)]
 fn items_that_keep_failing() -> impl FnMut() {
     let root = tempfile::tempdir().unwrap();
@@ -235,18 +236,22 @@ fn items_that_keep_failing() -> impl FnMut() {
     write("sys/class/block/sdb/size", "big\n");
     write(
         "proc/net/dev",
-        &format!("header\nheader\neth0: {counters}\neth1: {counters}\n"),
+        &format!("header\nheader\neth0: {counters}\neth1: {counters}\neth2: {counters}\n"),
     );
-    for name in ["eth0", "eth1"] {
+    for name in ["eth0", "eth1", "eth2"] {
         write(&format!("sys/class/net/{name}/type"), "1\n");
         write(&format!("sys/class/net/{name}/ifindex"), "2\n");
     }
     unreadable("sys/class/net/eth0/operstate");
     write("sys/class/net/eth1/operstate", "sideways\n");
+    write("sys/class/net/eth2/operstate", "up\n");
+    unreadable("sys/class/net/eth2/speed");
     unreadable("sys/class/drm/card0/device/gpu_busy_percent");
     write("sys/class/drm/card0/device/mem_info_vram_used", "lots\n");
+    unreadable("sys/class/drm/card0/device/hwmon/hwmon9/power1_cap");
     unreadable("sys/class/hwmon/hwmon0/temp1_input");
     write("sys/class/hwmon/hwmon0/temp2_input", "hot\n");
+    unreadable("sys/class/hwmon/hwmon0/temp1_crit");
     let source = Source::at(root.path());
     let mut pressure = pressure::PressureReader::new(&source);
     let mut zram = zram::ZramReader::new(&source);
@@ -267,16 +272,13 @@ fn items_that_keep_failing() -> impl FnMut() {
                 .iter()
                 .all(|d| d.size_bytes.is_err())
         );
-        assert!(
-            interfaces
-                .sample()
-                .unwrap()
-                .iter()
-                .all(|i| i.state.is_err())
-        );
+        let interfaces = interfaces.sample().unwrap();
+        assert!(interfaces[..2].iter().all(|i| i.state.is_err()));
+        assert!(matches!(interfaces[2].link_speed, Some(Err(_))));
         let gpu = &gpus.sample().unwrap()[0];
         assert!(matches!(gpu.busy(), Some(Err(_))));
         assert!(matches!(gpu.vram(), Some(Err(_))));
+        assert!(matches!(gpu.power_limit(), Some(Err(_))));
         let chip = &chips.sample().unwrap()[0];
         assert!(
             chip.sensors()
@@ -284,5 +286,7 @@ fn items_that_keep_failing() -> impl FnMut() {
                 .iter()
                 .all(|s| matches!(s.raw, Some(Err(_))))
         );
+        let crit = chip.sensors().unwrap()[0].limit.unwrap();
+        assert!(matches!(crit.raw, Some(Err(_))));
     }
 }

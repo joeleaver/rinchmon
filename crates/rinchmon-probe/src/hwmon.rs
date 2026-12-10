@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::error::Unavailable;
+use crate::hwmon_limit::LimitFiles;
 use crate::sensors::{Sensor, SensorKind};
 use crate::sysfs;
 
@@ -20,6 +21,8 @@ pub(crate) struct HwmonInputs {
     sensors: Vec<Sensor>,
     /// Each sensor's value file, in the same order as `sensors`.
     paths: Vec<PathBuf>,
+    /// Each sensor's limit files, in the same order as `sensors`.
+    limits: Vec<LimitFiles>,
 }
 
 /// Which file of an input holds its value: `_input` is the reading now,
@@ -49,7 +52,8 @@ pub(crate) fn parse_input_name(name: &str) -> Option<(SensorKind, u32, ValueFile
 }
 
 impl HwmonInputs {
-    /// Finds the inputs of the chip in `dir`, with their labels.
+    /// Finds the inputs of the chip in `dir`, with their labels and which
+    /// limit each has.
     ///
     /// When an input has both an `_input` and an `_average` file, the
     /// reading now is used. A directory that cannot be listed gives a chip
@@ -58,11 +62,11 @@ impl HwmonInputs {
         let listing = sysfs::list_dir(dir).map_err(|error| Unavailable::from(&error));
         let listed = listing.as_ref().map(drop).map_err(|error| *error);
         let names = listing.unwrap_or_default();
-        let mut found: Vec<(SensorKind, u32, ValueFile, String)> = names
-            .into_iter()
+        let mut found: Vec<(SensorKind, u32, ValueFile, &str)> = names
+            .iter()
             .filter_map(|name| {
-                let (kind, index, file) = parse_input_name(&name)?;
-                Some((kind, index, file, name))
+                let (kind, index, file) = parse_input_name(name)?;
+                Some((kind, index, file, name.as_str()))
             })
             .collect();
         found.sort_by_key(|input| (input.0, input.1, input.2));
@@ -73,16 +77,20 @@ impl HwmonInputs {
             listed,
             sensors: Vec::with_capacity(found.len()),
             paths: Vec::with_capacity(found.len()),
+            limits: Vec::with_capacity(found.len()),
         };
         for (kind, index, _, name) in found {
             let label = sysfs::read_text(&dir.join(format!("{}{index}_label", kind.prefix())));
+            let limits = LimitFiles::find(dir, &names, kind.prefix(), index);
             inputs.sensors.push(Sensor {
                 kind,
                 index,
                 label,
                 raw: None,
+                limit: limits.unread(),
             });
             inputs.paths.push(dir.join(name));
+            inputs.limits.push(limits);
         }
         inputs
     }
@@ -96,6 +104,7 @@ impl HwmonInputs {
             listed,
             sensors: Vec::new(),
             paths: Vec::new(),
+            limits: Vec::new(),
         }
     }
 
@@ -126,11 +135,20 @@ impl HwmonInputs {
     /// is, is not read (that would wake it): its inputs have no value. An
     /// input whose file cannot be read or parsed is unavailable; the other
     /// inputs are read as usual.
+    ///
+    /// Limits are set by the driver, the device or the user and rarely
+    /// change, so each is read on the first sample the chip is awake for,
+    /// and kept until the chip is found again; one that could not be read
+    /// is tried again on each sample after.
     pub(crate) fn sample_awake(&mut self, suspended: Result<bool, Unavailable>, buf: &mut String) {
         self.suspended = suspended;
         let awake = suspended == Ok(false);
-        for (sensor, path) in self.sensors.iter_mut().zip(&self.paths) {
+        let sensors = self.sensors.iter_mut();
+        for ((sensor, path), limits) in sensors.zip(&self.paths).zip(&mut self.limits) {
             sensor.raw = awake.then(|| sysfs::read_value(path, buf));
+            if awake {
+                limits.sample(sensor.kind, &mut sensor.limit, buf);
+            }
         }
     }
 }
