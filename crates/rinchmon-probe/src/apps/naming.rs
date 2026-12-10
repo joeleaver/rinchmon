@@ -87,8 +87,8 @@ const INTERPRETERS: &[&str] = &[
 ///   name themselves. Variable assignments and `exec`, `env`, `nohup`,
 ///   `command` and `time` before the program are passed over.
 /// - A wrapper that runs a command after `--`, with nothing but options
-///   before it, is named by that command: `disclaimer --pgroup --
-///   /x/claude` is `claude`. (`cargo run -- x` is still `cargo`.)
+///   before it, is named by that command: `timeout-wrapper --kill
+///   -- /usr/bin/tool` is `tool`. (`cargo run -- x` is still `cargo`.)
 /// - A program that rewrote its arguments keeps its role: Electron apps
 ///   write `app --type=renderer …` as one line.
 /// - A Chromium-based program's helper processes say their part with
@@ -310,27 +310,30 @@ fn work_queue_tag(queue: &str) -> &'static str {
         .map_or("kernel, deferred work", |(_, tag)| tag)
 }
 
-/// The desktop entry id a systemd unit's name carries, by the naming of
-/// the XDG desktop's systemd integration (`app-<id>-<random>.scope`,
-/// `app-<id>@<random>.service`, `app-flatpak-<id>-<n>.scope`), with
-/// systemd's `\x2d` escapes undone; and whether it is a Flatpak. `None`
-/// for a unit that does not follow it.
+/// The desktop entry id a systemd unit's name carries, and whether a
+/// Flatpak launched it, by the naming systemd documents for desktop
+/// environments: `app[-<launcher>]-<id>-<random>.scope` and
+/// `app[-<launcher>]-<id>[@<random>].service`, where a `-` in the id is
+/// escaped as `\x2d` and the launcher has none (`app-gnome-org.gnome.Nautilus-2345.scope`,
+/// `app-flatpak-org.mozilla.firefox-12.scope`). `None` for a unit that
+/// does not follow it.
 #[must_use]
 pub fn desktop_id(unit: &str) -> Option<(String, bool)> {
     let rest = unit.strip_prefix("app-")?;
-    let (rest, flatpak) = match rest.strip_prefix("flatpak-") {
-        Some(rest) => (rest, true),
-        None => (rest, false),
-    };
-    let id = if let Some(scope) = rest.strip_suffix(".scope") {
-        // `<id>-<random>`: the random part is digits, or hex for some
-        // launchers; the id itself may hold `-`.
-        scope.rsplit_once('-').map_or(scope, |(id, _)| id)
+    let named = if let Some(scope) = rest.strip_suffix(".scope") {
+        // A scope always ends in its random part.
+        scope.rsplit_once('-')?.0
     } else {
         let service = rest.strip_suffix(".service")?;
-        service.split_once('@').map_or(service, |(id, _)| id)
+        service.split_once('@').map_or(service, |(named, _)| named)
     };
-    (!id.is_empty()).then(|| (unescape(id), flatpak))
+    // What is left is `[<launcher>-]<id>`, and only the launcher's `-` is
+    // not escaped.
+    let (launcher, id) = match named.split_once('-') {
+        Some((launcher, id)) => (Some(launcher), id),
+        None => (None, named),
+    };
+    (!id.is_empty()).then(|| (unescape(id), launcher == Some("flatpak")))
 }
 
 /// A unit's name for display: without its type, its instance after `@`,

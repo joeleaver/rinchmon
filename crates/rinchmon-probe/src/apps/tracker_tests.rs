@@ -252,3 +252,65 @@ fn a_history_is_kept_while_its_app_lasts_and_reused_after() {
     assert_eq!(apps[0].history().ram.capacity(), 3);
     assert_eq!(apps[0].history().memory_change(10), None);
 }
+
+#[test]
+fn an_app_ending_between_others_leaves_them_in_line() {
+    let (dir, source) = scratch();
+    let heads = [(100, "one", 1), (200, "two", 2), (300, "three", 3)];
+    for (pid, name, rss_kib) in heads {
+        let args = [name];
+        let head = FakeProcess {
+            pid,
+            args: &args,
+            rss_kib,
+            ..FakeProcess::default()
+        };
+        fake_process(&dir, &head);
+        fake_process(
+            &dir,
+            &FakeProcess {
+                pid: pid + 1,
+                ppid: pid,
+                ..head
+            },
+        );
+    }
+    let mut reader = ProcessReader::new(&source);
+    let mut tracker = AppTracker::new(&source, 8).with_desktop_dirs(Vec::new());
+    let at = Instant::now();
+    let mut sample = |tracker: &mut AppTracker, second| {
+        let at = at + Duration::from_secs(second);
+        let processes = reader
+            .sample(at, &Reads::default())
+            .expect("lists")
+            .to_vec();
+        tracker.update(&processes, at);
+        processes
+    };
+    sample(&mut tracker, 0);
+    sample(&mut tracker, 1);
+    for pid in [200, 201] {
+        std::fs::remove_dir_all(dir.path().join(format!("proc/{pid}"))).expect("removed");
+    }
+    sample(&mut tracker, 2);
+    let processes = sample(&mut tracker, 3);
+
+    let apps = tracker.apps();
+    let names: Vec<_> = apps.iter().map(App::name).collect();
+    assert_eq!(names, ["one", "three"]);
+    assert_eq!(members(&tracker, &processes, 0), [100, 101]);
+    assert_eq!(members(&tracker, &processes, 1), [300, 301]);
+    let in_app: Vec<_> = tracker.nodes().iter().map(|node| node.app).collect();
+    assert_eq!(in_app, [0, 0, 1, 1]);
+    for (app, rss_kib) in [(0, 1), (1, 3)] {
+        let history = apps[app].history();
+        assert_eq!(
+            history.ram.len(),
+            4,
+            "{}: kept through the drop",
+            apps[app].name()
+        );
+        assert_eq!(history.ram.back(0), Some(2 * rss_kib * 1_024));
+        assert_eq!(history.ram.back(3), Some(2 * rss_kib * 1_024));
+    }
+}

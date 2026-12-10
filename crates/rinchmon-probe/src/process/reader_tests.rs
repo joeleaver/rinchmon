@@ -57,7 +57,9 @@ fn what_a_session_reads() {
     );
     assert_eq!(wrapper.project(), None, "the fixture holds no repository");
     assert_eq!(
-        wrapper.cgroup(),
+        wrapper
+            .cgroup()
+            .map(|cgroup| cgroup.map(|cgroup| cgroup.path)),
         Ok(Some(
             "/user.slice/user-1000.slice/user@1000.service/app.slice/app-com.anthropic.Claude-1507891.scope"
         ))
@@ -86,7 +88,13 @@ fn what_a_kernel_thread_reads() {
         kthreadd.cwd(),
         Err(Unavailable::Unreadable(ErrorKind::NotFound))
     );
-    assert_eq!(kthreadd.cgroup(), Ok(Some("/")));
+    assert_eq!(
+        kthreadd.cgroup(),
+        Ok(Some(super::super::CgroupPath {
+            path: "/",
+            hierarchy: super::super::CgroupHierarchy::Unified,
+        }))
+    );
     let memory = kthreadd.memory().expect("asked for").1;
     assert_eq!(memory, Ok(&super::super::MemoryDetail::default()));
     assert_eq!((kthreadd.ram(), kthreadd.swap()), (0, 0));
@@ -266,6 +274,8 @@ fn a_reused_pid_is_a_new_process() {
         comm: "make",
         args: &["make", "all"],
         cpu_ticks: 500,
+        cgroup: "/system.slice/a.service",
+        cwd: Some("/a"),
         ..FakeProcess::default()
     };
     fake_process(&dir, &first);
@@ -274,9 +284,11 @@ fn a_reused_pid_is_a_new_process() {
     reader.sample(at, &Reads::default()).expect("lists");
     fake_process(
         &dir,
+        // The same name: only the new start time says it is another process.
         &FakeProcess {
-            comm: "cc",
-            args: &["cc", "-c", "x.c"],
+            args: &["make", "install"],
+            cgroup: "/system.slice/b.service",
+            cwd: Some("/b"),
             start_ticks: 2_000,
             cpu_ticks: 3,
             ..first
@@ -286,8 +298,14 @@ fn a_reused_pid_is_a_new_process() {
         .sample(at + Duration::from_secs(1), &Reads::default())
         .expect("lists");
     assert_eq!(processes[0].id(), (40, 2_000));
-    assert_eq!(processes[0].comm(), "cc");
-    assert_eq!(processes[0].args().collect::<Vec<_>>(), ["cc", "-c", "x.c"]);
+    assert_eq!(processes[0].args().collect::<Vec<_>>(), ["make", "install"]);
+    assert_eq!(
+        processes[0]
+            .cgroup()
+            .map(|cgroup| cgroup.map(|cgroup| cgroup.path)),
+        Ok(Some("/system.slice/b.service"))
+    );
+    assert_eq!(processes[0].cwd(), Ok("/b"));
     assert_eq!(
         processes[0].load().using,
         None,

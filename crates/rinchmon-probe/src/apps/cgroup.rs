@@ -132,23 +132,75 @@ impl Default for CgroupStats {
     }
 }
 
+/// Where the cgroup v2 hierarchy is mounted, from the text of
+/// `/proc/mounts` (`fstab(5)`'s fields: device, mount point, type, …): the
+/// first mount of type `cgroup2`, its mount point unescaped (`\040` is a
+/// space). Systems differ: `/sys/fs/cgroup` when it is the only hierarchy,
+/// `/sys/fs/cgroup/unified` on a "hybrid" system, none with cgroup v1
+/// alone.
+#[must_use]
+pub fn cgroup2_mount(mounts: &str) -> Option<String> {
+    mounts.lines().find_map(|line| {
+        let mut fields = line.split_ascii_whitespace();
+        let mount_point = fields.nth(1)?;
+        (fields.next()? == "cgroup2").then(|| unescape_mount(mount_point))
+    })
+}
+
+/// Undoes the octal escapes (`\040`) the kernel writes in mount points.
+fn unescape_mount(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('\\') {
+        out.push_str(&rest[..at]);
+        let code = rest
+            .get(at + 1..at + 4)
+            .and_then(|octal| u8::from_str_radix(octal, 8).ok())
+            .filter(u8::is_ascii);
+        if let Some(code) = code {
+            out.push(char::from(code));
+            rest = &rest[at + 4..];
+        } else {
+            out.push('\\');
+            rest = &rest[at + 1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Reads the files of cgroups into one kept buffer.
 #[derive(Debug)]
 pub(super) struct CgroupFiles {
-    /// `sys/fs/cgroup` under the source's root, as text.
-    root: String,
+    /// The cgroup v2 hierarchy's mount under the source's root, as text;
+    /// `None` on a system without one.
+    root: Option<String>,
     path: String,
     buf: String,
 }
 
 impl CgroupFiles {
+    /// Finds the cgroup v2 hierarchy in `source`'s `/proc/mounts`.
     pub(super) fn new(source: &Source) -> Self {
-        let root = source.sys_path("fs/cgroup");
+        let mounts = std::fs::read_to_string(source.proc_path("mounts")).unwrap_or_default();
+        let root = cgroup2_mount(&mounts).map(|mount| {
+            source
+                .host_path(mount)
+                .to_string_lossy()
+                .trim_end_matches('/')
+                .to_owned()
+        });
         Self {
-            root: root.to_string_lossy().trim_end_matches('/').to_owned(),
+            root,
             path: String::new(),
             buf: String::new(),
         }
+    }
+
+    /// Whether there is a cgroup v2 hierarchy, whose cgroups have their own
+    /// accounting, to read.
+    pub(super) fn has_hierarchy(&self) -> bool {
+        self.root.is_some()
     }
 
     /// Reads the cgroup at `cgroup` (a path such as `/system.slice/x.service`)
@@ -182,8 +234,11 @@ impl CgroupFiles {
     }
 
     fn read_file(&mut self, cgroup: &str, name: &str) -> Result<(), Unavailable> {
+        let Some(root) = &self.root else {
+            return Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound));
+        };
         self.path.clear();
-        let _ = write!(self.path, "{}{cgroup}/{name}", self.root);
+        let _ = write!(self.path, "{root}{cgroup}/{name}");
         Source::read_raw(Path::new(&self.path), &mut self.buf).map_err(|e| Unavailable::from(&e))
     }
 
@@ -224,6 +279,25 @@ fn threads(now: u64, earlier: u64, interval: Duration) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cgroup2_mount_wherever_it_is() {
+        let unified = "sysfs /sys sysfs rw 0 0\ncgroup2 /sys/fs/cgroup cgroup2 rw,nsdelegate 0 0\n";
+        assert_eq!(cgroup2_mount(unified).as_deref(), Some("/sys/fs/cgroup"));
+        let hybrid = "tmpfs /sys/fs/cgroup tmpfs ro 0 0\n\
+                      cgroup2 /sys/fs/cgroup/unified cgroup2 rw 0 0\n\
+                      cgroup /sys/fs/cgroup/systemd cgroup rw,name=systemd 0 0\n";
+        assert_eq!(
+            cgroup2_mount(hybrid).as_deref(),
+            Some("/sys/fs/cgroup/unified")
+        );
+        let legacy = "cgroup /sys/fs/cgroup/memory cgroup rw,memory 0 0\n";
+        assert_eq!(cgroup2_mount(legacy), None);
+        assert_eq!(cgroup2_mount(""), None);
+        let escaped = "none /mnt/cg\\040two cgroup2 rw 0 0\n";
+        assert_eq!(cgroup2_mount(escaped).as_deref(), Some("/mnt/cg two"));
+        assert_eq!(unescape_mount("a\\9b"), "a\\9b", "not an escape");
+    }
 
     #[test]
     fn memory_stat_keeps_what_it_knows() {

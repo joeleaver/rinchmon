@@ -1,0 +1,13 @@
+Name:	gnome-terminal-
+State:	S (sleeping)
+Tgid:	1100
+Pid:	1100
+PPid:	1000
+Uid:	1002	1002	1002	1002
+Gid:	1002	1002	1002	1002
+VmRSS:	2048 kB
+RssAnon:	1024 kB
+RssFile:	1024 kB
+RssShmem:	0 kB
+VmSwap:	0 kB
+Threads:	1

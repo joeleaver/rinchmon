@@ -113,6 +113,8 @@ impl ProcessReader {
     /// a process that cannot be read makes that value
     /// [`Unavailable`].
     pub fn sample(&mut self, at: Instant, reads: &Reads<'_>) -> Result<&[Process], ProbeError> {
+        // A failed sample has seen nothing end.
+        self.ended.clear();
         self.files
             .lister
             .numbers(&self.proc_dir, &mut self.pids)
@@ -124,7 +126,6 @@ impl ProcessReader {
         if reads.waiting {
             self.files.read_delay_accounting();
         }
-        self.ended.clear();
         let mut old = self.processes.drain(..).peekable();
         for &pid in &self.pids {
             while let Some(gone) = old.next_if(|process| process.pid < pid) {
@@ -300,11 +301,14 @@ impl Files {
     fn read_cgroup(&mut self, process: &mut Process) {
         self.set_path(process.pid, "cgroup");
         process.cgroup_read = self.read_text();
-        let path = parse_cgroup(&self.buf).filter(|_| process.cgroup_read.is_ok());
-        let path = path.unwrap_or("");
+        let parsed = parse_cgroup(&self.buf).filter(|_| process.cgroup_read.is_ok());
+        let path = parsed.map_or("", |cgroup| cgroup.path);
         if process.cgroup != path {
             process.cgroup.clear();
             process.cgroup.push_str(path);
+        }
+        if let Some(cgroup) = parsed {
+            process.cgroup_hierarchy = cgroup.hierarchy;
         }
     }
 
@@ -320,20 +324,26 @@ impl Files {
             Ok(target) => target,
             Err(error) => {
                 process.cwd_read = Err(Unavailable::from(&error));
+                process.project = None;
                 return;
             }
         };
-        let changed = process.cwd_read.is_err() || process.cwd.as_bytes() != target;
+        let changed = process.cwd_read.is_err() || process.cwd_raw != target;
         process.cwd_read = Ok(());
         if changed {
+            process.cwd_raw.clear();
+            process.cwd_raw.extend_from_slice(target);
             process.cwd.clear();
-            process.cwd.push_str(&String::from_utf8_lossy(target));
-            process.project = find_repo(source, &process.cwd).and_then(|(root, git_file)| {
-                project_of(Some(RepoRoot {
-                    root: &root,
-                    git_file: git_file.as_deref(),
-                }))
-            });
+            process
+                .cwd
+                .push_str(&String::from_utf8_lossy(&process.cwd_raw));
+            process.project =
+                find_repo(source, process.pid, &process.cwd).and_then(|(root, git_file)| {
+                    project_of(Some(RepoRoot {
+                        root: &root,
+                        git_file: git_file.as_deref(),
+                    }))
+                });
         }
     }
 
@@ -368,24 +378,27 @@ impl Files {
         let listed = self.lister.numbers(Path::new(&self.path), &mut tids);
         let waits = listed
             .map_err(|error| Unavailable::from(&error))
-            .map(|()| self.sum_threads(pid, &tids));
+            .and_then(|()| self.sum_threads(pid, &tids));
         self.tids = tids;
         waits
     }
 
     /// Sums the waits of the threads `tids` of process `pid`. A thread that
-    /// has ended since the listing, or cannot be read, counts nothing.
-    fn sum_threads(&mut self, pid: u32, tids: &[u32]) -> Waits {
+    /// has ended since the listing, or cannot be read, counts nothing;
+    /// when no thread's can be read, the waits are unavailable.
+    fn sum_threads(&mut self, pid: u32, tids: &[u32]) -> Result<Waits, Unavailable> {
         let mut waits = Waits {
             cpu_ns: 0,
             io_ticks: self.delay_accounting.then_some(0),
         };
+        let mut read_any = false;
         for &tid in tids {
             self.set_thread_path(pid, tid, "schedstat");
             if self.read_text().is_ok()
                 && let Ok(sched) = parse_schedstat(&self.buf)
             {
                 waits.cpu_ns += sched.wait_ns;
+                read_any = true;
             }
             if let Some(io_ticks) = &mut waits.io_ticks {
                 self.set_thread_path(pid, tid, "stat");
@@ -396,18 +409,34 @@ impl Files {
                 }
             }
         }
-        waits
+        // A kernel built without scheduler statistics has no `schedstat`:
+        // the waits are unknown, not zero.
+        if read_any {
+            Ok(waits)
+        } else {
+            Err(Unavailable::Unreadable(ErrorKind::NotFound))
+        }
     }
 }
 
-/// The git repository the folder `cwd` (a path on the host) is in: the
+/// The git repository the folder `cwd` of process `pid` is in: the
 /// nearest folder at or above it that holds `.git`, and what that `.git`
 /// holds when it is a file. Looked up only when a working folder changes,
 /// so it may allocate.
-fn find_repo(source: &Source, cwd: &str) -> Option<(String, Option<String>)> {
+///
+/// The folder is looked up through the process's own root
+/// (`/proc/<pid>/root`), so a process in a container is looked up in its
+/// container. A folder that has been deleted (the kernel adds
+/// ` (deleted)` to the link) is in no repository.
+fn find_repo(source: &Source, pid: u32, cwd: &str) -> Option<(String, Option<String>)> {
+    if cwd.ends_with(" (deleted)") {
+        return None;
+    }
+    let root = source.proc_path(format!("{pid}/root"));
     let mut folder = Some(Path::new(cwd));
     while let Some(dir) = folder {
-        let git = source.host_path(dir).join(".git");
+        let relative = dir.strip_prefix("/").unwrap_or(dir);
+        let git = root.join(relative).join(".git");
         match std::fs::symlink_metadata(&git) {
             Ok(meta) if meta.is_dir() => return Some((dir.to_string_lossy().into_owned(), None)),
             Ok(meta) if meta.is_file() => {
@@ -428,3 +457,7 @@ fn find_repo(source: &Source, cwd: &str) -> Option<(String, Option<String>)> {
 #[cfg(test)]
 #[path = "reader_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "cwd_tests.rs"]
+mod cwd_tests;

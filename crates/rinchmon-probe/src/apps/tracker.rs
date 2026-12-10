@@ -11,7 +11,7 @@ use super::group::{Grouping, UnitKind, grouping};
 use super::history::History;
 use super::naming::{desktop_id, fallback_name, program, unit_name};
 use super::tree::{self, Node, Totals};
-use crate::process::Process;
+use crate::process::{CgroupHierarchy, Process};
 use crate::source::Source;
 
 /// How many histories of apps that went away are kept for new ones.
@@ -93,7 +93,9 @@ impl App {
         self.flatpak
     }
 
-    /// Its cgroup's own accounting at the last sample, for a unit.
+    /// Its cgroup's own accounting at the last sample, for a unit in the
+    /// cgroup v2 hierarchy; `None` on a system without one (cgroup v1
+    /// alone, where systemd's own hierarchy still names the unit).
     #[must_use]
     pub fn cgroup(&self) -> Option<&CgroupStats> {
         self.cgroup.as_ref()
@@ -125,7 +127,8 @@ impl App {
 ///
 /// While the same apps stay, an update allocates nothing; a new app
 /// allocates its name and key once, and reuses the history of one that
-/// went away.
+/// went away in an earlier update (one that goes away in the same update
+/// frees its history only after the new app is made).
 #[derive(Debug)]
 pub struct AppTracker {
     cgroups: CgroupFiles,
@@ -299,7 +302,9 @@ impl AppTracker {
         let Ok(Some(path)) = process.cgroup() else {
             return None;
         };
-        let Grouping::Unit { cgroup, unit, kind } = grouping(path) else {
+        // Only a cgroup in the v2 hierarchy has accounting files to read.
+        let accounted = path.hierarchy == CgroupHierarchy::Unified && self.cgroups.has_hierarchy();
+        let Grouping::Unit { cgroup, unit, kind } = grouping(path.path) else {
             return None;
         };
         let app = if let Some(&app) = self.by_cgroup.get(cgroup) {
@@ -316,7 +321,7 @@ impl AppTracker {
                     name,
                     desktop_id,
                     flatpak,
-                    cgroup: Some(CgroupStats::default()),
+                    cgroup: accounted.then(CgroupStats::default),
                     last_cpu: None,
                     totals: Totals::default(),
                     first_root: None,

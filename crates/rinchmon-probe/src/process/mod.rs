@@ -39,8 +39,8 @@ mod reader;
 
 pub use load::ProcessLoad;
 pub use parse::{
-    MemoryDetail, ProcStat, ProcessState, SchedStat, Status, parse_cgroup, parse_schedstat,
-    parse_smaps_rollup, parse_stat, parse_status,
+    CgroupHierarchy, CgroupPath, MemoryDetail, ProcStat, ProcessState, SchedStat, Status,
+    parse_cgroup, parse_schedstat, parse_smaps_rollup, parse_stat, parse_status,
 };
 pub use project::{Project, RepoRoot, project_of};
 pub use reader::{Ended, ProcessReader, Reads};
@@ -62,9 +62,13 @@ pub struct Process {
     cmdline: String,
     cmdline_read: Result<(), Unavailable>,
     cwd: String,
+    /// The link's target as the kernel wrote it, which need not be UTF-8,
+    /// to tell whether it changed.
+    cwd_raw: Vec<u8>,
     cwd_read: Result<(), Unavailable>,
     project: Option<Project>,
     cgroup: String,
+    cgroup_hierarchy: CgroupHierarchy,
     cgroup_read: Result<(), Unavailable>,
     memory: Option<(Instant, Result<MemoryDetail, Unavailable>)>,
     load: ProcessLoad,
@@ -85,9 +89,11 @@ impl Process {
             cmdline: String::new(),
             cmdline_read: UNREAD,
             cwd: String::new(),
+            cwd_raw: Vec::new(),
             cwd_read: UNREAD,
             project: None,
             cgroup: String::new(),
+            cgroup_hierarchy: CgroupHierarchy::Unified,
             cgroup_read: UNREAD,
             memory: None,
             load: ProcessLoad::default(),
@@ -106,6 +112,7 @@ impl Process {
         self.cmdline.clear();
         self.cmdline_read = UNREAD;
         self.cwd.clear();
+        self.cwd_raw.clear();
         self.cwd_read = UNREAD;
         self.project = None;
         self.cgroup.clear();
@@ -192,16 +199,21 @@ impl Process {
         self.project.as_ref()
     }
 
-    /// Its cgroup v2 path, such as
-    /// `/user.slice/user-1000.slice/user@1000.service/app.slice/app-x.scope`;
-    /// `None` on a system with cgroup v1 alone.
+    /// Its cgroup, as [`parse_cgroup`] chooses it: the v2 path, such as
+    /// `/user.slice/user-1001.slice/user@1001.service/app.slice/app-x.scope`,
+    /// or systemd's v1 one. `None` when neither is there (cgroup v1 without
+    /// systemd).
     ///
     /// # Errors
     ///
     /// Why the file could not be read.
-    pub fn cgroup(&self) -> Result<Option<&str>, Unavailable> {
-        self.cgroup_read
-            .map(|()| (!self.cgroup.is_empty()).then_some(self.cgroup.as_str()))
+    pub fn cgroup(&self) -> Result<Option<CgroupPath<'_>>, Unavailable> {
+        self.cgroup_read.map(|()| {
+            (!self.cgroup.is_empty()).then_some(CgroupPath {
+                path: self.cgroup.as_str(),
+                hierarchy: self.cgroup_hierarchy,
+            })
+        })
     }
 
     /// Its proportional memory from `smaps_rollup`, and when it was read;

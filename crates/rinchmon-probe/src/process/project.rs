@@ -29,10 +29,9 @@ pub struct Project {
 /// - A main worktree is named by its folder: `/src/rinch` is `rinch`.
 /// - A linked worktree's `.git` file points into the main repository's
 ///   `.git/worktrees/`: the project is named by the main repository's
-///   folder, and the worktree by its own. A folder `/src/rinch/.claude/
-///   worktrees/lucid-liskov` whose `.git` says `gitdir:
-///   /src/rinch/.git/worktrees/lucid-liskov` is `rinch`, worktree
-///   `lucid-liskov`.
+///   folder, and the worktree by its own, wherever it is. A folder
+///   `/work/fix-x` whose `.git` says `gitdir: /src/rinch/.git/worktrees/fix-x`
+///   is `rinch`, worktree `fix-x`.
 /// - A submodule's `.git` file points into its parent's `.git/modules/`:
 ///   it is a project of its own, named by its folder.
 #[must_use]

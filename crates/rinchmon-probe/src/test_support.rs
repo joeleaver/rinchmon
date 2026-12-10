@@ -1,6 +1,6 @@
 //! Helpers the collectors' tests share.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::source::Source;
 
@@ -118,13 +118,19 @@ pub(crate) fn fake_process(dir: &tempfile::TempDir, process: &FakeProcess<'_>) {
     );
     write(dir, &format!("proc/{pid}/schedstat"), "1000 2000 3\n");
     if let Some(cwd) = process.cwd {
-        let link = dir.path().join(format!("proc/{pid}/cwd"));
-        match std::fs::remove_file(&link) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                panic!("the old cwd link could not be removed: {error}")
-            }
-            _ => {}
-        }
-        std::os::unix::fs::symlink(cwd, link).expect("a cwd link");
+        relink(dir.path().join(format!("proc/{pid}/cwd")), Path::new(cwd));
+        // Its root is the scratch directory, which stands for `/`.
+        relink(dir.path().join(format!("proc/{pid}/root")), dir.path());
     }
+}
+
+/// Makes `link` a symbolic link to `target`, replacing one already there.
+fn relink(link: PathBuf, target: &Path) {
+    match std::fs::remove_file(&link) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            panic!("the old link could not be removed: {error}")
+        }
+        _ => {}
+    }
+    std::os::unix::fs::symlink(target, link).expect("a link");
 }

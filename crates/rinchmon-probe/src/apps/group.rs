@@ -1,5 +1,12 @@
 //! Which group a process's cgroup puts it in: a pure function of the
 //! cgroup's path.
+//!
+//! The names it knows are the ones systemd defines, not any one system's:
+//! `user-<uid>.slice`, `user@<uid>.service`, `session-<n>.scope`,
+//! `init.scope` and `app.slice` (`systemd.special(7)`, and systemd's
+//! "Desktop Environment Integration" for `app.slice` and the `app-*`
+//! units). The uid is read from the path, whichever it is. A path systemd
+//! did not make, such as the `/openrc.<service>` of `OpenRC`, is no unit.
 
 /// What sort of group a systemd unit is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -40,7 +47,8 @@ pub enum Grouping<'a> {
     None,
 }
 
-/// The group the cgroup v2 path `path` puts its processes in.
+/// The group the cgroup path `path` (from the v2 hierarchy, or systemd's
+/// own on cgroup v1) puts its processes in.
 ///
 /// The unit is the first `.service` or `.scope` in the path, below the
 /// user's manager (`user@<uid>.service`) when the path is under one.

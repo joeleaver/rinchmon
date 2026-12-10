@@ -174,6 +174,30 @@ fn units_and_desktop_ids() {
         desktop_id("app-gnome\\x2dterminal@a1b2.service"),
         Some(("gnome-terminal".to_owned(), false))
     );
+    assert_eq!(
+        desktop_id("app-gnome-org.gnome.Nautilus-2345.scope"),
+        Some(("org.gnome.Nautilus".to_owned(), false)),
+        "a launcher before the id"
+    );
+    assert_eq!(
+        desktop_id("app-flatpak-org.example.My\\x2dApp-12.scope"),
+        Some(("org.example.My-App".to_owned(), true)),
+        "escapes are undone after the launcher is split off"
+    );
+    assert_eq!(
+        desktop_id("app-gnome-firefox-99.scope"),
+        Some(("firefox".to_owned(), false))
+    );
+    assert_eq!(
+        desktop_id("app-org.kde.spectacle.service"),
+        Some(("org.kde.spectacle".to_owned(), false)),
+        "a service with no random part"
+    );
+    assert_eq!(
+        desktop_id("app-x.scope"),
+        None,
+        "a scope with no random part"
+    );
     assert_eq!(desktop_id("pipewire.service"), None);
     assert_eq!(desktop_id("app-.scope"), None);
     assert_eq!(

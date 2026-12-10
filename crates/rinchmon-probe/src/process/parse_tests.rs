@@ -139,16 +139,59 @@ fn smaps_rollup_of_a_claude_code_session() {
     assert!(parse_smaps_rollup("Pss: 12 pages\n").is_err());
 }
 
+fn unified(path: &str) -> CgroupPath<'_> {
+    CgroupPath {
+        path,
+        hierarchy: CgroupHierarchy::Unified,
+    }
+}
+
+fn systemd_v1(path: &str) -> CgroupPath<'_> {
+    CgroupPath {
+        path,
+        hierarchy: CgroupHierarchy::SystemdV1,
+    }
+}
+
 #[test]
 fn cgroup_takes_the_unified_line() {
     assert_eq!(
         parse_cgroup(&captured(1_507_891, "cgroup")),
-        Some(
+        Some(unified(
             "/user.slice/user-1000.slice/user@1000.service/app.slice/app-com.anthropic.Claude-1507891.scope"
-        )
+        ))
     );
-    assert_eq!(parse_cgroup(&captured(2, "cgroup")), Some("/"));
-    assert_eq!(parse_cgroup("12:cpu:/x\n"), None, "cgroup v1 alone");
+    assert_eq!(parse_cgroup(&captured(2, "cgroup")), Some(unified("/")));
+    assert_eq!(parse_cgroup(""), None, "the process ended");
+}
+
+/// The layouts `cgroups(7)` and systemd's cgroup documentation describe.
+#[test]
+fn cgroup_on_v1_and_hybrid_systems() {
+    let unit = "/user.slice/user-1001.slice/user@1001.service/app.slice/app-x-1.scope";
+    let legacy = format!("12:memory:/user.slice\n3:cpu,cpuacct:/\n1:name=systemd:{unit}\n");
+    assert_eq!(
+        parse_cgroup(&legacy),
+        Some(systemd_v1(unit)),
+        "cgroup v1 alone"
+    );
+    let hybrid = format!("12:memory:/user.slice\n1:name=systemd:{unit}\n0::{unit}\n");
+    assert_eq!(
+        parse_cgroup(&hybrid),
+        Some(unified(unit)),
+        "v2 used as well"
+    );
+    let unused_v2 = format!("1:name=systemd:{unit}\n0::/\n");
+    assert_eq!(
+        parse_cgroup(&unused_v2),
+        Some(systemd_v1(unit)),
+        "v2 mounted, but systemd places processes in v1"
+    );
+    assert_eq!(
+        parse_cgroup("12:cpu:/x\n4:memory:/x\n"),
+        None,
+        "cgroup v1 without systemd"
+    );
 }
 
 #[test]

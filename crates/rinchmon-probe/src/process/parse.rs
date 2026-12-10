@@ -303,12 +303,64 @@ pub fn parse_smaps_rollup(text: &str) -> Result<MemoryDetail, ParseError> {
     Ok(detail)
 }
 
-/// The cgroup v2 path in `/proc/<pid>/cgroup`: the line `0::<path>`.
-/// `None` on a system with only cgroup v1, or for a process that has ended
-/// (its file is empty).
+/// Which cgroup hierarchy a [`CgroupPath`] is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CgroupHierarchy {
+    /// The cgroup v2 hierarchy (`0::<path>`), whose cgroups have their own
+    /// accounting files.
+    Unified,
+    /// systemd's own cgroup v1 hierarchy (`<n>:name=systemd:<path>`), on a
+    /// system without v2: it names the units, but holds no accounting.
+    SystemdV1,
+}
+
+/// A process's cgroup, from `/proc/<pid>/cgroup`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CgroupPath<'a> {
+    /// The path from the hierarchy's root, such as `/system.slice/x.service`.
+    pub path: &'a str,
+    /// The hierarchy it is in.
+    pub hierarchy: CgroupHierarchy,
+}
+
+/// The cgroup that places a process, from `/proc/<pid>/cgroup` as
+/// `cgroups(7)` describes it: one `id:controllers:path` line a hierarchy.
+///
+/// The cgroup v2 line (`0::<path>`) is taken, unless it is the root while
+/// systemd's v1 hierarchy (`name=systemd`) places the process deeper: a
+/// "hybrid" system whose v2 hierarchy is mounted but not used by systemd.
+/// With no v2 line (cgroup v1 alone), systemd's v1 line is taken. `None`
+/// when neither is there (v1 without systemd), and for a process that has
+/// ended (its file is empty).
 #[must_use]
-pub fn parse_cgroup(text: &str) -> Option<&str> {
-    text.lines().find_map(|line| line.strip_prefix("0::"))
+pub fn parse_cgroup(text: &str) -> Option<CgroupPath<'_>> {
+    let mut unified = None;
+    let mut systemd = None;
+    for line in text.lines() {
+        if let Some(path) = line.strip_prefix("0::") {
+            unified = Some(path);
+        } else if let Some((_, rest)) = line.split_once(':')
+            && let Some((controllers, path)) = rest.split_once(':')
+            && controllers.split(',').any(|name| name == "name=systemd")
+        {
+            systemd = Some(path);
+        }
+    }
+    let unified = unified.map(|path| CgroupPath {
+        path,
+        hierarchy: CgroupHierarchy::Unified,
+    });
+    let systemd = systemd.map(|path| CgroupPath {
+        path,
+        hierarchy: CgroupHierarchy::SystemdV1,
+    });
+    match (unified, systemd) {
+        (Some(unified), Some(systemd)) if unified.path == "/" && systemd.path != "/" => {
+            Some(systemd)
+        }
+        (Some(unified), _) => Some(unified),
+        (None, systemd) => systemd,
+    }
 }
 
 #[cfg(test)]
