@@ -280,3 +280,45 @@ fn waiting_a_kernel_never_provides_is_said_to_be_permanent() {
     let waiting = collectors.take(start, false).waiting.unwrap_err();
     assert!(!waiting.is_permanent(), "{waiting:?}");
 }
+
+#[test]
+fn processes_are_read_only_when_asked_for() {
+    let source = desktop();
+    let mut collectors = Collectors::new(&source);
+    assert!(collectors.take(Instant::now(), false).processes.is_none());
+
+    let demand = SharedDemand::default();
+    let plan = ProcessPlan {
+        memory: crate::process::MemoryPlan {
+            per_sample: 2,
+            ..crate::process::MemoryPlan::default()
+        },
+        ..ProcessPlan::default()
+    };
+    let mut collectors = Collectors::new(&source).with_processes(&source, plan, demand.clone());
+    let at = Instant::now();
+    let sample = collectors.take(at, false);
+    let processes = sample.processes.expect("asked for").expect("read");
+    assert!(processes.apps.iter().any(|app| app.name() == "Claude"));
+    assert_eq!(processes.nodes.len(), processes.processes.len());
+    let read = |processes: &[crate::process::Process]| {
+        processes
+            .iter()
+            .filter(|process| process.memory().is_some())
+            .count()
+    };
+    assert_eq!(read(processes.processes), 0, "nothing was stale before");
+
+    // The two biggest unread are read on the next sample, and the
+    // processes asked for besides.
+    demand.set(|demand| demand.memory_of.push(2_537_082));
+    let sample = collectors.take(at + Duration::from_secs(1), false);
+    let processes = sample.processes.expect("asked for").expect("read");
+    assert_eq!(read(processes.processes), 3);
+    assert!(
+        processes
+            .processes
+            .iter()
+            .any(|process| process.pid() == 2_537_082 && process.memory().is_some())
+    );
+}

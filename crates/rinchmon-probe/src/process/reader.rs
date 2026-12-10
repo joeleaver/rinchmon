@@ -20,8 +20,7 @@ use crate::source::Source;
 /// that starts reuses an ended one's buffers instead of allocating.
 const SPARE_PROCESSES: usize = 256;
 
-/// What to read on a sample beyond `stat` and `status`, which are read
-/// every time.
+/// What to read on a sample beyond `stat`, which is read every time.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Reads<'a> {
     /// Read the waiting for a CPU (and for I/O, with delay accounting on)
@@ -32,15 +31,16 @@ pub struct Reads<'a> {
     /// all; an app's waiting is its cgroup's
     /// [`cpu_pressure`](crate::apps::CgroupStats::cpu_pressure) instead.
     /// A process left out has no waiting until it has been asked for on
-    /// two samples running. The list is searched for each process: it is
-    /// meant for the rows on screen, not every pid.
+    /// two samples running. In increasing order, as it is searched by
+    /// halves; a pid out of order may be missed.
     pub waiting_of: &'a [u32],
     /// Read the proportional memory (`smaps_rollup`) of this part of the
     /// processes: [`Part::ALL`] for every one, or a part of them on each
     /// sample, so the cost of reading them all is spread over several.
     pub memory: Option<Part>,
     /// Read the proportional memory of these processes, by pid, even when
-    /// [`memory`](Self::memory) is off: the rows the user has expanded.
+    /// [`memory`](Self::memory) is off: the rows the user has expanded. In
+    /// increasing order, as [`waiting_of`](Self::waiting_of) is.
     pub memory_of: &'a [u32],
     /// Read every process's working folder, cgroup and `status` (its user,
     /// the parts of its resident memory, and swap) again.
@@ -296,10 +296,12 @@ impl Files {
             self.read_cgroup(process);
             self.read_cwd(process, source);
         }
-        if reads.memory.is_some_and(|part| part.holds(pid)) || reads.memory_of.contains(&pid) {
+        if reads.memory.is_some_and(|part| part.holds(pid))
+            || reads.memory_of.binary_search(&pid).is_ok()
+        {
             self.read_memory(process, at);
         }
-        if reads.waiting_of.contains(&pid) {
+        if reads.waiting_of.binary_search(&pid).is_ok() {
             match self.read_waits(process) {
                 Ok(waits) => process.load.advance_waits(
                     &mut process.counters,

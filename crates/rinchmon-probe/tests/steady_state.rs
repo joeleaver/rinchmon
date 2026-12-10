@@ -183,7 +183,7 @@ fn processes_and_apps_on_the_fixture() -> impl FnMut() {
     let mut at = Instant::now();
     move || {
         let reads = Reads {
-            waiting_of: &[2_537_086, 2_537_082, 1_507_891],
+            waiting_of: &[1_507_891, 2_537_082, 2_537_086],
             memory: Some(Part::ALL),
             memory_of: &[2_537_086],
             refresh: true,
@@ -197,18 +197,38 @@ fn processes_and_apps_on_the_fixture() -> impl FnMut() {
 }
 
 /// Takes a sample of every collector together, the sensors included, as
-/// the sampler does, with rates against the sample before.
+/// the sampler does, with rates against the sample before, and every
+/// process by the sampler's plan, with a demand set out of order.
 #[cfg(test)]
 fn every_collector_with_rates() -> impl FnMut() {
     let source =
         Source::at(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/desktop-32-threads"));
-    let mut collectors = sampler::Collectors::new(&source);
+    let demand = sampler::SharedDemand::default();
+    demand.set(|demand| {
+        demand.waiting_of.extend([2_537_086, 1_507_891]);
+        demand.memory_of.push(2_537_086);
+    });
+    let plan = sampler::ProcessPlan {
+        refresh_every: 2,
+        cgroups_every: 2,
+        ..sampler::ProcessPlan::default()
+    };
+    let mut collectors = sampler::Collectors::new(&source).with_processes(&source, plan, demand);
     let mut at = Instant::now();
+    // The plan's lists grow to the machine over the first samples: what is
+    // stale is read on the sample after it is found.
+    for _ in 0..3 {
+        at += Duration::from_secs(301);
+        let _sample = collectors.take(at, true);
+    }
     move || {
-        at += Duration::from_secs(1);
+        // Long enough between samples that every process's memory is out
+        // of date again, so each sample reads some.
+        at += Duration::from_secs(301);
         let sample = collectors.take(at, true);
         assert_eq!(sample.cpu.unwrap().cores.len(), 32);
         assert!(sample.sensors.unwrap().is_ok());
+        assert_eq!(sample.processes.unwrap().unwrap().processes.len(), 19);
     }
 }
 

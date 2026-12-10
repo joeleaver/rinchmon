@@ -41,6 +41,7 @@ mod load;
 mod parse;
 mod project;
 mod reader;
+mod stale;
 
 pub use load::ProcessLoad;
 pub use parse::{
@@ -49,6 +50,7 @@ pub use parse::{
 };
 pub use project::{Project, RepoRoot, project_of};
 pub use reader::{Ended, Part, ProcessReader, Reads};
+pub use stale::{MemoryPlan, Staleness, stale_memory};
 
 use std::time::Instant;
 
