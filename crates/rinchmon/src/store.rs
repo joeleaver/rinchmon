@@ -95,11 +95,12 @@ impl Store {
     /// Adds `frame`'s values, recorded at `at`, to every history.
     pub fn record(&mut self, frame: &Frame, at: SystemTime) {
         self.latest = Some(at);
+        let sensed = frame.sensed();
         let mut memory_had = [true; MEMORY_SERIES];
         memory_had[MEMORY_ZRAM] = frame.has_zram();
         memory_had[MEMORY_SWAP] = frame.has_swap();
         self.memory_had.push(bits(memory_had));
-        self.temperatures_had.push(bits(frame.sensed()));
+        self.temperatures_had.push(bits(sensed));
         let load = frame.cpu.ok().and_then(|cpu| {
             let busy = cpu.busy?;
             Some([busy / 100.0 * f64::from(cpu.cores), count(cpu.blocked)])
@@ -124,7 +125,14 @@ impl Store {
         push(&mut self.disks, disks.as_ref().map(<[f64; 2]>::as_slice));
         let net = frame.net_rates().map(|(rx, tx)| [rx, tx]);
         push(&mut self.net, net.as_ref().map(<[f64; 2]>::as_slice));
-        let hottest = frame.hottest().map(|hottest| hottest.unwrap_or(f64::NAN));
+        // Only the kinds with a line: a sensor of no known kind is not
+        // drawn beside the known ones.
+        let mut hottest = [f64::NAN; Device::ALL.len()];
+        for ((slot, reading), line) in hottest.iter_mut().zip(frame.hottest()).zip(sensed) {
+            if line {
+                *slot = reading.unwrap_or(f64::NAN);
+            }
+        }
         push(&mut self.temperatures, Some(&hottest));
 
         self.record_gpus(frame);

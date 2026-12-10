@@ -2,7 +2,8 @@ use std::time::SystemTime;
 
 use super::{MEMORY_SWAP, MEMORY_ZRAM, Store};
 use crate::frame::{
-    CpuNow, DiskRatesNow, DiskValues, Frame, GpuValues, Head, Item, MemoryNow, SwapValues, ZramNow,
+    ChipValues, CpuNow, Device, DiskRatesNow, DiskValues, Frame, GpuValues, Head, Item, Labelled,
+    MemoryNow, SwapValues, ZramNow,
 };
 
 const GIB: u64 = 1 << 30;
@@ -171,4 +172,41 @@ fn what_the_machine_had_is_kept_for_each_sample() {
     let without = 0b1_1111 & !(1 << MEMORY_SWAP) & !(1 << MEMORY_ZRAM);
     assert_eq!(had, [0b1_1111, without, without], "a gap keeps what it had");
     assert_eq!(store.temperatures_had.iter().collect::<Vec<_>>(), [0, 0, 0]);
+}
+
+/// `frame` with a chip of kind `device` reading `celsius`.
+fn with_chip(mut frame: Frame, device: Device, celsius: f64) -> Frame {
+    frame.chips.list.push(Item {
+        head: Head::default(),
+        values: ChipValues {
+            device,
+            temperatures: vec![Labelled {
+                value: Ok(celsius),
+                ..Labelled::default()
+            }],
+            ..ChipValues::default()
+        },
+    });
+    frame
+}
+
+#[test]
+fn a_sensor_of_no_known_kind_is_drawn_only_when_it_is_the_only_kind() {
+    let latest = |store: &Store| -> Vec<Option<f64>> {
+        store
+            .temperatures
+            .series()
+            .iter()
+            .map(|series| series.latest().filter(|value| value.is_finite()))
+            .collect()
+    };
+    let mut store = Store::new(10);
+    let other = with_chip(frame(&[], 0.0), Device::Other, 99.0);
+    store.record(
+        &with_chip(other.clone(), Device::Cpu, 60.0),
+        SystemTime::now(),
+    );
+    assert_eq!(latest(&store), [Some(60.0), None, None, None, None]);
+    store.record(&other, SystemTime::now());
+    assert_eq!(latest(&store), [None, None, None, None, Some(99.0)]);
 }
