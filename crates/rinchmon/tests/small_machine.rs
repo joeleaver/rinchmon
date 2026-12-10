@@ -13,7 +13,10 @@ use support::{DESKTOP, attributes, copy_tree, has_rates, mount, texts, wait_for}
 /// A hand-built fixture of a 2-thread virtual machine: no GPU, no
 /// temperature sensor, no swap or zram, one virtio disk, one wired
 /// interface.
-const SMALL_VM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/vm-2-threads");
+const SMALL_VM: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../rinchmon-probe/tests/fixtures/vm-2-threads"
+);
 
 /// Whether the first node `selector` finds is left out.
 fn hidden(app: &TestApp, selector: &str) -> bool {

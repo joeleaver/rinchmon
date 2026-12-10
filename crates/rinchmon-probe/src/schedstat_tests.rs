@@ -249,3 +249,46 @@ fn a_changed_file_is_read_again() {
         .waiting_since(&earlier, Duration::from_secs(1));
     assert!((waiting - 2.0).abs() < f32::EPSILON);
 }
+
+#[test]
+fn for_a_sampler_a_kernel_without_the_file_never_provides_it() {
+    let (dir, source) = scratch();
+    let mut reader = SchedStatReader::new(&source);
+    assert_eq!(reader.sample_item().err(), Some(Unavailable::NotProvided));
+    // Not read again: a kernel built without it never grows it.
+    write(
+        &dir,
+        "proc/schedstat",
+        "version 15\ncpu0 0 0 0 0 0 0 1 2 3\n",
+    );
+    assert_eq!(reader.sample_item().err(), Some(Unavailable::NotProvided));
+}
+
+#[test]
+fn for_a_sampler_an_unknown_version_is_not_provided() {
+    let (dir, source) = scratch();
+    write(
+        &dir,
+        "proc/schedstat",
+        "version 99\ncpu0 0 0 0 0 0 0 1 2 3\n",
+    );
+    let mut reader = SchedStatReader::new(&source);
+    assert_eq!(reader.sample_item().err(), Some(Unavailable::NotProvided));
+}
+
+#[test]
+fn for_a_sampler_a_malformed_cpu_line_passes() {
+    let (dir, source) = scratch();
+    write(&dir, "proc/schedstat", "version 15\ncpu0 0 0\n");
+    let mut reader = SchedStatReader::new(&source);
+    assert_eq!(
+        reader.sample_item().err(),
+        Some(Unavailable::Malformed { line: 2 })
+    );
+    write(
+        &dir,
+        "proc/schedstat",
+        "version 15\ncpu0 0 0 0 0 0 0 1 2 3\n",
+    );
+    assert_eq!(reader.sample_item().map(|stat| stat.cpus.len()), Ok(1));
+}

@@ -1,0 +1,13 @@
+Name:	kworker/0:0
+State:	S (sleeping)
+Tgid:	3
+Pid:	3
+PPid:	2
+Uid:	0	0	0	0
+Gid:	0	0	0	0
+VmRSS:	0 kB
+RssAnon:	0 kB
+RssFile:	0 kB
+RssShmem:	0 kB
+VmSwap:	0 kB
+Threads:	1

@@ -29,6 +29,14 @@ pub enum ChipParent {
         /// The device's `type`.
         kind: Option<u8>,
     },
+    /// A thermal zone, with its `type` when it could be read: the thermal
+    /// core makes a hwmon chip of the zones of each type, as a child of the
+    /// first of them (`drivers/thermal/thermal_hwmon.c`), and names the chip
+    /// after the type with `-` made `_` (`cpu-thermal` is `cpu_thermal`).
+    ThermalZone {
+        /// The zone's `type`.
+        kind: Option<String>,
+    },
     /// A device on another bus or class, named as sysfs names it (`i2c`,
     /// `platform`, `acpi`).
     Other(String),
@@ -60,6 +68,9 @@ impl ChipParent {
                     .and_then(|()| parse_hex(buf.trim())),
             },
             "nvme" => Self::Nvme,
+            "thermal" => Self::ThermalZone {
+                kind: sysfs::read_text(&device.join("type")).and_then(Result::ok),
+            },
             "scsi" => Self::Scsi {
                 kind: sysfs::read_value(&device.join("type"), &mut buf).ok(),
             },

@@ -1,0 +1,6 @@
+17 22 0:16 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw
+18 22 0:17 / /sys rw,nosuid,nodev,noexec,relatime - sysfs sysfs rw
+19 22 0:5 / /dev rw,nosuid,relatime - devtmpfs devtmpfs rw,size=10240k,nr_inodes=482411,mode=755
+22 1 179:2 / / rw,relatime - ext4 /dev/mmcblk0p2 rw
+23 22 0:20 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime - cgroup2 cgroup2 rw,nsdelegate
+24 22 179:1 / /boot rw,relatime - vfat /dev/mmcblk0p1 rw,fmask=0022,dmask=0022,codepage=437,iocharset=ascii,shortname=mixed,errors=remount-ro

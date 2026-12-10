@@ -49,6 +49,7 @@ pub mod swap;
 mod sysfs;
 #[cfg(test)]
 mod test_support;
+pub mod thermal;
 pub mod vmstat;
 pub mod zram;
 

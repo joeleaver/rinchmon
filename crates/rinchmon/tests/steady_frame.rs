@@ -141,9 +141,24 @@ fn two(series: &[History<f64>]) -> [&History<f64>; 2] {
 
 #[test]
 fn a_steady_sample_allocates_nothing_in_the_window() {
+    // The desktop has hwmon chips and GPUs; the board, thermal zones shown
+    // beside a hwmon chip; the server, zones left out for its chips.
+    for machine in [
+        "desktop-32-threads",
+        "arm-board-openrc",
+        "server-lvm-raid-luks",
+    ] {
+        steady_on(machine);
+    }
+}
+
+/// Samples `machine` until steady, then checks that a steady sample
+/// allocates nothing.
+fn steady_on(machine: &str) {
     let source = Source::at(
         Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../rinchmon-probe/tests/fixtures/desktop-32-threads"),
+            .join("../rinchmon-probe/tests/fixtures")
+            .join(machine),
     );
     let mut collectors = Collectors::new(&source);
     let handoff = Handoff::new(600);
@@ -178,7 +193,9 @@ fn a_steady_sample_allocates_nothing_in_the_window() {
         at += Duration::from_secs(1);
         let sample = collectors.take(at, true);
         handoff.post(&sample, SystemTime::now(), |_| {});
-        let mailbox = reader.take(&handoff).expect("each sample is new");
+        let mailbox = reader
+            .take(&handoff)
+            .unwrap_or_else(|| panic!("{machine}: each sample is new"));
         latest.clone_from(mailbox.frame());
         store.clone_from(mailbox.store());
         drop(mailbox);
@@ -198,7 +215,7 @@ fn a_steady_sample_allocates_nothing_in_the_window() {
     assert_eq!(
         ALLOCATIONS.load(Ordering::Relaxed) - before,
         0,
-        "a steady sample allocated in the window's data"
+        "{machine}: a steady sample allocated in the window's data"
     );
-    assert!(out.0 > 0, "something was drawn");
+    assert!(out.0 > 0, "{machine}: something was drawn");
 }

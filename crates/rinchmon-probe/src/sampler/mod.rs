@@ -1,8 +1,9 @@
 //! Sampling every collector on a thread of its own, on a steady schedule.
 //!
 //! A [`Sampler`] runs [`Collectors::take`] once every
-//! [`interval`](Config::interval), reads the hwmon sensors, which are slow,
-//! only every [`sensors_interval`](Config::sensors_interval), and hands each
+//! [`interval`](Config::interval), reads the hwmon sensors and thermal
+//! zones, which are slow, only every
+//! [`sensors_interval`](Config::sensors_interval), and hands each
 //! [`Sample`] to a callback. It uses a plain `std` thread, no async runtime,
 //! and stops when it is dropped.
 
@@ -24,8 +25,8 @@ use crate::source::Source;
 pub struct Config {
     /// The time between samples: one second by default.
     pub interval: Duration,
-    /// The time between reads of the hwmon sensors: five seconds by
-    /// default. A full read blocks for tens of milliseconds (each NVM
+    /// The time between reads of the hwmon sensors and thermal zones: five
+    /// seconds by default. A full read blocks for tens of milliseconds (each NVM
     /// Express temperature is a command to the drive, each memory module's
     /// a read over the system management bus), so they are read less often
     /// than the rest. They are read on the first sample, then on the first

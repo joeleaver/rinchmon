@@ -20,7 +20,7 @@ mod totals;
 use rinchmon_probe::Unavailable;
 use rinchmon_probe::sampler::Sample;
 
-pub use device::{DRIVERS, Device};
+pub use device::{DRIVERS, Device, ZONE_TYPES};
 pub use fill::bytes;
 pub use items::{Head, Item, Items, Labelled, Reading, fill_vec, set, set_joined, set_str};
 pub use system::{HostNow, LoadNow, MountValues};
@@ -313,7 +313,11 @@ impl Frame {
         system::mounts(&mut self.mounts, sample);
         self.chips_read = sample.sensors.is_some();
         if let Some(chips) = sample.sensors {
-            fill::chips(&mut self.chips, chips, sample.gpus);
+            let zones = sample
+                .thermal_zones
+                .and_then(Result::ok)
+                .unwrap_or_default();
+            fill::chips(&mut self.chips, chips, zones, sample.gpus);
         }
     }
 

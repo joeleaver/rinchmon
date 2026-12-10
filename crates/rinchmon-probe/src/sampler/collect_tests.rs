@@ -255,10 +255,9 @@ fn waiting_is_the_run_queue_wait_over_the_time_between_samples() {
 #[test]
 fn waiting_a_kernel_never_provides_is_said_to_be_permanent() {
     let (dir, source) = scratch();
-    let mut collectors = Collectors::new(&source);
     let start = Instant::now();
     // No file: a kernel built without CONFIG_SCHEDSTATS.
-    let missing = collectors.take(start, false).waiting;
+    let missing = Collectors::new(&source).take(start, false).waiting;
     assert_eq!(missing, Err(Unavailable::NotProvided));
     // A format version whose fields are not known, or no version at all.
     for text in [
@@ -267,7 +266,7 @@ fn waiting_a_kernel_never_provides_is_said_to_be_permanent() {
         "",
     ] {
         write(&dir, "proc/schedstat", text);
-        let waiting = collectors.take(start, false).waiting;
+        let waiting = Collectors::new(&source).take(start, false).waiting;
         assert_eq!(waiting, Err(Unavailable::NotProvided), "{text:?}");
         assert!(waiting.unwrap_err().is_permanent());
     }
@@ -277,8 +276,36 @@ fn waiting_a_kernel_never_provides_is_said_to_be_permanent() {
         "proc/schedstat",
         "version 16\ncpu0 0 x 0 0 0 0 0 0 0\n",
     );
+    let mut collectors = Collectors::new(&source);
     let waiting = collectors.take(start, false).waiting.unwrap_err();
     assert!(!waiting.is_permanent(), "{waiting:?}");
+    // And does: the file is read again.
+    write(
+        &dir,
+        "proc/schedstat",
+        "version 16\ncpu0 0 0 0 0 0 0 0 0 0\n",
+    );
+    assert_eq!(collectors.take(start, false).waiting, Ok(None));
+}
+
+#[test]
+fn waiting_a_kernel_never_provides_is_not_read_again() {
+    let (dir, source) = scratch();
+    let mut collectors = Collectors::new(&source);
+    let start = Instant::now();
+    assert_eq!(
+        collectors.take(start, false).waiting,
+        Err(Unavailable::NotProvided)
+    );
+    write(
+        &dir,
+        "proc/schedstat",
+        "version 15\ncpu0 0 0 0 0 0 0 0 0 0\n",
+    );
+    assert_eq!(
+        collectors.take(start, false).waiting,
+        Err(Unavailable::NotProvided)
+    );
 }
 
 #[test]

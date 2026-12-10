@@ -1,0 +1,13 @@
+Name:	ash
+State:	S (sleeping)
+Tgid:	522
+Pid:	522
+PPid:	521
+Uid:	1001	1001	1001	1001
+Gid:	1001	1001	1001	1001
+VmRSS:	2048 kB
+RssAnon:	1024 kB
+RssFile:	1024 kB
+RssShmem:	0 kB
+VmSwap:	0 kB
+Threads:	1
