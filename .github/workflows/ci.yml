@@ -42,6 +42,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/rust-toolchain
+      - uses: ./.github/actions/system-packages
       - uses: ./.github/actions/build-cache
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
@@ -54,6 +55,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/rust-toolchain
+      - uses: ./.github/actions/system-packages
       - uses: ./.github/actions/build-cache
       - run: cargo test --workspace --locked
 
@@ -68,6 +70,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/rust-toolchain
+      - uses: ./.github/actions/system-packages
       - uses: ./.github/actions/build-cache
       - run: cargo doc --workspace --no-deps --locked
 
