@@ -65,6 +65,14 @@ on CI.
 - **Cheap at steady state.** A sample allocates nothing once the system is
   steady; history lives in fixed-size rings. Memory that grows over time is
   a bug.
+- **Works on any Linux system.** rinchmon is a general-purpose monitor, not
+  a tool for the machine it's developed on. Never decide anything from what
+  one machine has: no hard-coded uids, device names, drivers, mount points,
+  core counts or hardware lists. Rules are written in terms the kernel
+  defines (a mount's source device, a driver's documented attributes), and
+  anything a system lacks is shown as unavailable or left out, never guessed.
+  Tests cover more than one kind of machine: fixtures captured elsewhere, or
+  built from kernel documentation, for the cases this machine can't show.
 - **Nothing privileged by default.** A capability that needs root or a
   capability bit is optional, and its own decision.
 - **Mechanism vs policy.** Generic UI capability belongs in rinch. Never work
