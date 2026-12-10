@@ -111,7 +111,8 @@ pub struct MountsReader {
     file: PathBuf,
     text: Vec<u8>,
     nodes: Vec<Node>,
-    /// A device path, unescaped, and the same path under `source`.
+    /// A device path, unescaped, or a `sysfs` path, and the same path
+    /// under `source`.
     device_bytes: Vec<u8>,
     device_path: PathBuf,
     lookup: Lookup,
@@ -151,7 +152,16 @@ impl MountsReader {
     ///    `/`.
     /// 2. A mount hidden under another is left out: a path to it would
     ///    reach the other.
-    /// 3. One row per device (or pool), keyed by the device node's numbers,
+    /// 3. A read-only mount of a loop device is left out: a loop device
+    ///    (one with a `loop` directory under `/sys/dev/block/<major>:<minor>`)
+    ///    is a file posing as a disk, so its bytes are already counted on
+    ///    the filesystem that holds that file, and a read-only image (a
+    ///    squashfs snap, a mounted ISO) is always full, so its usage says
+    ///    nothing. Whether it is read-only comes from the mount's own
+    ///    options in the mount table, not the loop device's flag. A
+    ///    writable loop mount (a disk image a VM or container writes to)
+    ///    stays listed: how full it is matters.
+    /// 4. One row per device (or pool), keyed by the device node's numbers,
     ///    not the filesystem's, so btrfs subvolumes and bind mounts of one
     ///    device are one row. It is named by the shortest of its mount
     ///    points (`/` before `/home`), the first in byte order of those as
@@ -241,7 +251,26 @@ impl MountsReader {
                 .find(|(name, ..)| name.as_bytes() == self.device_bytes.as_slice())
                 .map(|&(_, major, minor)| (major, minor))?,
         };
+        if fields.read_only && self.is_loop_device(major, minor) {
+            return None;
+        }
         Some(Found::Block { major, minor })
+    }
+
+    /// Whether the block device `major:minor` is a loop device: the kernel
+    /// gives each one a `loop` directory in its `sysfs` entry.
+    fn is_loop_device(&mut self, major: u32, minor: u32) -> bool {
+        use std::io::Write as _;
+        self.device_bytes.clear();
+        // Writing into a `Vec` does not fail.
+        if write!(self.device_bytes, "/sys/dev/block/{major}:{minor}/loop").is_err() {
+            return false;
+        }
+        self.source
+            .path_into(&self.device_bytes, &mut self.device_path);
+        rustix::fs::stat(&self.device_path).is_ok_and(|stat| {
+            rustix::fs::FileType::from_raw_mode(stat.st_mode) == rustix::fs::FileType::Directory
+        })
     }
 }
 

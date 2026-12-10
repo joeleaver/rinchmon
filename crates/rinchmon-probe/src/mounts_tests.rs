@@ -68,25 +68,14 @@ fn reads_the_real_mount_table() {
     let mounts = reader.sample().unwrap();
     // The claude-code bind mounts share `/`'s device and
     // `/var/lib/containerd` shares `/mnt/data`'s; tmpfs, overlay and FUSE
-    // have no device. Each snap is a device of its own.
-    let fixed: Vec<_> = rows(mounts)
-        .into_iter()
-        .filter(|(point, ..)| !point.starts_with("/snap/"))
-        .collect();
+    // have no device, and the 23 snaps are read-only loop mounts.
     assert_eq!(
-        fixed,
+        rows(mounts),
         [
             ("/", "/dev/nvme0n1p2", block(259, 3)),
             ("/boot/efi", "/dev/nvme0n1p1", block(259, 2)),
             ("/mnt/data", "/dev/nvme1n1p1", block(259, 4)),
         ]
-    );
-    assert_eq!(mounts.len(), 3 + 23);
-    assert!(
-        mounts
-            .iter()
-            .filter(|m| m.fs_type == "squashfs")
-            .all(|m| m.read_only)
     );
     // The fixture holds no mount points but its own root, which stands for
     // `/`; the others have nothing to `statvfs`.
@@ -94,6 +83,53 @@ fn reads_the_real_mount_table() {
     assert_eq!(
         mounts[1].usage,
         Err(Unavailable::Unreadable(ErrorKind::NotFound))
+    );
+}
+
+#[test]
+fn read_only_loop_mounts_are_left_out() {
+    let devices = [
+        ("/dev/sda2", 8, 2),
+        ("/dev/loop0", 7, 0),
+        ("/dev/loop1", 7, 1),
+        ("/dev/loop2", 7, 2),
+        ("/dev/sr0", 11, 0),
+    ];
+    let mut reader = reader(&fixture("loop-images"), &devices);
+    let mounts = reader.sample().unwrap();
+    // The squashfs snap is read-only, and so is the mount of `loop2`,
+    // though its filesystem is not. The writable image stays, as does the
+    // read-only disc: it is not a loop device.
+    assert_eq!(
+        rows(mounts),
+        [
+            ("/", "/dev/sda2", block(8, 2)),
+            ("/media/cdrom", "/dev/sr0", block(11, 0)),
+            ("/mnt/image", "/dev/loop1", block(7, 1)),
+        ]
+    );
+    assert!(mounts[1].read_only);
+    assert!(!mounts[2].read_only);
+}
+
+#[test]
+fn a_loop_device_mounted_both_ways_is_named_by_its_writable_mount() {
+    let (dir, source) = scratch();
+    std::fs::create_dir_all(dir.path().join("sys/dev/block/7:3/loop")).unwrap();
+    write(
+        &dir,
+        "proc/self/mountinfo",
+        "1 0 8:1 / / rw - ext4 /dev/sda1 rw\n\
+         2 1 7:3 / /a ro - ext4 /dev/loop3 rw\n\
+         3 1 7:3 / /image rw - ext4 /dev/loop3 rw\n",
+    );
+    let mut reader = reader(&source, &[("/dev/sda1", 8, 1), ("/dev/loop3", 7, 3)]);
+    assert_eq!(
+        rows(reader.sample().unwrap()),
+        [
+            ("/", "/dev/sda1", block(8, 1)),
+            ("/image", "/dev/loop3", block(7, 3)),
+        ]
     );
 }
 

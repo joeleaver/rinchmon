@@ -40,7 +40,8 @@ pub enum Verdict {
 
 impl LoadFigures {
     /// The figures from their sources: `busy`, the share of CPU time spent
-    /// busy (0 to 1, clamped to that); `capacity`, the CPUs online;
+    /// busy (0 to 1, clamped to that, and
+    /// read as 0 when it is NaN); `capacity`, the CPUs online;
     /// `waiting`, threads waiting for a CPU on average; `blocked`, threads
     /// in uninterruptible sleep at the sample.
     #[must_use]
@@ -50,7 +51,11 @@ impl LoadFigures {
             reason = "CPU and thread counts are far below f32's 2^24 exact range"
         )]
         Self {
-            using: busy.clamp(0.0, 1.0) * capacity as f32,
+            using: if busy.is_nan() {
+                0.0
+            } else {
+                busy.clamp(0.0, 1.0) * capacity as f32
+            },
             waiting: waiting.max(0.0),
             io: blocked as f32,
             capacity,
@@ -155,5 +160,13 @@ mod tests {
         assert!(close(figures.using, 4.0));
         assert!(close(figures.waiting, 0.0));
         assert!(close(LoadFigures::new(-0.5, 4, 0.0, 0).using, 0.0));
+    }
+
+    #[test]
+    fn nan_inputs_read_as_zero() {
+        let figures = LoadFigures::new(f32::NAN, 4, f32::NAN, 0);
+        assert!(close(figures.using, 0.0));
+        assert!(close(figures.waiting, 0.0));
+        assert_eq!(figures.verdict(), Verdict::Free(4.0));
     }
 }

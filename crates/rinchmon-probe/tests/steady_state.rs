@@ -132,6 +132,15 @@ fn mounts_on_this_machine() -> impl FnMut() {
         .map(|entry| entry.unwrap().file_name())
         .find(|name| Path::new("/dev").join(name).exists())
         .expect("the machine running the tests has a block device in /dev");
+    let numbers =
+        std::fs::read_to_string(Path::new("/sys/class/block").join(&device).join("dev")).unwrap();
+    std::fs::create_dir_all(
+        root.path()
+            .join("sys/dev/block")
+            .join(numbers.trim())
+            .join("loop"),
+    )
+    .unwrap();
     std::fs::create_dir_all(root.path().join("dev")).unwrap();
     std::fs::create_dir_all(root.path().join("proc/self")).unwrap();
     std::os::unix::fs::symlink(Path::new("/dev").join(device), root.path().join("dev/disk"))
@@ -140,7 +149,8 @@ fn mounts_on_this_machine() -> impl FnMut() {
         .join("tests/fixtures/desktop-32-threads/proc/self/mountinfo");
     let mut table = std::fs::read_to_string(fixture).unwrap();
     table.push_str("900 33 8:1 / /home rw - ext4 /dev/disk rw\n");
-    table.push_str("901 33 8:1 / /missing rw - ext4 /dev/disk rw\n");
+    table.push_str("901 33 8:1 / /a ro - squashfs /dev/disk ro\n");
+    table.push_str("903 33 0:99 / /missing rw - zfs tank/data rw\n");
     table.push_str("902 33 8:1 / /also rw - ext4 /dev/null rw\n");
     std::fs::write(root.path().join("proc/self/mountinfo"), table).unwrap();
     std::fs::create_dir_all(root.path().join("home")).unwrap();
@@ -148,9 +158,11 @@ fn mounts_on_this_machine() -> impl FnMut() {
     move || {
         let _root = &root;
         let mounts = mounts.sample().unwrap();
-        assert_eq!(mounts.len(), 1);
+        assert_eq!(mounts.len(), 2);
         assert_eq!(mounts[0].mount_point, "/home");
         assert!(mounts[0].usage.is_ok());
+        assert_eq!(mounts[1].mount_point, "/missing");
+        assert!(mounts[1].usage.is_err());
     }
 }
 

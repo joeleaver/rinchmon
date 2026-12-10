@@ -191,8 +191,15 @@ pub(crate) fn hidden(text: &[u8], nodes: &[Node], index: usize) -> bool {
             return false;
         };
         let point = slice(text, me.point);
+        // A sibling at a directory above covers this mount; one at the same
+        // point covers it only when mounted after it, as kernels before
+        // 4.11 left such mounts side by side rather than stacking them.
         let covered = nodes.iter().enumerate().any(|(other, n)| {
-            other != current && n.parent == me.parent && is_at_or_above(slice(text, n.point), point)
+            let above = slice(text, n.point);
+            other != current
+                && n.parent == me.parent
+                && is_at_or_above(above, point)
+                && (above != point || other > current)
         });
         if covered {
             return true;
@@ -326,6 +333,15 @@ mod tests {
                     3 1 0:40 / /mnt rw - tmpfs tmpfs rw\n\
                     4 3 8:3 / /mnt/usb rw - ext4 /dev/c rw\n";
         assert_eq!(hidden_of(text), [false, true, false, false]);
+    }
+
+    #[test]
+    fn of_two_side_by_side_at_one_point_the_later_is_on_top() {
+        // Kernels before 4.11 gave both mounts the same parent.
+        let text = "1 0 8:1 / / rw - ext4 /dev/a rw\n\
+                    2 1 8:2 / /mnt rw - ext4 /dev/b rw\n\
+                    3 1 8:3 / /mnt rw - ext4 /dev/c rw\n";
+        assert_eq!(hidden_of(text), [false, true, false]);
     }
 
     #[test]
