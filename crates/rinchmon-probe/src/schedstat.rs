@@ -193,6 +193,9 @@ pub fn parse_schedstat(text: &str, into: &mut SchedStat) -> Result<(), ParseErro
 #[derive(Debug)]
 pub struct SchedStatReader {
     file: ParsedFile<SchedStat>,
+    /// Whether [`sample_item`](Self::sample_item) found that this kernel
+    /// does not provide the file: it is not read again.
+    not_provided: bool,
 }
 
 impl SchedStatReader {
@@ -201,6 +204,7 @@ impl SchedStatReader {
     pub fn new(source: &Source) -> Self {
         Self {
             file: ParsedFile::new(source.proc_path("schedstat")),
+            not_provided: false,
         }
     }
 
@@ -213,6 +217,33 @@ impl SchedStatReader {
     /// when its contents are not what the kernel writes.
     pub fn sample(&mut self) -> Result<&SchedStat, ProbeError> {
         self.file.sample(parse_schedstat)
+    }
+
+    /// Reads and parses the file now, for a sampler: the failure is an
+    /// [`Unavailable`], as [`unavailable`] says it, and building it
+    /// allocates nothing. Once the kernel is found not to provide the file
+    /// ([`Unavailable::NotProvided`]), it is not read again: it will not
+    /// appear while the system runs.
+    ///
+    /// # Errors
+    ///
+    /// [`Unavailable::NotProvided`] when this kernel has no such file or
+    /// writes a version this does not know; otherwise why it could not be
+    /// read, or the line it is malformed at.
+    pub fn sample_item(&mut self) -> Result<&SchedStat, Unavailable> {
+        if self.not_provided {
+            return Err(Unavailable::NotProvided);
+        }
+        let read = self
+            .file
+            .sample_item(parse_schedstat)
+            .map_err(|why| match why {
+                Unavailable::Unreadable(std::io::ErrorKind::NotFound)
+                | Unavailable::Malformed { line: VERSION_LINE } => Unavailable::NotProvided,
+                other => other,
+            });
+        self.not_provided = read.as_ref().err() == Some(&Unavailable::NotProvided);
+        read
     }
 }
 

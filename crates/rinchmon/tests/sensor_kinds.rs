@@ -11,7 +11,10 @@ use rinch::testing::TestApp;
 use support::{DESKTOP, attributes, copy_tree, has_rates, mount, texts, wait_for};
 
 /// The hand-built 2-thread virtual machine, which has no sensor at all.
-const SMALL_VM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/vm-2-threads");
+const SMALL_VM: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../rinchmon-probe/tests/fixtures/vm-2-threads"
+);
 
 /// A hwmon chip to add to a machine.
 struct Chip<'a> {

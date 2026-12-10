@@ -1,0 +1,8 @@
+22 1 0:21 / /proc rw,nosuid,nodev,noexec,relatime shared:12 - proc proc rw
+23 1 0:22 / /sys rw,nosuid,nodev,noexec,relatime shared:2 - sysfs sysfs rw
+24 1 0:5 / /dev rw,nosuid shared:8 - devtmpfs devtmpfs rw,size=8013212k,nr_inodes=2003303,mode=755
+1 0 253:1 / / rw,relatime shared:1 - ext4 /dev/mapper/vg0-root rw
+26 1 0:23 / /run rw,nosuid,nodev shared:13 - tmpfs tmpfs rw,size=3209248k,mode=755
+27 23 0:24 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:4 - cgroup2 cgroup2 rw,nsdelegate,memory_recursiveprot
+30 1 9:1 / /boot rw,relatime shared:29 - ext4 /dev/md1 rw
+31 1 253:3 / /home rw,relatime shared:30 - xfs /dev/mapper/vg0-home rw,attr2,inode64,logbufs=8,logbsize=32k,noquota

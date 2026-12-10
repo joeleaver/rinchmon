@@ -7,8 +7,7 @@ flat over time) and to show what other monitors don't: where memory goes,
 the page cache included, and what a process and all its subprocesses use
 together.
 
-Status: early. The probe library is being written. The window shows its
-graphs fed by a made-up source until the probe is wired in.
+Status: early, and not yet released.
 
 ## Crates
 
@@ -19,6 +18,36 @@ graphs fed by a made-up source until the probe is wired in.
 - [`xtask`](xtask): repository tasks, run as `cargo xtask <task>`.
 
 ## Requirements
+
+Linux 3.14 or later: the first kernel to write `MemAvailable` in
+`/proc/meminfo`, which the Memory card is built on. Everything else the
+window needs is older: `/proc/stat`, `/proc/diskstats` (the fourteen fields
+of Linux 2.6.25), `/proc/self/mountinfo` (2.6.26), `/proc/net/dev`,
+`/proc/loadavg`, `/proc/uptime` and `/sys/devices/system/cpu/online`.
+rinchmon runs as an ordinary user; nothing it reads needs root or a
+capability. Any architecture works: nothing assumes x86.
+
+Each source below is optional. A system without it shows that value as
+unavailable, with the reason, or leaves the card or row out.
+
+- **Threads waiting for a CPU** (Load card): `/proc/schedstat`, format
+  version 15, 16 or 17 (`Documentation/scheduler/sched-stats.rst`), which
+  kernels built with `CONFIG_SCHEDSTATS` write. Distribution kernels are.
+- **Pressure** card: pressure stall information in `/proc/pressure`,
+  Linux 4.20 or later built with `CONFIG_PSI` (some distributions also need
+  `psi=1` on the kernel command line).
+- **Apps** by systemd unit, with each unit's memory and CPU: the unified
+  cgroup v2 hierarchy, mounted as `cgroup2`, with systemd's units in it.
+  A unit's CPU comes from its `cpu.stat`, which has existed whether or not
+  the cpu controller is on since Linux 4.15, and its memory from
+  `memory.current`, written where the memory controller is on. Without
+  systemd or cgroup v2, apps are grouped by parent process.
+- **Temperatures:** hwmon drivers' sensors in `/sys/class/hwmon`, and
+  thermal zones in `/sys/class/thermal` (most ARM boards report their CPU's
+  temperature only there). A thermal zone that is also a hwmon chip is
+  shown once.
+- **Disk models and kinds:** `/sys/class/block`; **link speed and kind of
+  interface:** `/sys/class/net`; **zram:** `/sys/block/zram*/mm_stat`.
 
 ### GPUs
 

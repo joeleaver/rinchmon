@@ -4,6 +4,8 @@
 //! The counter is process-wide, so this is its own test binary with a single
 //! test: nothing else runs while it measures.
 
+mod support;
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -13,8 +15,9 @@ use rinchmon_probe::apps::AppTracker;
 use rinchmon_probe::process::{Part, ProcessReader, Reads};
 use rinchmon_probe::{
     Source, cpu, cpu_online, disk, gpu, host, load, memory, mounts, net, pressure, sampler,
-    schedstat, sensors, swap, vmstat, zram,
+    schedstat, sensors, swap, thermal, vmstat, zram,
 };
+use support::{MACHINES, machine};
 
 /// The system allocator, counting every allocation and reallocation.
 struct Counting;
@@ -71,6 +74,13 @@ fn steady_samples_allocate_nothing() {
         0,
         "a steady sample of the sampler's collectors, with rates, allocated"
     );
+    for name in MACHINES {
+        assert_eq!(
+            allocations_in_second(every_collector_on(name)),
+            0,
+            "a steady sample of every collector on {name} allocated"
+        );
+    }
     assert_eq!(
         allocations_in_second(gpus_of_every_driver()),
         0,
@@ -162,6 +172,20 @@ fn gpus_of_every_driver() -> impl FnMut() {
     }
 }
 
+/// Takes a sample of every collector on the fixture machine `name`, the
+/// sensors and thermal zones included.
+#[cfg(test)]
+fn every_collector_on(name: &str) -> impl FnMut() {
+    let mut collectors = sampler::Collectors::new(&machine(name));
+    let mut at = Instant::now();
+    move || {
+        at += Duration::from_secs(1);
+        let sample = collectors.take(at, true);
+        assert!(sample.cpu.is_ok());
+        assert!(sample.thermal_zones.unwrap().is_ok());
+    }
+}
+
 /// Samples a mount table that takes every path of the mounts reader: a
 /// device the table gives numbers for; a btrfs-like anonymous device whose
 /// source links to a block device of the machine running the test, so the
@@ -249,7 +273,7 @@ fn every_collector_with_rates() -> impl FnMut() {
 
 /// Samples readers whose every item fails: a root with no pressure files,
 /// a zram device without `mm_stat` (as on kernels before 4.1), and a disk,
-/// an interface, a GPU and a sensor each with one file that cannot be read
+/// an interface, a GPU, a sensor and a thermal zone each with one file that cannot be read
 /// (a directory in its place) and one that is garbled; and an interface's
 /// link speed, a GPU's power limit and a sensor's limit that cannot be read.
 #[cfg(test)]
@@ -287,6 +311,10 @@ fn items_that_keep_failing() -> impl FnMut() {
     unreadable("sys/class/hwmon/hwmon0/temp1_input");
     write("sys/class/hwmon/hwmon0/temp2_input", "hot\n");
     unreadable("sys/class/hwmon/hwmon0/temp1_crit");
+    write("sys/class/thermal/thermal_zone0/type", "cpu-thermal\n");
+    unreadable("sys/class/thermal/thermal_zone0/temp");
+    write("sys/class/thermal/thermal_zone1/type", "gpu-thermal\n");
+    write("sys/class/thermal/thermal_zone1/temp", "warm\n");
     let source = Source::at(root.path());
     let mut pressure = pressure::PressureReader::new(&source);
     let mut zram = zram::ZramReader::new(&source);
@@ -294,8 +322,16 @@ fn items_that_keep_failing() -> impl FnMut() {
     let mut interfaces = net::NetReader::new(&source);
     let mut gpus = gpu::GpuReader::new(&source);
     let mut chips = sensors::SensorsReader::new(&source);
+    let mut zones = thermal::ThermalReader::new(&source);
     move || {
         let _root = &root;
+        assert!(
+            zones
+                .sample()
+                .unwrap()
+                .iter()
+                .all(|zone| matches!(zone.sensor().raw, Some(Err(_))))
+        );
         assert!(pressure.sample().memory.is_err());
         let devices = zram.sample().unwrap();
         assert_eq!(devices.len(), 1);
