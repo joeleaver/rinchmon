@@ -19,10 +19,10 @@ pub(crate) const MAX_LINES: usize = 600;
 /// that happens to be called `target` or `vendor` is still checked.
 pub(crate) const EXCLUDED_ROOT_DIRS: &[&str] = &[".git", "target", ".work", ".claude", "vendor"];
 
-/// Directories left out wherever they are, each as a parent and a child.
+/// Directories left out in any package, each as a parent and a child.
 ///
 /// `tests/fixtures/` holds data captured for tests, not code anyone
-/// maintains.
+/// maintains. Under `src/` the same names are modules, and are checked.
 pub(crate) const EXCLUDED_NESTED_DIRS: &[(&str, &str)] = &[("tests", "fixtures")];
 
 /// The file Cargo writes into every build directory, whatever its name. A
@@ -30,11 +30,13 @@ pub(crate) const EXCLUDED_NESTED_DIRS: &[(&str, &str)] = &[("tests", "fixtures")
 pub(crate) const BUILD_DIR_TAG: &str = "CACHEDIR.TAG";
 
 /// A file is generated, and left out, if one of its first
-/// [`GENERATED_HEADER_LINES`] lines is a `//` comment containing this, the
-/// marker `rustfmt` and code review tools recognise.
-pub(crate) const GENERATED_MARKER: &str = "@generated";
+/// [`GENERATED_HEADER_LINES`] lines is a `//` comment that starts with one of
+/// these. `@generated` is the marker `rustfmt` and code review tools
+/// recognise; the longer form is how `prost` writes it. A comment that only
+/// mentions the marker does not count.
+pub(crate) const GENERATED_HEADERS: &[&str] = &["@generated", "This file is @generated"];
 
-/// How far into a file [`GENERATED_MARKER`] is looked for.
+/// How far into a file [`GENERATED_HEADERS`] are looked for.
 pub(crate) const GENERATED_HEADER_LINES: usize = 5;
 
 /// A file or directory that could not be read.
@@ -116,17 +118,14 @@ fn visit(root: &Path, relative: &Path, offenders: &mut Vec<Offender>) -> Result<
 }
 
 fn is_excluded_dir(root: &Path, relative: &Path) -> bool {
-    EXCLUDED_ROOT_DIRS
+    let is_root_exclusion = EXCLUDED_ROOT_DIRS
         .iter()
-        .any(|dir| relative == Path::new(dir))
-        || EXCLUDED_NESTED_DIRS.iter().any(|(parent, child)| {
-            relative.file_name().is_some_and(|name| name == *child)
-                && relative
-                    .parent()
-                    .and_then(Path::file_name)
-                    .is_some_and(|name| name == *parent)
-        })
-        || root.join(relative).join(BUILD_DIR_TAG).is_file()
+        .any(|dir| relative == Path::new(dir));
+    let is_nested_exclusion = !relative.iter().any(|name| name == "src")
+        && EXCLUDED_NESTED_DIRS
+            .iter()
+            .any(|(parent, child)| relative.ends_with(Path::new(parent).join(child)));
+    is_root_exclusion || is_nested_exclusion || root.join(relative).join(BUILD_DIR_TAG).is_file()
 }
 
 /// Lines as an editor counts them: a last line without a newline counts.
@@ -135,18 +134,20 @@ fn count_lines(source: &[u8]) -> usize {
 }
 
 /// Whether the file's header marks it as generated. Doc comments don't
-/// count: they describe code, which may well talk about the marker.
+/// count: their text starts with `/` or `!`, not with a header.
 fn is_generated(source: &[u8]) -> bool {
     source
         .split(|&byte| byte == b'\n')
         .take(GENERATED_HEADER_LINES)
         .any(|line| {
-            let line = String::from_utf8_lossy(line);
-            let line = line.trim_start();
-            line.starts_with("//")
-                && !line.starts_with("///")
-                && !line.starts_with("//!")
-                && line.contains(GENERATED_MARKER)
+            String::from_utf8_lossy(line)
+                .trim_start()
+                .strip_prefix("//")
+                .is_some_and(|comment| {
+                    GENERATED_HEADERS
+                        .iter()
+                        .any(|header| comment.trim_start().starts_with(header))
+                })
         })
 }
 

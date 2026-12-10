@@ -46,8 +46,8 @@ on CI.
   reviewer found no blockers. Then it merges at once (a PR, merged by the
   project manager), or a small fix is pushed straight to `main`.
 - CI (formatting, file sizes, clippy, tests, rustdoc) still runs on every
-  push and pull request, after the fact. If `main` goes red, whoever broke it fixes it
-  before anything else lands.
+  push and pull request, after the fact. If `main` goes red, whoever broke
+  it fixes it before anything else lands.
 - When the early days end, `main` is protected again: a pull request with
   the `CI passed` check green, the branch up to date, admins included.
 
