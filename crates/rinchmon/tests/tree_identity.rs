@@ -1,0 +1,93 @@
+//! A tree's rows are made once, for their identity, and kept: a sample
+//! changes what a row shows, and a re-sort moves it, without making a new
+//! node for it.
+
+mod support;
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use rinch::testing::TestApp;
+use support::{DESKTOP, attributes, copy_tree, has_rates, mount, texts, wait_for};
+
+/// Load's rows' names.
+const LOAD_LABELS: &str = "[data-area=load] .rinchmon-apptree-label";
+
+/// Konsole's first process in the desktop's fixture.
+const KONSOLE: u32 = 2_574_662;
+
+/// The node of each of Load's rows' names, by the name: a row made again
+/// makes its name again.
+fn nodes(app: &TestApp) -> HashMap<String, rinch::core::dom::NodeId> {
+    texts(app, LOAD_LABELS)
+        .into_iter()
+        .zip(
+            app.query_all(LOAD_LABELS)
+                .iter()
+                .map(rinch::core::dom::NodeHandle::node_id),
+        )
+        .collect()
+}
+
+/// The place of the first of Load's rows whose name holds `name`.
+fn place(app: &TestApp, name: &str) -> Option<usize> {
+    texts(app, LOAD_LABELS)
+        .iter()
+        .position(|label| label.contains(name))
+}
+
+/// Adds `ticks` of user time to process `pid` of `machine`, as if it ran.
+fn run(machine: &Path, pid: u32, ticks: u64) {
+    let path = machine.join(format!("proc/{pid}/stat"));
+    let stat = std::fs::read_to_string(&path).expect("its stat");
+    let (head, rest) = stat.split_at(stat.rfind(')').expect("a stat") + 1);
+    let mut fields: Vec<String> = rest.split_whitespace().map(str::to_owned).collect();
+    // `utime` is the 14th field; the 3rd is the first after the name.
+    let utime: u64 = fields[11].parse().expect("a number");
+    fields[11] = (utime + ticks).to_string();
+    // Written whole and renamed in, so a sample never reads half of it.
+    let building = machine.join(format!("proc/{pid}/.stat"));
+    std::fs::write(&building, format!("{head} {}\n", fields.join(" "))).expect("written");
+    std::fs::rename(&building, &path).expect("renamed");
+}
+
+#[test]
+fn a_row_keeps_its_node_through_samples_and_re_sorts() {
+    let machine = tempfile::tempdir().expect("a machine");
+    copy_tree(Path::new(DESKTOP), machine.path()).expect("the desktop");
+    let mut app = mount(&machine.path().to_string_lossy());
+    wait_for(&mut app, "rates", has_rates);
+    wait_for(&mut app, "Konsole's row", |app| {
+        place(app, "Konsole").is_some()
+    });
+    let before = nodes(&app);
+    let konsole = place(&app, "Konsole").expect("Konsole's row");
+    assert!(konsole > 0, "Konsole, idle, is not first");
+
+    // Many samples later, and Konsole busier than anything: it rises to
+    // the top at the next re-sort.
+    let busy = machine.path().to_owned();
+    wait_for(&mut app, "Konsole at the top", |app| {
+        run(&busy, KONSOLE, 1_000);
+        place(app, "Konsole") == Some(0)
+    });
+
+    // It is an app's row still, at the tree's top level.
+    let depths = attributes(
+        &app,
+        "[data-area=load] .rinchmon-apptree-row[data-depth]",
+        "data-depth",
+    );
+    assert_eq!(depths.first(), Some(&Some("0".to_owned())));
+
+    let after = nodes(&app);
+    let kept = before
+        .iter()
+        .filter(|(name, node)| after.get(*name) == Some(node))
+        .count();
+    assert_eq!(
+        kept,
+        before.len(),
+        "every row kept its node: before {before:?}, after {after:?}"
+    );
+}
