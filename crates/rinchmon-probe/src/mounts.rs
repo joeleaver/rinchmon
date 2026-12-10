@@ -1,11 +1,12 @@
 //! Mounted filesystems from `/proc/self/mountinfo`, one per device, and how
 //! full each is, from `statvfs`.
 //!
-//! A mount is listed when its source is a block device or a ZFS dataset;
-//! [`MountsReader::sample`] gives the rules. They are written in terms the
-//! kernel defines, with no list of filesystem types: pseudo filesystems
-//! (`proc`, `tmpfs`, `overlay`) and network filesystems (NFS, SMB, `sshfs`)
-//! have no block device for a source, so they drop out on their own. That
+//! A mount is listed when it is a filesystem of a block device or a ZFS
+//! pool; [`MountsReader::sample`] gives the rules. They are written in
+//! terms the kernel defines, with no list of filesystem types: pseudo
+//! filesystems (`proc`, `tmpfs`, `overlay`) and network filesystems (NFS,
+//! SMB, `sshfs`) have neither a block device's numbers nor a `/dev/` path
+//! for a source, so they drop out on their own. That
 //! matters for network filesystems: their `statvfs` can block for as long
 //! as the server is unreachable.
 
@@ -50,8 +51,10 @@ impl MountUsage {
 /// one row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MountDevice {
-    /// A block device, by the numbers of the device node its source names
-    /// (not the filesystem's `st_dev`, which btrfs makes up per subvolume).
+    /// A block device, by its numbers: the mount table's own (the
+    /// filesystem's `st_dev`) when they name a real device, or else, as for
+    /// btrfs, whose `st_dev` is an anonymous one, those of the device node
+    /// its source resolves to.
     Block {
         /// The device's major number.
         major: u32,
@@ -75,7 +78,8 @@ pub struct Mount {
     pub mount_point: String,
     /// What is mounted, as the mount point is: the device path
     /// (`/dev/nvme0n1p2`, `/dev/mapper/vg-root`) or the ZFS dataset
-    /// (`rpool/ROOT/ubuntu`).
+    /// (`rpool/ROOT/ubuntu`). The path need not name a node that exists:
+    /// a root mounted without an initramfs is `/dev/root`.
     pub source: String,
     /// The filesystem type (`xfs`, `btrfs`, `zfs`).
     pub fs_type: String,

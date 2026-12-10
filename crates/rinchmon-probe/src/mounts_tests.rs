@@ -243,18 +243,30 @@ fn btrfs_with_a_device_node_is_keyed_by_it() {
 
 #[test]
 fn a_device_resolved_later_replaces_its_unresolved_row() {
+    // One reader across samples: the source's node appears between them,
+    // as when a container is given the host's device.
+    let (name, major, minor) = host_block_device();
     let (dir, source) = scratch();
-    let table = "1 0 0:31 /@ / rw - btrfs /dev/sda2 rw\n";
-    write(&dir, "proc/self/mountinfo", table);
-    let mut unresolved_reader = reader(&source, &[]);
-    assert_eq!(
-        rows(unresolved_reader.sample().unwrap()),
-        [("/", "/dev/sda2", unresolved("/dev/sda2"))]
+    std::fs::create_dir_all(dir.path().join("dev")).unwrap();
+    write(
+        &dir,
+        "proc/self/mountinfo",
+        "1 0 0:31 /@ / rw - btrfs /dev/disk rw\n",
     );
-    let mut resolved_reader = reader(&source, &[("/dev/sda2", 8, 2)]);
+    let mut reader = MountsReader::new(&source);
     assert_eq!(
-        rows(resolved_reader.sample().unwrap()),
-        [("/", "/dev/sda2", block(8, 2))]
+        rows(reader.sample().unwrap()),
+        [("/", "/dev/disk", unresolved("/dev/disk"))]
+    );
+    std::os::unix::fs::symlink(format!("/dev/{name}"), dir.path().join("dev/disk")).unwrap();
+    assert_eq!(
+        rows(reader.sample().unwrap()),
+        [("/", "/dev/disk", block(major, minor))]
+    );
+    std::fs::remove_file(dir.path().join("dev/disk")).unwrap();
+    assert_eq!(
+        rows(reader.sample().unwrap()),
+        [("/", "/dev/disk", unresolved("/dev/disk"))]
     );
 }
 
