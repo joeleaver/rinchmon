@@ -228,7 +228,9 @@ impl OperState {
 /// What comes from its own `/sys/class/net` entry can fail on its own (the
 /// interface went away since `/proc/net/dev` was read, say): such a field
 /// is an [`Unavailable`], and its line of `/proc/net/dev` and its other
-/// fields are as usual.
+/// fields are as usual. Its kind is read when it appears, and again when
+/// its index changes, and kept in between even when that read failed:
+/// reading it again on every sample would allocate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Interface {
     /// Its line of `/proc/net/dev`.

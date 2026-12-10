@@ -69,12 +69,14 @@ pub struct Sensor {
     /// `temp2_input`). Voltages count from 0, the rest from 1.
     pub index: u32,
     /// The driver's name for it (`edge`, `Tctl`, `Composite`), read when
-    /// the chip was found: `None` when the driver gives none.
+    /// the chip was found (and kept, failed or not, until the next
+    /// [`rescan`](SensorsReader::rescan)): `None` when the driver gives none.
     pub label: Option<Result<String, Unavailable>>,
     /// The reading in the kernel's units (see [`value`](Self::value)) at
     /// the last sample, or why its file could not be read or parsed. `None`
     /// when it was not read: its chip's device was asleep, or could not say
-    /// whether it was (see [`HwmonChip::is_suspended`]), and was left alone.
+    /// whether it was, and was left alone (see [`HwmonChip::is_suspended`],
+    /// or for a GPU's sensors [`Gpu::is_suspended`](crate::gpu::Gpu::is_suspended)).
     pub raw: Option<Result<i64, Unavailable>>,
 }
 

@@ -14,9 +14,14 @@ use crate::source::Source;
 const MALFORMED: Unavailable = Unavailable::Malformed { line: 1 };
 
 /// Reads the attribute at `path` into `buf`, replacing what `buf` held.
-/// A failure allocates nothing.
+/// Contents that are not UTF-8 were read but are not what the kernel
+/// writes, so they are [`Unavailable::Malformed`]. A failure allocates
+/// nothing.
 pub(crate) fn read_attr(path: &Path, buf: &mut String) -> Result<(), Unavailable> {
-    Source::read_raw(path, buf).map_err(|error| Unavailable::from(&error))
+    Source::read_raw(path, buf).map_err(|error| match error.kind() {
+        ErrorKind::InvalidData => MALFORMED,
+        _ => Unavailable::from(&error),
+    })
 }
 
 /// Reads and parses the attribute at `path`, a file the item has.

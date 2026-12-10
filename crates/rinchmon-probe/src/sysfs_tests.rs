@@ -52,6 +52,14 @@ fn a_garbled_value_is_malformed() {
 }
 
 #[test]
+fn contents_that_are_not_utf8_are_malformed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("size");
+    std::fs::write(&path, b"\xff\xfe\n").unwrap();
+    assert_eq!(read_value::<u64>(&path, &mut String::new()), Err(MALFORMED));
+}
+
+#[test]
 fn text_is_trimmed_and_empty_text_is_none() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("model");

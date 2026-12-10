@@ -209,7 +209,9 @@ pub enum DiskKind {
 ///
 /// What comes from its own `/sys/class/block` entry can fail on its own:
 /// such a field is an [`Unavailable`], and the device's line of
-/// `/proc/diskstats` and its other fields are as usual.
+/// `/proc/diskstats` and its other fields are as usual. Its kind and model
+/// are read once, when it appears, and kept even when that read failed:
+/// reading them again on every sample would allocate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Disk {
     /// Its line of `/proc/diskstats`.
