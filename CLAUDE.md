@@ -22,6 +22,7 @@ Written in Rust.
   real machines under `tests/fixtures/<machine>/`. The `cpu` module is the
   pattern.
 - `crates/rinchmon`: the rinch app.
+- `xtask`: repository tasks, run as `cargo xtask <task>`.
 
 ## How work is run
 
@@ -40,12 +41,12 @@ owner uses rinchmon day to day):** `main` is not protected and nobody waits
 on CI.
 
 - A change is ready when `cargo fmt --all --check`, `cargo clippy
-  --workspace --all-targets -- -D warnings` and the tests of the crates it
-  touches pass locally, and an independent reviewer found no blockers.
-  Then it merges at once (a PR, merged by the project manager), or a small
-  fix is pushed straight to `main`.
-- CI (formatting, clippy, tests, rustdoc) still runs on every push and pull
-  request, after the fact. If `main` goes red, whoever broke it fixes it
+  --workspace --all-targets -- -D warnings`, `cargo xtask check-file-sizes`
+  and the tests of the crates it touches pass locally, and an independent
+  reviewer found no blockers. Then it merges at once (a PR, merged by the
+  project manager), or a small fix is pushed straight to `main`.
+- CI (formatting, file sizes, clippy, tests, rustdoc) still runs on every
+  push and pull request, after the fact. If `main` goes red, whoever broke it fixes it
   before anything else lands.
 - When the early days end, `main` is protected again: a pull request with
   the `CI passed` check green, the branch up to date, admins included.
@@ -56,7 +57,8 @@ on CI.
   left behind, nothing "for now".
 - **Small files.** No source file much above 500 lines. Split by
   responsibility before a file gets there; long test modules go in a sibling
-  `<module>_tests.rs`.
+  `<module>_tests.rs`. `cargo xtask check-file-sizes` fails on a Rust file
+  over 600.
 - **Best practice is the default:** clippy clean (the workspace lint policy
   in `Cargo.toml`), tests in the same change as the code, rustdoc on public
   items, errors as typed values, no `unsafe` without a written safety
