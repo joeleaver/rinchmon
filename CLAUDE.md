@@ -67,10 +67,14 @@ on CI.
   a bug.
 - **Works on any Linux system.** rinchmon is a general-purpose monitor, not
   a tool for the machine it's developed on. Never decide anything from what
-  one machine has: no hard-coded uids, device names, drivers, mount points,
-  core counts or hardware lists. Rules are written in terms the kernel
-  defines (a mount's source device, a driver's documented attributes), and
-  anything a system lacks is shown as unavailable or left out, never guessed.
+  one machine has: no hard-coded uids, device names, mount points, core
+  counts, or lists of the hardware found here. Rules are written in terms
+  the kernel defines (a mount's device number, a device's parent and class,
+  a driver's documented attributes and role). A table taken from the
+  kernel's own documentation (which hwmon drivers measure the CPU) is fine
+  when it cites its source and anything not in it falls to a neutral
+  "other". Anything a system lacks is shown as unavailable or left out,
+  never guessed.
   Tests cover more than one kind of machine: fixtures captured elsewhere, or
   built from kernel documentation, for the cases this machine can't show.
 - **Nothing privileged by default.** A capability that needs root or a

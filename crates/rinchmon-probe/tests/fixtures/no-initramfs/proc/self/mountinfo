@@ -1,0 +1,6 @@
+21 1 179:2 / / rw,noatime shared:1 - ext4 /dev/root rw
+22 21 0:5 / /dev rw,relatime shared:2 - devtmpfs devtmpfs rw,size=1867796k,nr_inodes=466949,mode=755
+23 21 0:20 / /proc rw,relatime shared:12 - proc proc rw
+24 21 0:21 / /sys rw,nosuid,nodev,noexec,relatime shared:7 - sysfs sysfs rw
+25 21 0:22 / /run rw,nosuid,nodev,noexec,relatime shared:5 - tmpfs tmpfs rw,size=788032k,nr_inodes=819200,mode=755
+33 21 179:1 / /boot/firmware rw,relatime shared:13 - vfat /dev/mmcblk0p1 rw,fmask=0022,dmask=0022,codepage=437,iocharset=ascii,shortname=mixed,errors=ro
