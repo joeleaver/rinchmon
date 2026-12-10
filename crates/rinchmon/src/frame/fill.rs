@@ -1,0 +1,279 @@
+//! How each collector's reading fills its part of a [`Frame`](super::Frame).
+
+use rinchmon_probe::Unavailable;
+use rinchmon_probe::disk::{Disk, DiskKind, DiskRates};
+use rinchmon_probe::gpu::Gpu;
+use rinchmon_probe::memory::MemInfo;
+use rinchmon_probe::net::{Interface, NetKind, NetRates};
+use rinchmon_probe::pressure::{ResourcePressure, SystemPressure};
+use rinchmon_probe::sampler::Sample;
+use rinchmon_probe::sensors::{HwmonChip, Sensor, SensorKind};
+use rinchmon_probe::swap::SwapDevice;
+use rinchmon_probe::zram::ZramDevice;
+
+use super::{
+    ChipValues, CpuNow, DiskRatesNow, DiskValues, GpuValues, Item, Items, Labelled, MemoryNow,
+    NetValues, Reading, SwapValues, ZramNow, fill_vec, set, set_str,
+};
+
+/// `bytes` as a value to draw or write.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "byte counts are far below f64's 2^53 exact range, and a graph needs no more"
+)]
+#[must_use]
+pub fn bytes(bytes: u64) -> f64 {
+    bytes as f64
+}
+
+/// A share from 0 to 1 as a percentage.
+fn percent(share: f32) -> f64 {
+    f64::from(share) * 100.0
+}
+
+/// The CPUs.
+pub(super) fn cpu(into: &mut Result<CpuNow, Unavailable>, sample: &Sample<'_>) {
+    *into = sample.cpu.map(|cpu| CpuNow {
+        busy: cpu.usage.map(|usage| percent(usage.busy())),
+        cores: u32::try_from(cpu.cores.len()).unwrap_or(u32::MAX),
+        runnable: cpu.stat.procs_running,
+        blocked: cpu.stat.procs_blocked,
+    });
+}
+
+/// Memory: the cache is buffers, the page cache and reclaimable slab.
+pub(super) fn memory(memory: &MemInfo) -> MemoryNow {
+    MemoryNow {
+        total: memory.total,
+        free: memory.free.min(memory.total),
+        available: memory.available.min(memory.total),
+        cache: memory.buffers + memory.cached + memory.slab_reclaimable,
+    }
+}
+
+/// Each swap area, zram's included.
+pub(super) fn swaps(into: &mut Items<SwapValues>, swaps: Result<&[SwapDevice], Unavailable>) {
+    into.fill(swaps.map(<[SwapDevice]>::iter), |swap, item| {
+        item.values = SwapValues {
+            size: swap.size,
+            used: swap.used.min(swap.size),
+            zram: is_zram(&swap.path),
+        };
+        set_str(&mut item.head.key, &swap.path)
+    });
+}
+
+/// Whether a swap area at `path` is a zram device.
+fn is_zram(path: &str) -> bool {
+    path.strip_prefix("/dev/zram")
+        .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// What every zram device holds: missing when any device's stats are.
+pub(super) fn zram(devices: Result<&[ZramDevice], Unavailable>) -> Result<ZramNow, Unavailable> {
+    devices?.iter().try_fold(ZramNow::default(), |now, device| {
+        let stats = device.stats?;
+        Ok(ZramNow {
+            data: now.data + stats.original,
+            ram: now.ram + stats.memory_used,
+        })
+    })
+}
+
+/// Each resource's `some` pressure over the last ten seconds.
+pub(super) fn pressure(pressure: &SystemPressure) -> [Reading; 3] {
+    [&pressure.cpu, &pressure.memory, &pressure.io].map(|resource| {
+        resource
+            .as_ref()
+            .map(|resource: &ResourcePressure| percent(resource.some.avg10))
+            .map_err(|reason| Some(*reason))
+    })
+}
+
+/// Whether a block device is shown: a whole disk, or one whose type could
+/// not be read, so that nothing is hidden for want of knowing what it is.
+fn shown_disk(disk: &Disk) -> bool {
+    matches!(disk.kind, Ok(DiskKind::Disk) | Err(_))
+}
+
+/// The whole disks, and those of unknown type.
+pub(super) fn disks(into: &mut Items<DiskValues>, sample: &Sample<'_>) {
+    let shown = sample
+        .disks
+        .map(|disks| disks.iter().filter(|(disk, _)| shown_disk(disk)));
+    into.fill(shown, |(disk, rates): (&Disk, Option<DiskRates>), item| {
+        item.values = DiskValues {
+            rates: rates.map(|rates| DiskRatesNow {
+                read: rates.read_bytes_per_sec,
+                write: rates.written_bytes_per_sec,
+                busy: percent(rates.utilisation),
+            }),
+        };
+        let model = disk.model.as_ref().and_then(|model| model.as_deref().ok());
+        let mut changed = set_str(&mut item.head.key, &disk.stat.name);
+        changed |= set_str(&mut item.head.label, model.map_or("", str::trim));
+        changed | set(&mut item.head.unknown, disk.kind.err())
+    });
+}
+
+/// Whether an interface is shown: a physical one, or one whose type could
+/// not be read.
+fn shown_interface(interface: &Interface) -> bool {
+    matches!(interface.kind, Ok(NetKind::Physical) | Err(_))
+}
+
+/// The physical interfaces, and those of unknown type.
+pub(super) fn interfaces(into: &mut Items<NetValues>, sample: &Sample<'_>) {
+    let shown = sample.interfaces.map(|interfaces| {
+        interfaces
+            .iter()
+            .filter(|(interface, _)| shown_interface(interface))
+    });
+    into.fill(
+        shown,
+        |(interface, rates): (&Interface, Option<NetRates>), item| {
+            item.values = NetValues {
+                rates: rates.map(|rates| (rates.rx_bytes_per_sec, rates.tx_bytes_per_sec)),
+                up: interface.is_up(),
+            };
+            let changed = set_str(&mut item.head.key, &interface.stat.name);
+            changed | set(&mut item.head.unknown, interface.kind.err())
+        },
+    );
+}
+
+/// A sensor's reading: `Err(None)` when it was not read.
+fn reading(sensor: &Sensor) -> Reading {
+    match sensor.value() {
+        Some(value) => value.map_err(Some),
+        None => Err(None),
+    }
+}
+
+/// A sensor's label: the driver's, or `temp` and its number, as its
+/// attribute files are named.
+fn write_label(into: &mut String, sensor: &Sensor) -> bool {
+    if let Some(Ok(label)) = &sensor.label {
+        set_str(into, label)
+    } else {
+        // `temp` and a number of at most ten digits: compared without
+        // making the new label.
+        let mut digits = [0_u8; 10];
+        let mut at = digits.len();
+        let mut number = sensor.index;
+        loop {
+            at -= 1;
+            digits[at] = b'0' + u8::try_from(number % 10).unwrap_or(0);
+            number /= 10;
+            if number == 0 {
+                break;
+            }
+        }
+        let number = std::str::from_utf8(&digits[at..]).unwrap_or("");
+        if into.strip_prefix("temp") == Some(number) {
+            return false;
+        }
+        into.clear();
+        into.push_str("temp");
+        into.push_str(number);
+        true
+    }
+}
+
+/// The temperatures of `sensors`, labelled; whether a label changed or one
+/// came or went.
+fn temperatures(into: &mut Vec<Labelled>, sensors: &[Sensor]) -> bool {
+    let temperatures = sensors
+        .iter()
+        .filter(|sensor| sensor.kind == SensorKind::Temperature);
+    fill_vec(into, temperatures, |sensor, entry: &mut Labelled| {
+        entry.value = reading(sensor);
+        write_label(&mut entry.label, sensor)
+    })
+}
+
+/// Each GPU.
+pub(super) fn gpus(into: &mut Items<GpuValues>, gpus: Result<&[Gpu], Unavailable>) {
+    into.fill(
+        gpus.map(<[Gpu]>::iter),
+        |gpu, item: &mut Item<GpuValues>| {
+            let values = &mut item.values;
+            values.busy = match gpu.busy() {
+                Some(busy) => busy.map(percent).map_err(Some),
+                None => Err(None),
+            };
+            values.vram = match gpu.vram() {
+                Some(Ok(vram)) => Ok((vram.used.min(vram.total), vram.total)),
+                Some(Err(reason)) => Err(Some(reason)),
+                None => Err(None),
+            };
+            values.asleep = gpu.is_suspended() == Ok(true);
+            let mut changed = match gpu.sensors() {
+                Ok(sensors) => {
+                    values.sensors_why = None;
+                    values.power = gpu.power().map_or(Err(None), reading);
+                    temperatures(&mut values.temperatures, sensors)
+                }
+                Err(reason) => {
+                    values.sensors_why = Some(reason);
+                    values.power = Err(Some(reason));
+                    false
+                }
+            };
+            changed |= set_str(&mut item.head.key, gpu.card());
+            changed |= set_str(
+                &mut item.head.label,
+                gpu.driver().ok().flatten().unwrap_or(""),
+            );
+            changed
+                | set_str(
+                    &mut item.head.extra,
+                    gpu.pci_id().ok().flatten().unwrap_or(""),
+                )
+        },
+    );
+}
+
+/// Whether `chip` has temperatures to show, or could not be listed.
+fn has_temperatures(chip: &HwmonChip) -> bool {
+    chip.sensors().map_or(true, |sensors| {
+        sensors
+            .iter()
+            .any(|sensor| sensor.kind == SensorKind::Temperature)
+    })
+}
+
+/// The sensor chips with temperatures, but the GPUs' own, which their GPU
+/// shows.
+pub(super) fn chips(
+    into: &mut Items<ChipValues>,
+    chips: Result<&[HwmonChip], Unavailable>,
+    gpus: Result<&[Gpu], Unavailable>,
+) {
+    let gpus = gpus.unwrap_or_default();
+    let shown = chips.map(|chips| {
+        chips.iter().filter(move |chip| {
+            has_temperatures(chip) && !gpus.iter().any(|gpu| gpu.hwmon_chip() == Some(chip.id()))
+        })
+    });
+    into.fill(shown, |chip, item: &mut Item<ChipValues>| {
+        let values = &mut item.values;
+        let mut changed = match chip.sensors() {
+            Ok(sensors) => {
+                values.sensors_why = None;
+                temperatures(&mut values.temperatures, sensors)
+            }
+            Err(reason) => {
+                values.sensors_why = Some(reason);
+                fill_vec(
+                    &mut values.temperatures,
+                    std::iter::empty::<()>(),
+                    |(), _| false,
+                )
+            }
+        };
+        changed |= set_str(&mut item.head.key, chip.id());
+        let name = chip.name().and_then(Result::ok).unwrap_or("");
+        changed | set_str(&mut item.head.label, name)
+    });
+}

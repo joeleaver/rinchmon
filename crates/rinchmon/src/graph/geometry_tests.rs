@@ -1,6 +1,6 @@
 use super::{
-    VIEW_HEIGHT, line_peak, stack_band, stacked_peak, view_box, view_width, write_line_path,
-    write_stacked_area_path, write_stacked_top_path, x_of, y_of,
+    VIEW_HEIGHT, line_peak, spark_peak, stack_band, stacked_peak, stride, view_box, view_width,
+    write_line_path, write_spark_half, write_stacked_area_path, write_stacked_top_path, x_of, y_of,
 };
 use crate::history::History;
 
@@ -49,7 +49,7 @@ fn values_outside_the_scale_are_clamped_to_it() {
 /// A line's path.
 fn line(capacity: usize, samples: &[f64], top: f64) -> String {
     let mut d = String::new();
-    write_line_path(&mut d, &history(capacity, samples), top).unwrap();
+    write_line_path(&mut d, &history(capacity, samples), 0.0, top, 1).unwrap();
     d
 }
 
@@ -129,7 +129,7 @@ fn a_missing_sample_is_a_gap_in_its_band_and_those_above() {
 /// A stacked band's area path.
 fn area(series: &[History<f64>], which: usize, top: f64) -> String {
     let mut d = String::new();
-    write_stacked_area_path(&mut d, series, which, top).unwrap();
+    write_stacked_area_path(&mut d, series, which, top, 1).unwrap();
     d
 }
 
@@ -173,7 +173,7 @@ fn a_stacked_line_traces_its_bands_top() {
         history(4, &[25.0, 50.0, nan]),
     ];
     let mut d = String::new();
-    write_stacked_top_path(&mut d, &series, 1, 100.0).unwrap();
+    write_stacked_top_path(&mut d, &series, 1, 100.0, 1).unwrap();
     assert_eq!(d, "M1,50.00 L2,0.00 ");
 }
 
@@ -215,4 +215,50 @@ fn a_band_of_one_sample_has_no_area() {
     let nan = f64::NAN;
     let series = [history(3, &[nan, 40.0, nan])];
     assert_eq!(area(&series, 0, 40.0), "M1,0.00 L1,100.00 Z");
+}
+
+#[test]
+fn a_long_history_is_drawn_in_buckets() {
+    assert_eq!(stride(120), 1);
+    assert_eq!(stride(600), 3);
+    assert_eq!(stride(7_200), 36);
+}
+
+#[test]
+fn a_bucket_keeps_its_highest_sample() {
+    let mut d = String::new();
+    write_line_path(
+        &mut d,
+        &history(6, &[0.0, 100.0, 0.0, 0.0, 0.0, 50.0]),
+        0.0,
+        100.0,
+        3,
+    )
+    .unwrap();
+    // Buckets of three, each at its newest sample's x: the spike survives.
+    assert_eq!(d, "M2,0.00 L5,50.00 ");
+}
+
+#[test]
+fn buckets_stay_put_as_the_ring_turns() {
+    // Seven samples through a ring of six: the oldest was dropped, so the
+    // first bucket is short, and the buckets keep the samples they had.
+    let mut d = String::new();
+    let samples = [9.0, 0.0, 100.0, 0.0, 0.0, 0.0, 50.0];
+    write_line_path(&mut d, &history(6, &samples), 0.0, 100.0, 3).unwrap();
+    assert_eq!(d, "M1,0.00 L4,100.00 L5,50.00 ");
+}
+
+#[test]
+fn a_spark_half_rises_from_the_midline_on_a_square_root_scale() {
+    let up = history(4, &[0.0, 4.0, 16.0]);
+    let down = history(4, &[1.0]);
+    let peak = spark_peak(&up, &down, 4);
+    assert!((peak - 4.0).abs() < 1e-9, "the root of the largest, 16");
+    let mut d = String::new();
+    write_spark_half(&mut d, &up, 4, true, peak).unwrap();
+    assert_eq!(d, "M1,20 L1,20.00 L2,10.50 L3,1.00 L3,20 Z");
+    let mut d = String::new();
+    write_spark_half(&mut d, &down, 4, false, peak).unwrap();
+    assert_eq!(d, "M3,20 L3,24.75 L3,20 Z");
 }

@@ -98,6 +98,65 @@ pub struct Shown {
 }
 
 /// The binary prefixes, each 1024 times the one before.
+/// A value as a graph's scale mark writes it: as [`Shown`] does, but a
+/// whole number without its decimals ("40%", "1 GiB/s").
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Mark {
+    /// The unit to write it in.
+    unit: Unit,
+    /// The value.
+    value: f64,
+}
+
+impl Unit {
+    /// `value` as a scale mark.
+    #[must_use]
+    pub fn mark(self, value: f64) -> Mark {
+        Mark { unit: self, value }
+    }
+}
+
+impl fmt::Display for Mark {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let value = self.value;
+        if !value.is_finite() {
+            return f.write_str("–");
+        }
+        let whole = |value: f64| (value - value.round()).abs() < 0.05;
+        match self.unit {
+            Unit::Bytes | Unit::BytesPerSecond => {
+                let suffix = if self.unit == Unit::Bytes { "" } else { "/s" };
+                let (scaled, name) = binary_scaled(value);
+                if whole(scaled) {
+                    write!(f, "{scaled:.0} {name}{suffix}")
+                } else {
+                    write!(f, "{scaled:.1} {name}{suffix}")
+                }
+            }
+            Unit::Plain if whole(value) => write!(f, "{value:.0}"),
+            Unit::Percent if whole(value) => write!(f, "{value:.0}%"),
+            Unit::Watts if whole(value) => write!(f, "{value:.0} W"),
+            Unit::Plain | Unit::Percent | Unit::Celsius | Unit::Watts => Shown {
+                unit: self.unit,
+                value,
+            }
+            .fmt(f),
+        }
+    }
+}
+
+/// `value` in the largest binary unit that keeps it at or above one, and
+/// that unit's name.
+fn binary_scaled(value: f64) -> (f64, &'static str) {
+    let mut scaled = value;
+    let mut unit = 0;
+    while scaled.abs() >= 1024.0 && unit + 1 < BINARY_UNITS.len() {
+        scaled /= 1024.0;
+        unit += 1;
+    }
+    (scaled, BINARY_UNITS[unit])
+}
+
 const BINARY_UNITS: [&str; 7] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
 
 impl fmt::Display for Shown {
@@ -171,6 +230,27 @@ mod tests {
         assert_eq!(nice_ceiling(1000.0), 1000.0);
         assert_eq!(nice_ceiling(1001.0), 2000.0);
         assert_eq!(nice_ceiling(0.03), 0.05);
+    }
+
+    #[test]
+    fn a_mark_drops_the_decimals_of_a_whole_number() {
+        assert_eq!(Unit::Percent.mark(40.0).to_string(), "40%");
+        assert_eq!(Unit::Percent.mark(2.5).to_string(), "2.5%");
+        assert_eq!(
+            Unit::BytesPerSecond
+                .mark(1024.0 * 1024.0 * 1024.0)
+                .to_string(),
+            "1 GiB/s"
+        );
+        assert_eq!(
+            Unit::BytesPerSecond
+                .mark(512.0 * 1024.0 * 1024.0)
+                .to_string(),
+            "512 MiB/s"
+        );
+        assert_eq!(Unit::Bytes.mark(2.5 * 1024.0).to_string(), "2.5 KiB");
+        assert_eq!(Unit::Celsius.mark(60.0).to_string(), "60 °C");
+        assert_eq!(Unit::Plain.mark(40.0).to_string(), "40");
     }
 
     #[test]

@@ -18,6 +18,8 @@ pub struct History<T> {
     next: usize,
     /// How many slots hold a sample, up to the capacity.
     len: usize,
+    /// How many samples were ever pushed.
+    pushed: u64,
 }
 
 impl<T: Copy + Default> History<T> {
@@ -31,6 +33,7 @@ impl<T: Copy + Default> History<T> {
             slots: vec![T::default(); capacity.max(1)].into_boxed_slice(),
             next: 0,
             len: 0,
+            pushed: 0,
         }
     }
 }
@@ -41,6 +44,14 @@ impl<T: Copy> History<T> {
         self.slots[self.next] = sample;
         self.next = (self.next + 1) % self.slots.len();
         self.len = (self.len + 1).min(self.slots.len());
+        self.pushed += 1;
+    }
+
+    /// How many samples were ever pushed, the dropped ones included: the
+    /// oldest sample held is the `pushed - len`th.
+    #[must_use]
+    pub fn pushed(&self) -> u64 {
+        self.pushed
     }
 
     /// How many samples it can hold.

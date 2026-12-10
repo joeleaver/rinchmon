@@ -3,9 +3,9 @@
 use rinch::prelude::*;
 
 use rinchmon_probe::Source;
-use rinchmon_probe::sampler::Config;
 
-use crate::overview::overview;
+use crate::settings::{self, Settings};
+use crate::ui::{SMALLEST, window};
 
 /// The window's title.
 pub const TITLE: &str = "rinchmon";
@@ -16,27 +16,27 @@ pub const TITLE: &str = "rinchmon";
 /// follow the executable's name.
 pub const APP_ID: &str = "io.github.joeleaver.rinchmon";
 
-/// How many samples each graph keeps: two minutes at one a second.
-///
-/// The sensors, read less often, keep as many reads as cover the same time
-/// ([`sensor_capacity`](crate::overview::sensor_capacity)).
-pub const HISTORY_CAPACITY: usize = 120;
-
-/// The window rinchmon opens.
+/// The window: titled, with the app id, and sized to show the whole
+/// overview at 100 %.
 #[must_use]
 pub fn window_props() -> WindowProps {
     WindowProps {
         title: TITLE.to_owned(),
         app_id: Some(APP_ID.to_owned()),
-        width: 960,
-        height: 640,
+        width: SMALLEST.0,
+        height: SMALLEST.1,
         ..WindowProps::default()
     }
 }
 
-/// The window's content: the [`overview`] of this machine, sampled every
-/// second.
+/// The window's content: this machine, sampled as the kept settings say.
 #[component]
 pub fn root() -> NodeHandle {
-    overview(__scope, &Source::live(), Config::default())
+    window(
+        __scope,
+        &Source::live(),
+        Settings::load(),
+        None,
+        settings::file(),
+    )
 }

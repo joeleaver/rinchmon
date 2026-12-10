@@ -23,6 +23,8 @@ publish = false
 # a member adds the features it needs on top.
 rinch = { git = "https://github.com/joeleaver/rinch", branch = "main", default-features = false, features = ["windowing"] }
 rinchmon-probe = { path = "crates/rinchmon-probe" }
+# Local time for the graphs' hover readout, from the system time zone.
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 

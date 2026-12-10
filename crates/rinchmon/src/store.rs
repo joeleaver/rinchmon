@@ -1,0 +1,170 @@
+//! The window's histories: one fixed-size ring per series the graphs draw,
+//! filled from each [`Frame`] exactly once.
+//!
+//! Every ring is made when the store is, at the capacity the settings ask
+//! for ([`Settings::capacity`](crate::settings::Settings::capacity)), and
+//! never grows. Only a GPU coming or going makes or drops a ring. A value
+//! that could not be read is pushed as a gap, so every ring stays in step
+//! with the samples.
+
+use std::time::SystemTime;
+
+use crate::frame::{Frame, bytes};
+use crate::graph::Samples;
+use crate::history::History;
+
+/// The Load graph's series: threads using a CPU, and blocked on I/O.
+pub const LOAD_SERIES: usize = 2;
+/// The Memory graph's series, stacked in this order: programs, zram's
+/// store, the cache, free RAM, and swap in use, so that swap sits above the
+/// RAM there is.
+pub const MEMORY_SERIES: usize = 5;
+/// The free-RAM series of the Memory graph, which is stacked but not drawn.
+pub const MEMORY_FREE: usize = 3;
+/// The swap series of the Memory graph.
+pub const MEMORY_SWAP: usize = 4;
+
+/// One GPU's history.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GpuHistory {
+    /// Its card (`card1`).
+    pub key: String,
+    /// How busy it was, in percent.
+    pub busy: History<f64>,
+}
+
+/// Every history the window draws.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Store {
+    /// Threads using a CPU, and blocked on I/O.
+    pub load: Samples,
+    /// Memory, in bytes: see [`MEMORY_SERIES`].
+    pub memory: Samples,
+    /// The share of time some task stalled on CPU, memory and I/O, in
+    /// percent.
+    pub pressure: Samples,
+    /// Bytes read and written a second, every whole disk together.
+    pub disks: Samples,
+    /// Bytes received and sent a second, every physical interface together.
+    pub net: Samples,
+    /// The hottest CPU, GPU, drive and memory temperatures, in degrees
+    /// Celsius ([`Device::ALL`](crate::frame::Device::ALL)'s order).
+    pub temperatures: Samples,
+    /// Each GPU's, in the frame's order.
+    pub gpus: Vec<GpuHistory>,
+    /// The frame generation of the GPU list the rings were made for.
+    gpus_generation: Option<u64>,
+    /// When the latest frame was recorded.
+    pub latest: Option<SystemTime>,
+}
+
+impl Store {
+    /// Empty histories of `capacity` samples each.
+    #[must_use]
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            load: Samples::new(LOAD_SERIES, capacity),
+            memory: Samples::new(MEMORY_SERIES, capacity),
+            pressure: Samples::new(3, capacity),
+            disks: Samples::new(2, capacity),
+            net: Samples::new(2, capacity),
+            temperatures: Samples::new(4, capacity),
+            gpus: Vec::new(),
+            gpus_generation: None,
+            latest: None,
+        }
+    }
+
+    /// How many samples each history keeps.
+    #[must_use]
+    pub fn capacity(&self) -> usize {
+        self.load.capacity()
+    }
+
+    /// Adds `frame`'s values, recorded at `at`, to every history.
+    pub fn record(&mut self, frame: &Frame, at: SystemTime) {
+        self.latest = Some(at);
+        let load = frame.cpu.ok().and_then(|cpu| {
+            let busy = cpu.busy?;
+            Some([busy / 100.0 * f64::from(cpu.cores), count(cpu.blocked)])
+        });
+        push(&mut self.load, load.as_ref().map(<[f64; 2]>::as_slice));
+
+        let memory = frame.memory_split().map(|split| {
+            let swapped = frame.swap_total().map_or(f64::NAN, |(used, _)| bytes(used));
+            [
+                bytes(split.programs),
+                bytes(split.zram),
+                bytes(split.cache),
+                bytes(split.free),
+                swapped,
+            ]
+        });
+        push(&mut self.memory, memory.as_ref().map(<[f64; 5]>::as_slice));
+
+        let pressure = frame.pressure.map(|reading| reading.unwrap_or(f64::NAN));
+        push(&mut self.pressure, Some(&pressure));
+        let disks = frame.disk_rates().map(|(read, write)| [read, write]);
+        push(&mut self.disks, disks.as_ref().map(<[f64; 2]>::as_slice));
+        let net = frame.net_rates().map(|(rx, tx)| [rx, tx]);
+        push(&mut self.net, net.as_ref().map(<[f64; 2]>::as_slice));
+        let hottest = frame.hottest().map(|hottest| hottest.unwrap_or(f64::NAN));
+        push(&mut self.temperatures, Some(&hottest));
+
+        self.record_gpus(frame);
+    }
+
+    /// Adds each GPU's busy share to its ring, first making a ring for a
+    /// GPU that came and dropping that of one that went.
+    fn record_gpus(&mut self, frame: &Frame) {
+        if self.gpus_generation != Some(frame.gpus.generation) {
+            self.gpus_generation = Some(frame.gpus.generation);
+            let capacity = self.capacity();
+            let mut kept = std::mem::take(&mut self.gpus);
+            for gpu in &frame.gpus.list {
+                let found = kept.iter().position(|history| history.key == gpu.head.key);
+                self.gpus.push(match found {
+                    Some(at) => kept.swap_remove(at),
+                    None => GpuHistory {
+                        key: gpu.head.key.clone(),
+                        busy: History::new(capacity),
+                    },
+                });
+            }
+        }
+        for (history, gpu) in self.gpus.iter_mut().zip(&frame.gpus.list) {
+            history.busy.push(gpu.values.busy.unwrap_or(f64::NAN));
+        }
+    }
+
+    /// The history of the GPU of card `key`.
+    #[must_use]
+    pub fn gpu(&self, key: &str) -> Option<&History<f64>> {
+        self.gpus
+            .iter()
+            .find(|gpu| gpu.key == key)
+            .map(|gpu| &gpu.busy)
+    }
+}
+
+/// Pushes `values`, or a gap where there are none.
+fn push(samples: &mut Samples, values: Option<&[f64]>) {
+    match values.map(|values| samples.push(values)) {
+        Some(Ok(())) => {}
+        // Every caller passes as many values as the samples have series.
+        Some(Err(_)) | None => samples.push_gap(),
+    }
+}
+
+/// A count of tasks as a value to draw.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "task counts are far below f64's 2^53 exact range"
+)]
+fn count(tasks: u64) -> f64 {
+    tasks as f64
+}
+
+#[cfg(test)]
+#[path = "store_tests.rs"]
+mod tests;
