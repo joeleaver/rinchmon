@@ -124,15 +124,20 @@ fn gpus_are_named_and_a_power_meter_shows_only_against_a_known_limit() {
         ],
         "the driver and PCI id, under the name"
     );
-    // Each card's meters: VRAM, then power. The integrated GPU reports no
-    // power cap, so its power meter has no bar; the discrete one's does.
-    let tracks = attributes(&app, "[data-area=gpu] .rinchmon-meter-track", "style");
-    assert_eq!(tracks.len(), 4, "{tracks:?}");
-    assert_eq!(tracks[1].as_deref(), Some("display: none"));
-    assert_ne!(tracks[3].as_deref(), Some("display: none"));
-    let values = texts(&app, "[data-area=gpu] .rinchmon-meter-value");
-    assert!(values[3].ends_with(" of 317.0 W"), "{values:?}");
-    assert!(!values[1].contains(" of "), "{values:?}");
+    // Each card's power meter. The integrated GPU reports no power cap, so
+    // its meter has no bar; the discrete one's does.
+    let tracks = attributes(&app, ".rinchmon-gpu-power .rinchmon-meter-track", "style");
+    assert_eq!(tracks.len(), 2, "{tracks:?}");
+    assert_eq!(tracks[0].as_deref(), Some("display: none"));
+    assert_ne!(tracks[1].as_deref(), Some("display: none"));
+    let power = texts(&app, ".rinchmon-gpu-power .rinchmon-meter-value");
+    assert!(power[1].ends_with(" of 317.0 W"), "{power:?}");
+    assert!(!power[0].contains(" of "), "{power:?}");
+    // Each one's clock, from its hwmon chip's `sclk`.
+    assert_eq!(
+        texts(&app, ".rinchmon-gpu-clock .rinchmon-meter-value"),
+        ["600 MHz", "0 MHz"]
+    );
     // Power has no level, however near its cap: a GPU at its cap is working
     // as meant.
     assert_eq!(

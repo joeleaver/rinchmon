@@ -46,6 +46,13 @@ fn card(data: Data, gpu: &Head) -> NodeHandle {
     let vram_used = read(|gpu| gpu.vram.map(|(used, _)| bytes(used)));
     let vram_size = read(|gpu| gpu.vram.map(|(_, size)| bytes(size)));
     let asleep = read(|gpu| if gpu.asleep { Ok(1.0) } else { Err(None) });
+    let of_clients = read(|gpu| {
+        if gpu.busy_of_clients {
+            Ok(1.0)
+        } else {
+            Err(None)
+        }
+    });
     let vram_used = Memo::new(move || vram_used.get().ok());
     let vram_why = Memo::new(move || vram_size.get().err().flatten());
     let vram_size = Memo::new(move || vram_size.get().ok());
@@ -75,7 +82,8 @@ fn card(data: Data, gpu: &Head) -> NodeHandle {
                     span { class: "rinchmon-unit", "%" }
                     span {
                         class: "rinchmon-readout-note",
-                        {move || if asleep.get().is_ok() { "asleep, not read" } else { "busy" }}
+                        title: {move || if of_clients.get().is_ok() { CLIENTS_ONLY } else { "" }},
+                        {move || busy_note(asleep.get().is_ok(), of_clients.get().is_ok())}
                     }
                 }
                 {plot(__scope, &spec, data.store, Memo::new(|| 100.0), Memo::new(|| None))}
@@ -91,6 +99,7 @@ fn card(data: Data, gpu: &Head) -> NodeHandle {
                             div { class: "rinchmon-meter-fill", style: {move || Segment(vram_share.get(), Colour::Gpu.css())} }
                         }
                     }
+                    {clock_line(__scope, read(|gpu| gpu.clock))}
                     // Power has no level: a GPU at its power cap is working
                     // as meant, not in trouble.
                     div { class: "rinchmon-meter rinchmon-gpu-power",
@@ -108,6 +117,51 @@ fn card(data: Data, gpu: &Head) -> NodeHandle {
                     }
                 }
             }
+        }
+    }
+}
+
+/// A GPU's core clock line; hidden for a driver that reports none.
+#[component]
+fn clock_line(clock: Memo<Reading>) -> NodeHandle {
+    rsx! {
+        div { class: "rinchmon-meter rinchmon-gpu-clock",
+            style: {move || if clock.get() == Err(None) { "display: none" } else { "" }},
+            div { class: "rinchmon-meter-head",
+                span { class: "rinchmon-meter-label", "Clock" }
+                span { class: "rinchmon-meter-value", title: {move || Why(clock.get().err().flatten())},
+                    {move || Clock(clock.get().ok())}
+                }
+            }
+        }
+    }
+}
+
+/// The tooltip of a busy share taken from this user's processes.
+const CLIENTS_ONLY: &str = "From the GPU time of your own processes: \
+    work by other users' processes, a display server run as root among them, \
+    is not counted";
+
+/// What a GPU's busy figure is: not read while it sleeps, and only this
+/// user's work when taken from its clients.
+fn busy_note(asleep: bool, of_clients: bool) -> &'static str {
+    match (asleep, of_clients) {
+        (true, _) => "asleep, not read",
+        (false, true) => "busy, your processes",
+        (false, false) => "busy",
+    }
+}
+
+/// A clock frequency, from hertz: `2.52 GHz`, `650 MHz`; a dash when there
+/// is none.
+struct Clock(Option<f64>);
+
+impl fmt::Display for Clock {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some(hertz) if hertz >= 1e9 => write!(f, "{:.2} GHz", hertz / 1e9),
+            Some(hertz) if hertz.is_finite() => write!(f, "{:.0} MHz", hertz / 1e6),
+            _ => f.write_str("–"),
         }
     }
 }

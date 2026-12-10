@@ -113,6 +113,12 @@ pub struct NetValues {
 pub struct GpuValues {
     /// How busy it is, in percent.
     pub busy: Reading,
+    /// Whether `busy` was taken from this user's processes' GPU time
+    /// ([`BusySource::Clients`](rinchmon_probe::gpu::BusySource::Clients)),
+    /// which leaves out other users' work.
+    pub busy_of_clients: bool,
+    /// Its core clock, in hertz.
+    pub clock: Reading,
     /// Its VRAM in use and its size, in bytes.
     pub vram: Result<(u64, u64), Option<Unavailable>>,
     /// The power it draws, in watts.
@@ -138,6 +144,8 @@ impl Clone for GpuValues {
     /// Copies into the buffers `self` already has.
     fn clone_from(&mut self, source: &Self) {
         self.busy = source.busy;
+        self.busy_of_clients = source.busy_of_clients;
+        self.clock = source.clock;
         self.vram = source.vram;
         self.power = source.power;
         self.power_limit = source.power_limit;
@@ -151,6 +159,8 @@ impl Default for GpuValues {
     fn default() -> Self {
         Self {
             busy: Err(None),
+            busy_of_clients: false,
+            clock: Err(None),
             vram: Err(None),
             power: Err(None),
             power_limit: Err(None),

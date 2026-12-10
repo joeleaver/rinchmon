@@ -227,3 +227,42 @@ fn what_stops_being_readable_is_not_shown_as_current() {
 
 #[path = "facts_tests.rs"]
 mod facts;
+
+/// A machine built from documents, among the probe's fixtures.
+fn doc_machine(name: &str) -> Source {
+    Source::at(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../rinchmon-probe/tests/fixtures")
+            .join(name),
+    )
+}
+
+#[test]
+fn an_intel_gpus_busy_share_is_marked_as_its_clients_and_its_clock_is_kept() {
+    let (_, frame) = frames(&doc_machine("doc-intel-laptop"));
+    let gpus: Vec<_> = frame.gpus.list.iter().map(|gpu| &gpu.values).collect();
+    assert_eq!(gpus.len(), 2);
+    assert_eq!(gpus[0].busy, Ok(0.0));
+    assert!(gpus[0].busy_of_clients);
+    assert_eq!(gpus[0].clock, Ok(650e6));
+    assert!(gpus[1].asleep);
+    assert!(!gpus[1].busy_of_clients);
+    assert_eq!(gpus[1].clock, Err(None), "nouveau reports no clock");
+}
+
+#[test]
+fn a_gpu_without_its_library_says_why_for_each_value() {
+    let (_, frame) = frames(&doc_machine("doc-nvidia-desktop"));
+    let gpu = &frame.gpus.list[0].values;
+    let why = gpu
+        .busy
+        .expect_err("no NVML in a fixture")
+        .expect("a reason");
+    assert_eq!(
+        why.to_string(),
+        "needs the NVIDIA NVML (libnvidia-ml.so.1) library"
+    );
+    assert_eq!(gpu.clock, Err(Some(why)));
+    assert_eq!(gpu.power, Err(Some(why)));
+    assert!(!gpu.busy_of_clients);
+}

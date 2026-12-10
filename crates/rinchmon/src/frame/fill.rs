@@ -2,7 +2,7 @@
 
 use rinchmon_probe::Unavailable;
 use rinchmon_probe::disk::{Disk, DiskKind, DiskRates};
-use rinchmon_probe::gpu::Gpu;
+use rinchmon_probe::gpu::{BusySource, Gpu};
 use rinchmon_probe::memory::MemInfo;
 use rinchmon_probe::net::{Interface, NetKind, NetRates};
 use rinchmon_probe::pressure::{ResourcePressure, SystemPressure};
@@ -210,6 +210,8 @@ pub(super) fn gpus(into: &mut Items<GpuValues>, gpus: Result<&[Gpu], Unavailable
                 Some(busy) => busy.map(percent).map_err(Some),
                 None => Err(None),
             };
+            values.busy_of_clients = gpu.busy_source() == Some(BusySource::Clients);
+            values.clock = optional(gpu.core_clock());
             values.vram = match gpu.vram() {
                 Some(Ok(vram)) => Ok((vram.used.min(vram.total), vram.total)),
                 Some(Err(reason)) => Err(Some(reason)),
