@@ -31,8 +31,15 @@ impl Host {
         }
     }
 
-    /// Brings the bar up to `host`, writing only what changed.
+    /// Brings the bar up to `host`, writing only what changed. Its reads
+    /// are untracked: the effect that calls this follows the samples, not
+    /// what the bar shows.
     pub(super) fn show(self, host: &HostNow) {
+        untracked(|| self.update(host));
+    }
+
+    /// [`show`](Self::show)'s work, inside its untracked scope.
+    fn update(self, host: &HostNow) {
         let unchanged = self.name.with(|name| match (name, host.name_why) {
             (Ok(name), None) => *name == host.name,
             (Err(why), Some(now)) => *why == Some(now),

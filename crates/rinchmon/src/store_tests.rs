@@ -1,5 +1,7 @@
 use std::time::SystemTime;
 
+use rinchmon_probe::Unavailable;
+
 use super::{MEMORY_SWAP, MEMORY_ZRAM, Store};
 use crate::frame::{
     ChipValues, CpuNow, Device, DiskRatesNow, DiskValues, Frame, GpuValues, Head, Item, Labelled,
@@ -64,6 +66,22 @@ fn load_counts_threads() {
     assert_eq!(series[0].latest(), Some(4.0), "half of 8 CPUs busy");
     assert_eq!(series[1].latest(), Some(2.5), "waiting for a CPU");
     assert_eq!(series[2].latest(), Some(1.0), "one task blocked");
+}
+
+#[test]
+fn load_has_waiting_unless_the_kernel_never_counts_it() {
+    let mut store = Store::new(10);
+    let mut uncounted = frame(&[], 0.0);
+    uncounted.waiting = Err(Some(Unavailable::NotProvided));
+    store.record(&uncounted, SystemTime::now());
+    let mut failed = frame(&[], 0.0);
+    failed.waiting = Err(Some(Unavailable::Malformed { line: 2 }));
+    store.record(&failed, SystemTime::now());
+    store.record(&frame(&[], 0.0), SystemTime::now());
+    let had: Vec<u8> = store.load_had.iter().collect();
+    assert_eq!(had, [0b101, 0b111, 0b111]);
+    let waiting = &store.load.series()[1];
+    assert!(waiting.get(0).unwrap().is_nan() && waiting.get(1).unwrap().is_nan());
 }
 
 #[test]

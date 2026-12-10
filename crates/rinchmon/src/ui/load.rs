@@ -12,21 +12,37 @@ use super::cards::{Legend, legend};
 use super::text::{Left, Number, Segment, Why};
 
 use crate::frame::{Frame, LoadNow, Reading};
-use crate::graph::{Colour, Graphed, PlotKind, PlotSeries, PlotSpec, Unit, plot, stacked_peak};
+use crate::graph::{Colour, Graphed, PlotKind, PlotSeries, PlotSpec, Unit, plot};
 
 /// How far past the threads the CPUs can run the bar's scale reaches, so
 /// overload shows past the capacity line.
 const HEADROOM: f64 = 1.25;
 
 /// The verdict as the panel writes it: `3.3 over capacity`, `13.5 free`;
-/// nothing when it is not known.
+/// nothing when it is not known. The second field is whether it counts the
+/// threads waiting for a CPU: where the kernel does not count them, it
+/// weighs using alone, and says so.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Says(Option<Verdict>);
+struct Says(Option<Verdict>, bool);
 
 impl fmt::Display for Says {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.verdict(f)?;
+        if self.0.is_some() && !self.1 {
+            f.write_str(", waiting not counted")?;
+        }
+        Ok(())
+    }
+}
+
+impl Says {
+    /// The verdict alone.
+    fn verdict(self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
-            Some(Verdict::OverCapacity(over)) => write!(f, "{over:.1} over capacity"),
+            // Rounded up, so being over never reads as 0.0 over.
+            Some(Verdict::OverCapacity(over)) => {
+                write!(f, "{:.1} over capacity", (over * 10.0).ceil() / 10.0)
+            }
             Some(Verdict::Free(free)) => write!(f, "{free:.1} free"),
             None => Ok(()),
         }
@@ -59,6 +75,11 @@ pub(super) fn panel(data: Data) -> NodeHandle {
     });
     let why = Memo::new(move || now.get().figures.err().flatten());
     let verdict = Memo::new(move || now.get().figures.ok().map(|figures| figures.verdict()));
+    let counts_waiting = Memo::new(move || {
+        now.get()
+            .figures
+            .is_ok_and(|figures| figures.waiting.is_some())
+    });
     let scale = Memo::new(move || cores.get().map(|cores| cores * HEADROOM));
     let share = move |part: Reading| match (part, scale.get()) {
         (Ok(part), Some(scale)) if scale > 0.0 => Some(part / scale),
@@ -66,7 +87,7 @@ pub(super) fn panel(data: Data) -> NodeHandle {
     };
     let store = data.store;
     let top = Memo::new(move || {
-        let peak = store.with(|store| stacked_peak(store.load.series()));
+        let peak = store.with(|store| Graphed::Load.stacked_peak(store));
         peak.max(cores.get().unwrap_or(1.0) * HEADROOM)
     });
     let spec = PlotSpec {
@@ -105,7 +126,7 @@ pub(super) fn panel(data: Data) -> NodeHandle {
                             span { class: "rinchmon-unit", "of " {move || Number(cores.get(), 0)} " threads" }
                             span {
                                 class: {move || verdict_class(verdict.get())},
-                                {move || Says(verdict.get())}
+                                {move || Says(verdict.get(), counts_waiting.get())}
                             }
                         }
                         div { class: "rinchmon-capbar",
@@ -133,11 +154,23 @@ mod tests {
     #[test]
     fn the_verdict_says_over_or_free() {
         assert_eq!(
-            Says(Some(Verdict::OverCapacity(3.25))).to_string(),
-            "3.2 over capacity"
+            Says(Some(Verdict::OverCapacity(3.25)), true).to_string(),
+            "3.3 over capacity"
         );
-        assert_eq!(Says(Some(Verdict::Free(13.46))).to_string(), "13.5 free");
-        assert_eq!(Says(None).to_string(), "");
+        assert_eq!(
+            Says(Some(Verdict::OverCapacity(0.01)), true).to_string(),
+            "0.1 over capacity"
+        );
+        assert_eq!(
+            Says(Some(Verdict::Free(13.46)), true).to_string(),
+            "13.5 free"
+        );
+        assert_eq!(
+            Says(Some(Verdict::Free(1.0)), false).to_string(),
+            "1.0 free, waiting not counted"
+        );
+        assert_eq!(Says(None, true).to_string(), "");
+        assert_eq!(Says(None, false).to_string(), "");
         assert!(verdict_class(Some(Verdict::OverCapacity(1.0))).contains("rinchmon-verdict"));
         assert!(!verdict_class(Some(Verdict::Free(1.0))).contains("rinchmon-verdict"));
     }

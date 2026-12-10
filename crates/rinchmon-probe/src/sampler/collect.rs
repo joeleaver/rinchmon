@@ -201,7 +201,7 @@ impl Collectors {
             Ok(now) => now,
             Err(error) => {
                 self.sched = None;
-                return Err(Unavailable::from(&error));
+                return Err(crate::schedstat::unavailable(&error));
             }
         };
         if let Some((then, earlier)) = &mut self.sched {

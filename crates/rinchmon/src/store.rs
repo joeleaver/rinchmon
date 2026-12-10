@@ -63,6 +63,9 @@ pub struct Store {
     /// series order: no zram store without zram, nothing swapped out
     /// without swap.
     pub memory_had: History<u8>,
+    /// Which Load series the machine had at each sample, as bits in series
+    /// order: no waiting threads on a kernel that does not count them.
+    pub load_had: History<u8>,
     /// Which kinds of device had a line in the Temperatures graph at each
     /// sample ([`Frame::sensed`]), as bits in series order.
     pub temperatures_had: History<u8>,
@@ -103,6 +106,7 @@ impl Clone for Store {
         self.gpus_generation = source.gpus_generation;
         self.latest = source.latest;
         self.memory_had.clone_from(&source.memory_had);
+        self.load_had.clone_from(&source.load_had);
         self.temperatures_had.clone_from(&source.temperatures_had);
     }
 }
@@ -122,6 +126,7 @@ impl Store {
             gpus_generation: None,
             latest: None,
             memory_had: History::new(capacity),
+            load_had: History::new(capacity),
             temperatures_had: History::new(capacity),
         }
     }
@@ -143,6 +148,7 @@ impl Store {
         self.temperatures_had.push(bits(sensed));
         // Each figure on its own: one that cannot be read is a gap in its
         // band alone.
+        self.load_had.push(bits([true, frame.has_waiting(), true]));
         let load = frame.load();
         let load = [load.using, load.waiting, load.io].map(|reading| reading.unwrap_or(f64::NAN));
         push(&mut self.load, Some(&load));

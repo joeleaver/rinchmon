@@ -12,6 +12,7 @@ mod plot;
 mod readout;
 mod samples;
 mod scale;
+mod stack;
 
 use std::rc::Rc;
 
@@ -19,14 +20,15 @@ use crate::history::History;
 use crate::store::Store;
 
 pub use geometry::{
-    Buckets, MAX_POINTS, SPARK_HEIGHT, VIEW_HEIGHT, line_peak, spark_peak, stack_band,
-    stacked_peak, stride, view_box, view_width, write_line_path, write_spark_half,
-    write_stacked_area_path, write_stacked_top_path, x_of, y_of,
+    Buckets, MAX_POINTS, SPARK_HEIGHT, VIEW_HEIGHT, line_peak, spark_peak, stride, view_box,
+    view_width, write_line_path, write_spark_half, write_stacked_area_path, write_stacked_top_path,
+    x_of, y_of,
 };
 pub use plot::{PlotKind, PlotSeries, PlotSpec, plot};
 pub use readout::write_readout;
 pub use samples::{Samples, WidthMismatch};
 pub use scale::{Mark, Scale, Shown, Unit, nice_ceiling};
+pub use stack::Stack;
 
 /// A colour of the stylesheet, which follows the colour scheme.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -168,14 +170,31 @@ impl Graphed {
 
     /// Which of its series the machine had at each sample, as bits in
     /// series order, for a graph whose series come and go: not a zram store
-    /// without zram, nor a kind of device without a temperature sensor.
+    /// without zram, nor a kind of device without a temperature sensor, nor
+    /// threads waiting for a CPU on a kernel that does not count them.
     /// `None` for a graph that always has all of them.
     #[must_use]
     pub fn had<'a>(&self, store: &'a Store) -> Option<&'a History<u8>> {
         match self {
+            Self::Load => Some(&store.load_had),
             Self::Memory => Some(&store.memory_had),
             Self::Temperatures => Some(&store.temperatures_had),
             _ => None,
         }
+    }
+
+    /// Its histories in `store` as a stack, with which of them the machine
+    /// had.
+    pub fn stack<R>(&self, store: &Store, f: impl FnOnce(Stack<'_>) -> R) -> R {
+        let had = self.had(store);
+        self.with(store, |series| f(Stack::had(series, had)))
+    }
+
+    /// The highest top of its stacked bands in `store`: what a stacked
+    /// graph's automatic scale must reach ([`Stack::peak`]).
+    #[must_use]
+    pub fn stacked_peak(&self, store: &Store) -> f64 {
+        let had = self.had(store);
+        self.with(store, |series| Stack::had(series, had).peak())
     }
 }

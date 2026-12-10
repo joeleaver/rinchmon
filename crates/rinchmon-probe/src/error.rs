@@ -66,6 +66,21 @@ pub enum Unavailable {
         /// The 1-based line the problem is on.
         line: usize,
     },
+    /// This kernel does not provide it, and will not while the system
+    /// runs: the facility is not built in, or the kernel writes it in a
+    /// format version this does not know. Only a reader that knows its file
+    /// can tell this from a passing failure, so only such a reader says it.
+    #[error("not provided by this kernel")]
+    NotProvided,
+}
+
+impl Unavailable {
+    /// Whether it stays unavailable for as long as the system runs, so
+    /// what shows it can be left out rather than shown as a gap.
+    #[must_use]
+    pub fn is_permanent(self) -> bool {
+        matches!(self, Self::NotProvided)
+    }
 }
 
 impl From<&std::io::Error> for Unavailable {

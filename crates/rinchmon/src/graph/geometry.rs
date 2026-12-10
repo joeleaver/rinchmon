@@ -17,6 +17,7 @@
 
 use std::fmt;
 
+use super::stack::Stack;
 use crate::history::History;
 
 /// The height of a graph's `viewBox`, in user units.
@@ -159,7 +160,7 @@ fn close_run(out: &mut impl fmt::Write, run: Option<((f64, f64), bool)>) -> fmt:
 }
 
 /// A sample as drawn: `None`, a gap, if it is not finite.
-fn present(value: f64) -> Option<f64> {
+pub(super) fn present(value: f64) -> Option<f64> {
     value.is_finite().then_some(value)
 }
 
@@ -215,26 +216,6 @@ pub fn write_line_path(
     )
 }
 
-/// The bottom and top of series `which`'s band at the `index`th sample, when
-/// `series` are stacked in order, the first at the bottom. A value below 0
-/// counts as 0.
-///
-/// `None`, a gap, when this series or one under it has no sample there:
-/// without it, where this band sits is not known.
-///
-/// # Panics
-///
-/// If `which` is not a series index.
-#[must_use]
-pub fn stack_band(series: &[History<f64>], which: usize, index: usize) -> Option<(f64, f64)> {
-    let mut bottom = 0.0;
-    for history in &series[..which] {
-        bottom += history.get(index).and_then(present)?.max(0.0);
-    }
-    let height = series[which].get(index).and_then(present)?.max(0.0);
-    Some((bottom, bottom + height))
-}
-
 /// Writes the top edge of series `which`'s stacked band as a path `d`,
 /// oldest first: the line drawn over the band, broken where the band is.
 /// Each point is the mean of its bucket of `stride`.
@@ -248,17 +229,17 @@ pub fn stack_band(series: &[History<f64>], which: usize, index: usize) -> Option
 /// If `which` is not a series index.
 pub fn write_stacked_top_path(
     out: &mut impl fmt::Write,
-    series: &[History<f64>],
+    stack: Stack<'_>,
     which: usize,
     top: f64,
     stride: usize,
 ) -> fmt::Result {
-    let buckets = Buckets::of(&series[which], stride);
+    let buckets = Buckets::of(&stack.series[which], stride);
     write_runs(
         out,
-        bucket_points(series[which].capacity(), buckets, |range| {
+        bucket_points(stack.series[which].capacity(), buckets, |range| {
             mean_over(range, |index| {
-                stack_band(series, which, index).map(|(_, upper)| upper)
+                stack.band(which, index).map(|(_, upper)| upper)
             })
             .map(|upper| y_of(upper, top))
         }),
@@ -280,18 +261,18 @@ pub fn write_stacked_top_path(
 /// If `which` is not a series index.
 pub fn write_stacked_area_path(
     out: &mut impl fmt::Write,
-    series: &[History<f64>],
+    stack: Stack<'_>,
     which: usize,
     top: f64,
     stride: usize,
 ) -> fmt::Result {
-    let capacity = series[which].capacity();
-    let buckets = Buckets::of(&series[which], stride);
+    let capacity = stack.series[which].capacity();
+    let buckets = Buckets::of(&stack.series[which], stride);
     let band = |bucket: usize| {
         let range = buckets.range(bucket);
         let last = range.end.checked_sub(1)?;
-        let lower = mean_over(range.clone(), |i| stack_band(series, which, i).map(|b| b.0))?;
-        let upper = mean_over(range, |i| stack_band(series, which, i).map(|b| b.1))?;
+        let lower = mean_over(range.clone(), |i| stack.band(which, i).map(|b| b.0))?;
+        let upper = mean_over(range, |i| stack.band(which, i).map(|b| b.1))?;
         Some((x_of(capacity, buckets.len, last), lower, upper))
     };
     let count = buckets.count();
@@ -328,23 +309,6 @@ pub fn line_peak(series: &[History<f64>]) -> f64 {
         .iter()
         .flat_map(History::iter)
         .filter_map(present)
-        .fold(0.0, f64::max)
-}
-
-/// The highest top of any stacked band at any sample: what a stacked graph's
-/// automatic scale must reach. Bands that are gaps are skipped.
-#[must_use]
-pub fn stacked_peak(series: &[History<f64>]) -> f64 {
-    let len = series.first().map_or(0, History::len);
-    (0..len)
-        .map(|index| {
-            // The stack's height up to the first band that is a gap.
-            series
-                .iter()
-                .map_while(|history| history.get(index).and_then(present))
-                .map(|value| value.max(0.0))
-                .sum::<f64>()
-        })
         .fold(0.0, f64::max)
 }
 

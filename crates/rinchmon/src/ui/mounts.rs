@@ -57,8 +57,10 @@ pub(super) fn meters(latest: Signal<Frame>) -> NodeHandle {
     let mounts = heads(latest, |frame| &frame.mounts);
     rsx! {
         div { class: "rinchmon-meters",
+            // Keyed by all the meter shows of its head, so a mount point
+            // remounted from another source or as another type is remade.
             for mount in mounts.get() {
-                div { key: mount.key.clone(), class: "rinchmon-slot", {meter(__scope, latest, &mount)} }
+                div { key: format!("{}\u{0}{}\u{0}{}", mount.key, mount.label, mount.extra), class: "rinchmon-slot", {meter(__scope, latest, &mount)} }
             }
         }
     }

@@ -11,7 +11,7 @@
 
 use std::time::Duration;
 
-use crate::error::{ParseError, ProbeError};
+use crate::error::{ParseError, ProbeError, Unavailable};
 use crate::file::ParsedFile;
 use crate::parse;
 use crate::rate::per_second;
@@ -23,6 +23,27 @@ use crate::source::Source;
 /// `domain` lines, which are not read. Any other version is refused rather
 /// than guessed at.
 const KNOWN_VERSIONS: std::ops::RangeInclusive<u64> = 15..=17;
+
+/// The line the format's version is on: a file whose first line is not a
+/// known version is in a format this does not know.
+const VERSION_LINE: usize = 1;
+
+/// Why `/proc/schedstat` gave no reading, as [`Unavailable`] says it.
+///
+/// [`Unavailable::NotProvided`] when this kernel never will: it has no such
+/// file (it was built without `CONFIG_SCHEDSTATS`), or writes a version
+/// this does not know. Anything else, an unreadable file or a malformed
+/// `cpu` line, may pass, and is the failure itself.
+#[must_use]
+pub fn unavailable(error: &ProbeError) -> Unavailable {
+    match error {
+        ProbeError::Read { source, .. } if source.kind() == std::io::ErrorKind::NotFound => {
+            Unavailable::NotProvided
+        }
+        ProbeError::Parse { source, .. } if source.line == VERSION_LINE => Unavailable::NotProvided,
+        _ => Unavailable::from(error),
+    }
+}
 
 /// One CPU's line of `/proc/schedstat`: counters since boot.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -50,6 +71,8 @@ pub struct SchedStat {
     pub cpus: Vec<CpuSched>,
 }
 
+// By hand rather than derived, for `clone_from`: a derived one replaces the
+// Vec instead of reusing it. A new field must be copied in both.
 impl Clone for SchedStat {
     fn clone(&self) -> Self {
         Self {
@@ -115,11 +138,11 @@ pub fn parse_schedstat(text: &str, into: &mut SchedStat) -> Result<(), ParseErro
     let first = lines.next().unwrap_or_default();
     let version = first
         .strip_prefix("version ")
-        .ok_or_else(|| ParseError::new(1, format!("expected `version N`: {first:?}")))?;
-    let version = parse::counter(Some(version), 1, "version")?;
+        .ok_or_else(|| ParseError::new(VERSION_LINE, format!("expected `version N`: {first:?}")))?;
+    let version = parse::counter(Some(version), VERSION_LINE, "version")?;
     if !KNOWN_VERSIONS.contains(&version) {
         return Err(ParseError::new(
-            1,
+            VERSION_LINE,
             format!("version {version} is not one whose fields this knows (15 to 17)"),
         ));
     }

@@ -176,7 +176,8 @@ fn a_collector_that_fails_is_unavailable_and_leaves_the_others() {
     );
     assert_eq!(
         sample.waiting,
-        Err(Unavailable::Unreadable(ErrorKind::NotFound))
+        Err(Unavailable::NotProvided),
+        "no /proc/schedstat: this kernel has none"
     );
     assert_eq!(
         sample.hostname,
@@ -239,14 +240,43 @@ fn waiting_is_the_run_queue_wait_over_the_time_between_samples() {
     assert!((waiting - 1.5).abs() < 1e-6, "{waiting}");
 
     // A reading that fails leaves the next with nothing to compare to.
-    write(&dir, "proc/schedstat", "version 99\n");
-    assert!(
+    write(&dir, "proc/schedstat", "version 15\ncpu0 0 0\n");
+    assert_eq!(
         collectors
             .take(start + Duration::from_secs(1), false)
-            .waiting
-            .is_err()
+            .waiting,
+        Err(Unavailable::Malformed { line: 2 })
     );
     schedstat(&dir, [600_000_000, 300_000_000]);
     let later = collectors.take(start + Duration::from_secs(2), false);
     assert_eq!(later.waiting, Ok(None));
+}
+
+#[test]
+fn waiting_a_kernel_never_provides_is_said_to_be_permanent() {
+    let (dir, source) = scratch();
+    let mut collectors = Collectors::new(&source);
+    let start = Instant::now();
+    // No file: a kernel built without CONFIG_SCHEDSTATS.
+    let missing = collectors.take(start, false).waiting;
+    assert_eq!(missing, Err(Unavailable::NotProvided));
+    // A format version whose fields are not known, or no version at all.
+    for text in [
+        "version 99\ncpu0 0 0 0 0 0 0 0 0 0\n",
+        "cpu0 0 0 0 0 0 0 0 0 0\n",
+        "",
+    ] {
+        write(&dir, "proc/schedstat", text);
+        let waiting = collectors.take(start, false).waiting;
+        assert_eq!(waiting, Err(Unavailable::NotProvided), "{text:?}");
+        assert!(waiting.unwrap_err().is_permanent());
+    }
+    // A malformed CPU line in a known version may pass.
+    write(
+        &dir,
+        "proc/schedstat",
+        "version 16\ncpu0 0 x 0 0 0 0 0 0 0\n",
+    );
+    let waiting = collectors.take(start, false).waiting.unwrap_err();
+    assert!(!waiting.is_permanent(), "{waiting:?}");
 }

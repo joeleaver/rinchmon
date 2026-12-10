@@ -52,16 +52,11 @@ impl Default for HostNow {
 pub struct MountValues {
     /// How full it is; `Err(None)` when it was not read.
     pub usage: Result<MountUsage, Option<Unavailable>>,
-    /// Whether it, or the filesystem under it, is read-only.
-    pub read_only: bool,
 }
 
 impl Default for MountValues {
     fn default() -> Self {
-        Self {
-            usage: Err(None),
-            read_only: false,
-        }
+        Self { usage: Err(None) }
     }
 }
 
@@ -85,7 +80,6 @@ pub(super) fn mounts(into: &mut Items<MountValues>, sample: &Sample<'_>) {
     into.fill(sample.mounts.map(<[Mount]>::iter), |mount: &Mount, item| {
         item.values = MountValues {
             usage: mount.usage.map_err(Some),
-            read_only: mount.read_only,
         };
         let mut changed = set_str(&mut item.head.key, &mount.mount_point);
         changed |= set_str(&mut item.head.label, &mount.source);
@@ -112,7 +106,15 @@ pub struct LoadNow {
 }
 
 impl Frame {
-    /// Load's figures at this sample.
+    /// Whether this kernel counts threads waiting for a CPU: `false` only
+    /// when the probe says it never will, not when one reading failed.
+    #[must_use]
+    pub fn has_waiting(&self) -> bool {
+        !matches!(self.waiting, Err(Some(why)) if why.is_permanent())
+    }
+
+    /// Load's figures at this sample. Where the kernel does not count
+    /// threads waiting, the figures leave waiting out.
     #[must_use]
     pub fn load(&self) -> LoadNow {
         let cpu = self.cpu.as_ref().map_err(|why| Some(*why));
@@ -122,7 +124,11 @@ impl Frame {
         let using = busy.and_then(|busy| capacity.map(|cpus| busy / 100.0 * f64::from(cpus)));
         let figures = busy.and_then(|busy| {
             let capacity = capacity?;
-            let waiting = self.waiting?;
+            let waiting = match self.waiting {
+                Ok(waiting) => Some(waiting),
+                Err(Some(why)) if why.is_permanent() => None,
+                Err(why) => return Err(why),
+            };
             let blocked = blocked?;
             #[expect(
                 clippy::cast_possible_truncation,
@@ -131,7 +137,7 @@ impl Frame {
             Ok(LoadFigures::new(
                 (busy / 100.0) as f32,
                 capacity,
-                waiting as f32,
+                waiting.map(|waiting| waiting as f32),
                 blocked,
             ))
         });

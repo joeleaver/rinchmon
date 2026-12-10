@@ -5,7 +5,6 @@
 
 mod support;
 
-use std::io::ErrorKind;
 use std::path::Path;
 
 use rinch::testing::TestApp;
@@ -80,28 +79,80 @@ fn load_shows_using_waiting_and_io_and_whether_they_fit() {
     assert_eq!(app.query_all("[data-area=load] .rinchmon-seg").len(), 3);
 }
 
-#[test]
-fn without_schedstat_waiting_and_the_total_are_unavailable() {
-    let machine = tempfile::tempdir().expect("a temporary directory");
-    copy_tree(Path::new(SMALL_VM), machine.path()).expect("copy the fixture");
-    std::fs::remove_file(machine.path().join("proc/schedstat")).expect("remove schedstat");
-    let mut app = mount(machine.path().to_str().expect("a UTF-8 path"));
+/// The `d` of each of the Load graph's paths: a band per series, then a
+/// top edge per series, in series order (using, waiting, I/O).
+fn load_paths(app: &TestApp) -> Vec<String> {
+    attributes(app, "[data-area=load] .rinchmon-graph path", "d")
+        .into_iter()
+        .map(Option::unwrap_or_default)
+        .collect()
+}
+
+/// The small VM with its `/proc/schedstat` replaced by `schedstat`, or
+/// removed when it is `None`.
+fn without_waiting(schedstat: Option<&str>) -> std::io::Result<tempfile::TempDir> {
+    let machine = tempfile::tempdir()?;
+    copy_tree(Path::new(SMALL_VM), machine.path())?;
+    let file = machine.path().join("proc/schedstat");
+    match schedstat {
+        Some(text) => std::fs::write(&file, text)?,
+        None => std::fs::remove_file(&file)?,
+    }
+    Ok(machine)
+}
+
+/// The window on `machine`, once the CPU's use and the I/O band show.
+fn mount_once_drawn(machine: &Path) -> TestApp {
+    let mut app = mount(&machine.to_string_lossy());
     wait_for(&mut app, "the CPU's use", |app| {
         load_legend(app).first().is_some_and(|using| using != "–")
     });
+    wait_for(&mut app, "the I/O band", |app| {
+        load_paths(app).get(2).is_some_and(|d| d.contains('L'))
+    });
+    app
+}
 
-    let reason = format!(
-        "Not available: {}",
-        Unavailable::Unreadable(ErrorKind::NotFound)
-    );
-    let legend = load_legend(&app);
+/// What a kernel without waiting shows: waiting unavailable, as not
+/// provided, and left out of the graph, the total and the verdict, which
+/// says so; using and I/O as ever.
+fn shows_load_without_waiting(app: &TestApp) {
+    let legend = load_legend(app);
     assert_eq!(legend[1], "–", "{legend:?}");
     assert_ne!(legend[2], "–", "I/O does not need schedstat: {legend:?}");
-    // No total and no verdict is guessed from a missing figure.
-    assert_eq!(texts(&app, "[data-area=load] .rinchmon-figure"), ["–"]);
+    let why = attributes(app, "[data-area=load] .rinchmon-legend-value", "title");
     assert_eq!(
-        attributes(&app, "[data-area=load] .rinchmon-figure", "title")[0].as_deref(),
-        Some(reason.as_str())
+        why[1].as_deref(),
+        Some(format!("Not available: {}", Unavailable::NotProvided).as_str())
     );
-    assert_eq!(texts(&app, "[data-area=load] .rinchmon-readout-note"), [""]);
+    // The fixture's CPUs are idle and none blocked: a total of using and
+    // I/O, and using alone against the two CPUs.
+    assert_eq!(texts(app, "[data-area=load] .rinchmon-figure"), ["0.0"]);
+    assert_eq!(
+        texts(app, "[data-area=load] .rinchmon-readout-note"),
+        ["2.0 free, waiting not counted"]
+    );
+    // No waiting band; I/O's band and edge are drawn, sitting on using.
+    let paths = load_paths(app);
+    assert_eq!(paths.len(), 6, "{paths:?}");
+    assert!(paths[1].is_empty() && paths[4].is_empty(), "{paths:?}");
+    assert!(
+        paths[2].contains('L') && paths[5].contains('L'),
+        "{paths:?}"
+    );
+}
+
+#[test]
+fn without_schedstat_waiting_is_left_out() {
+    let machine = without_waiting(None).expect("the machine");
+    shows_load_without_waiting(&mount_once_drawn(machine.path()));
+}
+
+#[test]
+fn a_schedstat_version_not_known_is_left_out_too() {
+    let machine = without_waiting(Some(
+        "version 99\ntimestamp 1\ncpu0 0 0 0 0 0 0 0 0 0\ncpu1 0 0 0 0 0 0 0 0 0\n",
+    ))
+    .expect("the machine");
+    shows_load_without_waiting(&mount_once_drawn(machine.path()));
 }

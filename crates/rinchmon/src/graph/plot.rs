@@ -10,7 +10,7 @@ use super::geometry::{
     write_stacked_top_path, y_of,
 };
 use super::readout::readout;
-use super::{Colour, Graphed, Unit};
+use super::{Colour, Graphed, Stack, Unit};
 use crate::store::Store;
 
 /// How a graph draws its series.
@@ -255,16 +255,16 @@ impl fmt::Display for Edge {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let top = self.top.get();
         self.store.with(|store| {
-            self.graphed.with(store, |series| {
-                if self.which >= series.len() {
+            self.graphed.stack(store, |stack| {
+                if self.which >= stack.series.len() {
                     return Ok(());
                 }
                 match self.kind {
                     PlotKind::Lines | PlotKind::BareLines => {
-                        write_line_path(f, &series[self.which], self.floor, top, self.step)
+                        write_line_path(f, &stack.series[self.which], self.floor, top, self.step)
                     }
                     PlotKind::Stacked => {
-                        write_stacked_top_path(f, series, self.which, top, self.step)
+                        write_stacked_top_path(f, stack, self.which, top, self.step)
                     }
                 }
             })
@@ -292,14 +292,14 @@ impl fmt::Display for Area {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let top = self.top.get();
         self.store.with(|store| {
-            self.graphed.with(store, |series| match self.kind {
-                PlotKind::Stacked if self.which < series.len() => {
-                    write_stacked_area_path(f, series, self.which, top, self.step)
+            self.graphed.stack(store, |stack| match self.kind {
+                PlotKind::Stacked if self.which < stack.series.len() => {
+                    write_stacked_area_path(f, stack, self.which, top, self.step)
                 }
                 // A line's area is its band stacked alone.
-                PlotKind::Lines if self.which < series.len() => write_stacked_area_path(
+                PlotKind::Lines if self.which < stack.series.len() => write_stacked_area_path(
                     f,
-                    std::slice::from_ref(&series[self.which]),
+                    Stack::of(std::slice::from_ref(&stack.series[self.which])),
                     0,
                     top,
                     self.step,

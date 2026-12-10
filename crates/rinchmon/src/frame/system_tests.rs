@@ -120,3 +120,27 @@ fn the_host_and_its_mounts_come_from_the_sample() {
     assert_eq!(frame.mounts.generation, generation);
     assert!(frame.waiting.is_ok(), "the second sample has a rate");
 }
+
+#[test]
+fn waiting_the_kernel_never_counts_is_left_out_not_a_gap() {
+    let mut frame = frame(75.0, 4, 0.0, 2);
+    frame.waiting = Err(Some(Unavailable::NotProvided));
+    assert!(!frame.has_waiting());
+    let load = frame.load();
+    assert_eq!(load.waiting, Err(Some(Unavailable::NotProvided)));
+    let figures = load.figures.expect("the figures without waiting");
+    assert_eq!(figures.waiting, None);
+    assert!(close(f64::from(figures.total()), 5.0), "using and I/O");
+    assert_eq!(figures.verdict(), Verdict::Free(1.0));
+}
+
+#[test]
+fn one_failed_reading_of_waiting_is_a_gap() {
+    let why = Unavailable::Malformed { line: 2 };
+    let mut frame = frame(75.0, 4, 0.0, 2);
+    frame.waiting = Err(Some(why));
+    assert!(frame.has_waiting(), "it may read next time");
+    assert_eq!(frame.load().figures.map(|_| ()), Err(Some(why)));
+    frame.waiting = Err(None);
+    assert!(frame.has_waiting(), "the first sample has no rate yet");
+}
