@@ -35,13 +35,20 @@ it. Only the project manager writes to Pimble.
 
 ## How changes land
 
-- Code reaches `main` through a pull request with the `CI passed` check
-  green. Nobody pushes to `main`.
-- CI runs the whole suite on every pull request (formatting, clippy with
-  warnings denied, tests, rustdoc): it takes minutes, so there is no
-  `develop` branch. Revisit when CI passes about 10 minutes.
-- Before pushing: `cargo fmt --all`, `cargo clippy --workspace --all-targets
-  -- -D warnings`, and the tests of the crates you changed.
+**Early days (decided 2026-12-09, until the first release or until the
+owner uses rinchmon day to day):** `main` is not protected and nobody waits
+on CI.
+
+- A change is ready when `cargo fmt --all --check`, `cargo clippy
+  --workspace --all-targets -- -D warnings` and the tests of the crates it
+  touches pass locally, and an independent reviewer found no blockers.
+  Then it merges at once (a PR, merged by the project manager), or a small
+  fix is pushed straight to `main`.
+- CI (formatting, clippy, tests, rustdoc) still runs on every push and pull
+  request, after the fact. If `main` goes red, whoever broke it fixes it
+  before anything else lands.
+- When the early days end, `main` is protected again: a pull request with
+  the `CI passed` check green, the branch up to date, admins included.
 
 ## Rules
 
