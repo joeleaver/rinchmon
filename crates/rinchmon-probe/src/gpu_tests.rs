@@ -358,3 +358,19 @@ fn a_limit_switched_off_is_no_limit() {
     );
     assert_eq!(reader.sample().unwrap()[0].power_limit(), Some(Ok(150.0)));
 }
+
+#[test]
+fn a_cap_of_zero_is_read_as_it_is() {
+    let (_root, mut reader) = drm_tree(&[
+        ("card0/device/uevent", "DRIVER=amdgpu\n"),
+        ("card0/device/hwmon/hwmon3/power1_cap", "0\n"),
+        ("card0/device/hwmon/hwmon3/power1_cap_max", "0\n"),
+    ]);
+    let gpu = &reader.sample().unwrap()[0];
+    assert_eq!(
+        gpu.power_limit(),
+        Some(Ok(0.0)),
+        "only power1_max uses 0 for a limit switched off"
+    );
+    assert_eq!(gpu.power_limit_max(), Some(Ok(0.0)));
+}
