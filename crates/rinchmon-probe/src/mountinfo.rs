@@ -14,6 +14,10 @@ pub(crate) struct Fields<'a> {
     pub(crate) id: u32,
     /// The id of the mount it is mounted on.
     pub(crate) parent: u32,
+    /// The filesystem's device (`st_dev`), as major and minor numbers. A
+    /// major of 0 is an anonymous device: a pseudo filesystem, or one such
+    /// as btrfs or ZFS that makes up a device per subvolume or dataset.
+    pub(crate) device: (u32, u32),
     /// Where it is mounted.
     pub(crate) point: &'a [u8],
     /// The filesystem type.
@@ -92,7 +96,7 @@ pub(crate) fn split(line: &[u8], number: usize) -> Result<Fields<'_>, ParseError
     };
     let id = mount_id(next("mount id")?, number, "mount id")?;
     let parent = mount_id(next("parent id")?, number, "parent id")?;
-    next("major:minor")?;
+    let device = device_numbers(next("major:minor")?, number)?;
     next("root")?;
     let point = next("mount point")?;
     let mount_options = next("mount options")?;
@@ -104,11 +108,31 @@ pub(crate) fn split(line: &[u8], number: usize) -> Result<Fields<'_>, ParseError
     Ok(Fields {
         id,
         parent,
+        device,
         point,
         fs_type,
         source,
         read_only,
     })
+}
+
+/// `major:minor`, both decimal.
+fn device_numbers(field: &[u8], number: usize) -> Result<(u32, u32), ParseError> {
+    let decimal = |part: &[u8]| {
+        std::str::from_utf8(part)
+            .ok()
+            .filter(|text| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|text| text.parse().ok())
+    };
+    let mut parts = field.splitn(2, |&b| b == b':');
+    parts
+        .next()
+        .and_then(decimal)
+        .zip(parts.next().and_then(decimal))
+        .ok_or_else(|| {
+            let shown = String::from_utf8_lossy(field);
+            ParseError::new(number, format!("`major:minor` is not a device: {shown:?}"))
+        })
 }
 
 fn has_ro(options: &[u8]) -> bool {
@@ -258,6 +282,7 @@ mod tests {
             b"36 35 98:0 /mnt1 /mnt2 rw,noatime master:1 - ext3 /dev/root rw,errors=continue";
         let fields = split(line, 1).unwrap();
         assert_eq!((fields.id, fields.parent), (36, 35));
+        assert_eq!(fields.device, (98, 0));
         assert_eq!(fields.point, b"/mnt2");
         assert_eq!(fields.fs_type, b"ext3");
         assert_eq!(fields.source, b"/dev/root");
@@ -274,7 +299,19 @@ mod tests {
 
     #[test]
     fn malformed_lines_are_errors() {
-        let cases: [(&[u8], &str); 6] = [
+        let cases: [(&[u8], &str); 9] = [
+            (
+                b"1 0 8 / / rw - ext4 /dev/a rw",
+                "`major:minor` is not a device: \"8\"",
+            ),
+            (
+                b"1 0 8:x / / rw - ext4 /dev/a rw",
+                "`major:minor` is not a device: \"8:x\"",
+            ),
+            (
+                b"1 0 :1 / / rw - ext4 /dev/a rw",
+                "`major:minor` is not a device: \":1\"",
+            ),
             (b"1 0 8:1 / /", "`mount options` is missing"),
             (b"1 0 8:1 / / rw shared:1", "`-` is missing"),
             (b"1 0 8:1 / / rw -", "`filesystem type` is missing"),

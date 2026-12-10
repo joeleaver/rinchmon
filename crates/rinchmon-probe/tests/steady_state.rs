@@ -120,10 +120,12 @@ fn every_reader_on_the_fixture() -> impl FnMut() {
     }
 }
 
-/// Samples the mounts under a root whose `/dev/disk` links to a block
-/// device of the machine running the test, so the block-device `stat` and
-/// the `statvfs` both succeed, beside sources that are not block devices
-/// and a mount point that is missing.
+/// Samples a mount table that takes every path of the mounts reader: a
+/// device the table gives numbers for; a btrfs-like anonymous device whose
+/// source links to a block device of the machine running the test, so the
+/// `stat` and `statvfs` both succeed; one whose source is no block device,
+/// and one whose source is missing; a read-only loop mount, left out; a ZFS
+/// pool whose mount point is missing; and pseudo filesystems.
 #[cfg(test)]
 fn mounts_on_this_machine() -> impl FnMut() {
     let root = tempfile::tempdir().unwrap();
@@ -132,37 +134,31 @@ fn mounts_on_this_machine() -> impl FnMut() {
         .map(|entry| entry.unwrap().file_name())
         .find(|name| Path::new("/dev").join(name).exists())
         .expect("the machine running the tests has a block device in /dev");
-    let numbers =
-        std::fs::read_to_string(Path::new("/sys/class/block").join(&device).join("dev")).unwrap();
-    std::fs::create_dir_all(
-        root.path()
-            .join("sys/dev/block")
-            .join(numbers.trim())
-            .join("loop"),
-    )
-    .unwrap();
-    std::fs::create_dir_all(root.path().join("dev")).unwrap();
-    std::fs::create_dir_all(root.path().join("proc/self")).unwrap();
+    for dir in ["dev", "proc/self", "home", "data", "sys/dev/block/7:0/loop"] {
+        std::fs::create_dir_all(root.path().join(dir)).unwrap();
+    }
     std::os::unix::fs::symlink(Path::new("/dev").join(device), root.path().join("dev/disk"))
         .unwrap();
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/desktop-32-threads/proc/self/mountinfo");
-    let mut table = std::fs::read_to_string(fixture).unwrap();
-    table.push_str("900 33 8:1 / /home rw - ext4 /dev/disk rw\n");
-    table.push_str("901 33 8:1 / /a ro - squashfs /dev/disk ro\n");
-    table.push_str("903 33 0:99 / /missing rw - zfs tank/data rw\n");
-    table.push_str("902 33 8:1 / /also rw - ext4 /dev/null rw\n");
+    std::os::unix::fs::symlink("/dev/null", root.path().join("dev/null")).unwrap();
+    let table = "1 0 0:31 / / rw - btrfs /dev/disk rw\n\
+                 2 1 0:20 / /proc rw - proc proc rw\n\
+                 3 1 0:21 / /run rw - tmpfs tmpfs rw\n\
+                 4 1 0:31 / /data rw - btrfs /dev/disk rw\n\
+                 5 1 240:0 / /home rw - ext4 /dev/vdb rw\n\
+                 6 1 7:0 / /a ro - squashfs /dev/loop0 ro\n\
+                 7 1 0:32 / /also rw - btrfs /dev/null rw\n\
+                 8 1 0:33 / /gone rw - btrfs /dev/gone rw\n\
+                 9 1 0:34 / /missing rw - zfs tank/data rw\n";
     std::fs::write(root.path().join("proc/self/mountinfo"), table).unwrap();
-    std::fs::create_dir_all(root.path().join("home")).unwrap();
     let mut mounts = mounts::MountsReader::new(&Source::at(root.path()));
     move || {
         let _root = &root;
         let mounts = mounts.sample().unwrap();
-        assert_eq!(mounts.len(), 2);
-        assert_eq!(mounts[0].mount_point, "/home");
-        assert!(mounts[0].usage.is_ok());
-        assert_eq!(mounts[1].mount_point, "/missing");
-        assert!(mounts[1].usage.is_err());
+        // Compared without collecting: the sample is counted, this included.
+        let points = mounts.iter().map(|m| m.mount_point.as_str());
+        assert!(points.eq(["/", "/gone", "/home", "/missing"]));
+        assert!(mounts[0].usage.is_ok() && mounts[2].usage.is_ok());
+        assert!(mounts[1].usage.is_err() && mounts[3].usage.is_err());
     }
 }
 

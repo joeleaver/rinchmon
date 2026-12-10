@@ -25,6 +25,10 @@ fn pool(name: &str) -> MountDevice {
     MountDevice::ZfsPool(name.to_owned())
 }
 
+fn unresolved(source: &str) -> MountDevice {
+    MountDevice::Unresolved(source.to_owned())
+}
+
 /// The block devices of the dev machine: two `NVMe` drives and the loop
 /// devices its snaps are mounted from.
 fn desktop_devices() -> Vec<(&'static str, u32, u32)> {
@@ -184,11 +188,74 @@ fn zfs_is_one_row_per_pool() {
 
 #[test]
 fn a_container_with_only_its_root() {
-    let mut reader = reader(&fixture("root-only"), &[("/dev/vda1", 252, 1)]);
+    // No `/dev/vda1` in the container: the table's numbers are enough.
+    let mut reader = MountsReader::new(&fixture("root-only"));
     let mounts = reader.sample().unwrap();
     // The bind-mounted `/etc/resolv.conf` and `/etc/hostname` are files of
     // the root's device.
     assert_eq!(rows(mounts), [("/", "/dev/vda1", block(252, 1))]);
+}
+
+#[test]
+fn a_root_mounted_as_dev_root_with_no_node() {
+    // Booted without an initramfs, the kernel names the root `/dev/root`,
+    // and nothing makes a node of that name.
+    let mut reader = MountsReader::new(&fixture("no-initramfs"));
+    assert_eq!(
+        rows(reader.sample().unwrap()),
+        [
+            ("/", "/dev/root", block(179, 2)),
+            ("/boot/firmware", "/dev/mmcblk0p1", block(179, 1)),
+        ]
+    );
+}
+
+#[test]
+fn btrfs_with_no_device_node_is_keyed_by_its_source() {
+    // btrfs reports an anonymous device, and the container has no
+    // `/dev/sda2` to resolve: the source itself is the key, so its
+    // subvolumes and bind mounts are still one row.
+    let mut reader = MountsReader::new(&fixture("btrfs-container"));
+    let mounts = reader.sample().unwrap();
+    assert_eq!(
+        rows(mounts),
+        [
+            ("/", "/dev/sda2", unresolved("/dev/sda2")),
+            ("/srv/data", "/dev/sdb1", unresolved("/dev/sdb1")),
+        ]
+    );
+    // The fixture's own root stands for `/`.
+    assert!(mounts[0].usage.is_ok());
+}
+
+#[test]
+fn btrfs_with_a_device_node_is_keyed_by_it() {
+    let devices = [("/dev/sda2", 8, 2), ("/dev/sdb1", 8, 17)];
+    let mut reader = reader(&fixture("btrfs-container"), &devices);
+    assert_eq!(
+        rows(reader.sample().unwrap()),
+        [
+            ("/", "/dev/sda2", block(8, 2)),
+            ("/srv/data", "/dev/sdb1", block(8, 17)),
+        ]
+    );
+}
+
+#[test]
+fn a_device_resolved_later_replaces_its_unresolved_row() {
+    let (dir, source) = scratch();
+    let table = "1 0 0:31 /@ / rw - btrfs /dev/sda2 rw\n";
+    write(&dir, "proc/self/mountinfo", table);
+    let mut unresolved_reader = reader(&source, &[]);
+    assert_eq!(
+        rows(unresolved_reader.sample().unwrap()),
+        [("/", "/dev/sda2", unresolved("/dev/sda2"))]
+    );
+    let mut resolved_reader = reader(&source, &[("/dev/sda2", 8, 2)]);
+    assert_eq!(
+        rows(resolved_reader.sample().unwrap()),
+        [("/", "/dev/sda2", block(8, 2))]
+    );
 }
 
 #[test]
@@ -278,7 +345,7 @@ fn rows_follow_the_table_as_it_changes() {
 }
 
 #[test]
-fn stat_finds_block_devices_and_nothing_else() {
+fn stat_resolves_block_devices_and_leaves_out_other_files() {
     // Any block device of the machine running the test, through a link
     // under the source's root, as udev's `/dev/disk/by-*` links are.
     let (name, major, minor) = host_block_device();
@@ -287,14 +354,27 @@ fn stat_finds_block_devices_and_nothing_else() {
     std::os::unix::fs::symlink(format!("/dev/{name}"), dir.path().join("dev/disk")).unwrap();
     std::os::unix::fs::symlink("/dev/null", dir.path().join("dev/null")).unwrap();
     write(&dir, "dev/file", "not a device");
-    let table = "1 0 0:1 / / rw - ext4 /dev/disk rw\n\
-                 2 1 0:2 / /a rw - ext4 /dev/null rw\n\
-                 3 1 0:3 / /b rw - ext4 /dev/file rw\n\
-                 4 1 0:4 / /c rw - ext4 /dev/missing rw\n";
+    // Anonymous devices, as btrfs reports, so the source is resolved: a
+    // character device or a file is no filesystem's device, while a path
+    // that is not there is kept by name.
+    let table = "1 0 0:1 / / rw - btrfs /dev/disk rw\n\
+                 2 1 0:2 / /a rw - btrfs /dev/null rw\n\
+                 3 1 0:3 / /b rw - btrfs /dev/file rw\n\
+                 4 1 0:4 / /c rw - btrfs /dev/missing rw\n";
     write(&dir, "proc/self/mountinfo", table);
     let mut reader = MountsReader::new(&source);
     let mounts = reader.sample().unwrap();
-    assert_eq!(rows(mounts), [("/", "/dev/disk", block(major, minor))]);
+    assert_eq!(
+        rows(mounts),
+        [
+            ("/", "/dev/disk", block(major, minor)),
+            ("/c", "/dev/missing", unresolved("/dev/missing")),
+        ]
+    );
+    assert_eq!(
+        mounts[1].usage,
+        Err(Unavailable::Unreadable(ErrorKind::NotFound))
+    );
     let usage = mounts[0].usage.unwrap();
     assert!(usage.total_bytes > 0 && usage.free_bytes <= usage.total_bytes);
 }

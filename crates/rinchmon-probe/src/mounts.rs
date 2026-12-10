@@ -60,6 +60,11 @@ pub enum MountDevice {
     },
     /// A ZFS pool, by name: the datasets of a pool share its space.
     ZfsPool(String),
+    /// A device the mount table gives no numbers for (an anonymous one, as
+    /// btrfs reports) and whose source path does not resolve here, as in a
+    /// container without the host's devices: its source, unescaped. Two
+    /// paths to one device are then two rows, as nothing says they are one.
+    Unresolved(String),
 }
 
 /// A mounted filesystem, and how full it is.
@@ -83,8 +88,9 @@ pub struct Mount {
     pub usage: Result<MountUsage, Unavailable>,
     /// The mount point's bytes, unescaped.
     point: Vec<u8>,
-    /// For a ZFS pool, its name's bytes, unescaped.
-    pool: Vec<u8>,
+    /// For a ZFS pool or an unresolved device, its name's bytes,
+    /// unescaped.
+    key: Vec<u8>,
     /// Whether a line of this sample chose it.
     seen: bool,
     /// The mount point under the reader's [`Source`].
@@ -145,14 +151,23 @@ impl MountsReader {
     ///
     /// The rules:
     ///
-    /// 1. A mount is listed when its source is a path under `/dev/` that
-    ///    resolves to a block special file (following links such as
-    ///    `/dev/mapper/vg-root` or `/dev/disk/by-uuid/…`), or it is a ZFS
-    ///    dataset, whose pool is the part of its source before the first
-    ///    `/`.
-    /// 2. A mount hidden under another is left out: a path to it would
+    /// 1. A mount whose device (the table's `major:minor`, its `st_dev`)
+    ///    has a major other than 0 is a block device's filesystem: it is
+    ///    listed, keyed by those numbers, whatever its source says. So a
+    ///    root mounted as `/dev/root`, which no device node names, and a
+    ///    container's `/dev/vda1`, which it has no node for, are listed.
+    /// 2. A major of 0 is an anonymous device, which pseudo filesystems,
+    ///    btrfs and ZFS report. A ZFS dataset is listed, keyed by its pool,
+    ///    the part of its source before the first `/`. Any other is listed
+    ///    only when its source is a path under `/dev/`, so pseudo
+    ///    filesystems (`proc`, `tmpfs`, `overlay`), which name themselves,
+    ///    and network filesystems drop out. It is keyed by the block device
+    ///    that path resolves to (following links such as
+    ///    `/dev/disk/by-uuid/…`), or by the path itself when it does not
+    ///    resolve to one, as in a container without the host's devices.
+    /// 3. A mount hidden under another is left out: a path to it would
     ///    reach the other.
-    /// 3. A read-only mount of a loop device is left out: a loop device
+    /// 4. A read-only mount of a loop device is left out: a loop device
     ///    (one with a `loop` directory under `/sys/dev/block/<major>:<minor>`)
     ///    is a file posing as a disk, so its bytes are already counted on
     ///    the filesystem that holds that file, and a read-only image (a
@@ -160,9 +175,9 @@ impl MountsReader {
     ///    nothing. Whether it is read-only comes from the mount's own
     ///    options in the mount table, not the loop device's flag. A
     ///    writable loop mount (a disk image a VM or container writes to)
-    ///    stays listed: how full it is matters.
-    /// 4. One row per device (or pool), keyed by the device node's numbers,
-    ///    not the filesystem's, so btrfs subvolumes and bind mounts of one
+    ///    stays listed: how full it is matters. A device that rule 2 could
+    ///    not resolve has no numbers to check, and stays.
+    /// 5. One row per key, so btrfs subvolumes and bind mounts of one
     ///    device are one row. It is named by the shortest of its mount
     ///    points (`/` before `/home`), the first in byte order of those as
     ///    short, and its usage is taken there.
@@ -231,30 +246,46 @@ impl MountsReader {
 
     /// What a line is a filesystem of, when it is listed.
     fn device_of<'a>(&mut self, fields: &Fields<'a>) -> Option<Found<'a>> {
-        if fields.fs_type == b"zfs" {
-            let pool = fields.source.split(|&b| b == b'/').next()?;
-            return (!pool.is_empty()).then_some(Found::Pool(pool));
-        }
-        if !fields.source.starts_with(b"/dev/") {
-            return None;
-        }
-        mountinfo::replace_unescaped(&mut self.device_bytes, fields.source);
-        let (major, minor) = match &self.lookup {
-            Lookup::Stat => {
-                self.source
-                    .path_into(&self.device_bytes, &mut self.device_path);
-                block_device_at(&self.device_path)?
+        let (major, minor) = match fields.device {
+            (0, _) => {
+                if fields.fs_type == b"zfs" {
+                    let pool = fields.source.split(|&b| b == b'/').next()?;
+                    return (!pool.is_empty()).then_some(Found::Pool(pool));
+                }
+                if !fields.source.starts_with(b"/dev/") {
+                    return None;
+                }
+                match self.resolve(fields.source) {
+                    Resolved::Block(major, minor) => (major, minor),
+                    Resolved::Other => return None,
+                    Resolved::Missing => return Some(Found::Unresolved(fields.source)),
+                }
             }
-            #[cfg(test)]
-            Lookup::Table(table) => table
-                .iter()
-                .find(|(name, ..)| name.as_bytes() == self.device_bytes.as_slice())
-                .map(|&(_, major, minor)| (major, minor))?,
+            numbers => numbers,
         };
         if fields.read_only && self.is_loop_device(major, minor) {
             return None;
         }
         Some(Found::Block { major, minor })
+    }
+
+    /// What escaped path `source` resolves to under the [`Source`].
+    fn resolve(&mut self, source: &[u8]) -> Resolved {
+        mountinfo::replace_unescaped(&mut self.device_bytes, source);
+        match &self.lookup {
+            Lookup::Stat => {
+                self.source
+                    .path_into(&self.device_bytes, &mut self.device_path);
+                block_device_at(&self.device_path)
+            }
+            #[cfg(test)]
+            Lookup::Table(table) => table
+                .iter()
+                .find(|(name, ..)| name.as_bytes() == self.device_bytes.as_slice())
+                .map_or(Resolved::Missing, |&(_, major, minor)| {
+                    Resolved::Block(major, minor)
+                }),
+        }
     }
 
     /// Whether the block device `major:minor` is a loop device: the kernel
@@ -277,8 +308,14 @@ impl MountsReader {
 /// The device a line names, before it is written into a [`Mount`].
 #[derive(Debug, Clone, Copy)]
 enum Found<'a> {
-    Block { major: u32, minor: u32 },
+    Block {
+        major: u32,
+        minor: u32,
+    },
     Pool(&'a [u8]),
+    /// The escaped source of an anonymous device whose path does not
+    /// resolve.
+    Unresolved(&'a [u8]),
 }
 
 fn same_device(mount: &Mount, found: Found<'_>) -> bool {
@@ -286,8 +323,9 @@ fn same_device(mount: &Mount, found: Found<'_>) -> bool {
         (MountDevice::Block { major, minor }, Found::Block { major: m, minor: n }) => {
             *major == m && *minor == n
         }
-        (MountDevice::ZfsPool(_), Found::Pool(pool)) => {
-            mountinfo::unescaped(pool).eq(mount.pool.iter().copied())
+        (MountDevice::ZfsPool(_), Found::Pool(name))
+        | (MountDevice::Unresolved(_), Found::Unresolved(name)) => {
+            mountinfo::unescaped(name).eq(mount.key.iter().copied())
         }
         _ => false,
     }
@@ -310,7 +348,7 @@ fn new_mount() -> Mount {
         read_only: false,
         usage: Ok(MountUsage::default()),
         point: Vec::new(),
-        pool: Vec::new(),
+        key: Vec::new(),
         seen: false,
         path: PathBuf::new(),
     }
@@ -320,9 +358,9 @@ fn new_mount() -> Mount {
 fn fill(mount: &mut Mount, fields: &Fields<'_>, found: Found<'_>) {
     mountinfo::replace_unescaped(&mut mount.point, fields.point);
     mountinfo::replace_lossy(&mut mount.mount_point, &mount.point);
-    // `pool` is the scratch buffer for the other fields, then holds the
-    // pool's name (or nothing).
-    let mut bytes = std::mem::take(&mut mount.pool);
+    // `key` is the scratch buffer for the other fields, then holds the
+    // pool's or unresolved device's name (or nothing).
+    let mut bytes = std::mem::take(&mut mount.key);
     mountinfo::replace_unescaped(&mut bytes, fields.source);
     mountinfo::replace_lossy(&mut mount.source, &bytes);
     mountinfo::replace_unescaped(&mut bytes, fields.fs_type);
@@ -332,33 +370,56 @@ fn fill(mount: &mut Mount, fields: &Fields<'_>, found: Found<'_>) {
             mount.device = MountDevice::Block { major, minor };
             bytes.clear();
         }
-        Found::Pool(pool) => {
-            mountinfo::replace_unescaped(&mut bytes, pool);
-            if let MountDevice::ZfsPool(name) = &mut mount.device {
-                mountinfo::replace_lossy(name, &bytes);
-            } else {
-                let mut name = String::new();
-                mountinfo::replace_lossy(&mut name, &bytes);
-                mount.device = MountDevice::ZfsPool(name);
-            }
+        Found::Pool(name) => {
+            mountinfo::replace_unescaped(&mut bytes, name);
+            set_named(&mut mount.device, MountDevice::ZfsPool, &bytes);
+        }
+        Found::Unresolved(name) => {
+            mountinfo::replace_unescaped(&mut bytes, name);
+            set_named(&mut mount.device, MountDevice::Unresolved, &bytes);
         }
     }
-    mount.pool = bytes;
+    mount.key = bytes;
     mount.read_only = fields.read_only;
     mount.seen = true;
 }
 
-/// The device numbers of the block special file at `path`, following
-/// links; `None` when it is anything else or cannot be reached.
-fn block_device_at(path: &Path) -> Option<(u32, u32)> {
-    let stat = rustix::fs::stat(path).ok()?;
-    let kind = rustix::fs::FileType::from_raw_mode(stat.st_mode);
-    (kind == rustix::fs::FileType::BlockDevice).then(|| {
-        (
+/// What a device path resolves to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Resolved {
+    /// A block special file, with its numbers.
+    Block(u32, u32),
+    /// Something else: a character device, a file, a directory.
+    Other,
+    /// Nothing that can be reached: no such path, a dangling link, or one
+    /// this process may not look at.
+    Missing,
+}
+
+/// Makes `device` the `variant` named `bytes`, reusing its name's buffer
+/// when it is that variant already.
+fn set_named(device: &mut MountDevice, variant: fn(String) -> MountDevice, bytes: &[u8]) {
+    let mut name = match std::mem::replace(device, MountDevice::Block { major: 0, minor: 0 }) {
+        MountDevice::ZfsPool(name) | MountDevice::Unresolved(name) => name,
+        MountDevice::Block { .. } => String::new(),
+    };
+    mountinfo::replace_lossy(&mut name, bytes);
+    *device = variant(name);
+}
+
+/// What `path` resolves to, following links.
+fn block_device_at(path: &Path) -> Resolved {
+    let Ok(stat) = rustix::fs::stat(path) else {
+        return Resolved::Missing;
+    };
+    if rustix::fs::FileType::from_raw_mode(stat.st_mode) == rustix::fs::FileType::BlockDevice {
+        Resolved::Block(
             rustix::fs::major(stat.st_rdev),
             rustix::fs::minor(stat.st_rdev),
         )
-    })
+    } else {
+        Resolved::Other
+    }
 }
 
 fn usage_at(path: &Path) -> Result<MountUsage, Unavailable> {
