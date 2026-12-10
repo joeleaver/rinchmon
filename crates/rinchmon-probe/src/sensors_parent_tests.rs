@@ -121,32 +121,58 @@ fn a_drive_names_its_disks() {
     assert_eq!(drive.disks(), Ok(&["sda".to_owned()][..]));
 }
 
-#[test]
-fn a_multipath_drive_names_its_disks_not_their_paths() {
-    // Namespaces shared across controllers: the controller holds only the
-    // hidden per-path disk; the disk itself is in the subsystem, which
-    // lists the controller.
-    let (root, mut reader) = hwmon_tree(&[
+/// An NVM Express chip `hwmon0` on controller `nvme0`, whose children are
+/// `controller` (paths under `hwmon0/device`), in the subsystems
+/// `subsystems` (paths under `nvme-subsystem`).
+fn nvme_tree(
+    controller: &[(&str, &str)],
+    subsystems: &[(&str, &str)],
+) -> (tempfile::TempDir, SensorsReader) {
+    let (root, reader) = hwmon_tree(&[
         ("hwmon0/temp1_input", "30000\n"),
         (
             "hwmon0/device/uevent",
             "MAJOR=239\nMINOR=0\nDEVNAME=nvme0\n",
         ),
-        ("hwmon0/device/nvme0c0n1/queue/rotational", "0\n"),
-        ("hwmon0/device/nvme0c0n1/hidden", "1\n"),
-        ("hwmon0/device/ng0n1/dev", "238:0\n"),
     ]);
+    for (path, contents) in controller {
+        crate::test_support::write(
+            &root,
+            &format!("sys/class/hwmon/hwmon0/device/{path}"),
+            contents,
+        );
+    }
     link_subsystem(&root, "class/nvme");
-    for (path, contents) in [
-        ("nvme-subsys1/nvme1/dev", "239:1\n"),
-        ("nvme-subsys1/nvme1n1/queue/rotational", "0\n"),
-        ("nvme-subsys0/nvme0/dev", "239:0\n"),
-        ("nvme-subsys0/nvme0n1/queue/rotational", "0\n"),
-        ("nvme-subsys0/nvme0n1/hidden", "0\n"),
-        ("nvme-subsys0/nvme0n2/queue/rotational", "0\n"),
-    ] {
+    for (path, contents) in subsystems {
         crate::test_support::write(&root, &format!("sys/class/nvme-subsystem/{path}"), contents);
     }
+    (root, reader)
+}
+
+/// Two subsystems: `nvme-subsys0`, which lists `nvme0` and holds its
+/// multipath disks `nvme0n1` and `nvme0n2`, and another drive's.
+const TWO_SUBSYSTEMS: &[(&str, &str)] = &[
+    ("nvme-subsys1/nvme1/dev", "239:1\n"),
+    ("nvme-subsys1/nvme1n1/queue/rotational", "0\n"),
+    ("nvme-subsys0/nvme0/dev", "239:0\n"),
+    ("nvme-subsys0/nvme0n1/queue/rotational", "0\n"),
+    ("nvme-subsys0/nvme0n1/hidden", "0\n"),
+    ("nvme-subsys0/nvme0n2/queue/rotational", "0\n"),
+];
+
+#[test]
+fn a_multipath_drive_names_its_disks_not_their_paths() {
+    // Namespaces shared across controllers: the controller holds only the
+    // hidden per-path disk; the disk itself is in the subsystem, which
+    // lists the controller.
+    let (_root, mut reader) = nvme_tree(
+        &[
+            ("nvme0c0n1/queue/rotational", "0\n"),
+            ("nvme0c0n1/hidden", "1\n"),
+            ("ng0n1/dev", "238:0\n"),
+        ],
+        TWO_SUBSYSTEMS,
+    );
     let chips = reader.sample().unwrap();
     assert_eq!(chips[0].parent(), &ChipParent::Nvme);
     assert_eq!(
@@ -156,15 +182,79 @@ fn a_multipath_drive_names_its_disks_not_their_paths() {
 }
 
 #[test]
+fn a_controller_names_its_own_disks_beside_its_subsystems() {
+    // A namespace that is not multipath (a private one whose id another
+    // controller also uses) keeps its disk on the controller, beside the
+    // paths of those that are.
+    let (_root, mut reader) = nvme_tree(
+        &[
+            ("nvme0c0n1/queue/rotational", "0\n"),
+            ("nvme0c0n1/hidden", "1\n"),
+            ("nvme0n3/queue/rotational", "0\n"),
+            ("nvme0n3/hidden", "0\n"),
+        ],
+        TWO_SUBSYSTEMS,
+    );
+    assert_eq!(
+        reader.sample().unwrap()[0].disks(),
+        Ok(&[
+            "nvme0n1".to_owned(),
+            "nvme0n2".to_owned(),
+            "nvme0n3".to_owned()
+        ][..])
+    );
+}
+
+#[test]
 fn a_controller_with_only_hidden_disks_and_no_subsystem_lists_none() {
-    let (root, mut reader) = hwmon_tree(&[
-        ("hwmon0/temp1_input", "30000\n"),
-        ("hwmon0/device/uevent", "DEVNAME=nvme0\n"),
-        ("hwmon0/device/nvme0c0n1/queue/rotational", "0\n"),
-        ("hwmon0/device/nvme0c0n1/hidden", "1\n"),
-    ]);
-    link_subsystem(&root, "class/nvme");
+    // A multipath namespace before any path is live: its disk is not yet
+    // in the subsystem.
+    let (_root, mut reader) = nvme_tree(
+        &[
+            ("nvme0c0n1/queue/rotational", "0\n"),
+            ("nvme0c0n1/hidden", "1\n"),
+        ],
+        &[("nvme-subsys0/nvme0/dev", "239:0\n")],
+    );
     assert_eq!(reader.sample().unwrap()[0].disks(), Ok(&[][..]));
+}
+
+#[test]
+fn a_disk_whose_hidden_cannot_be_read_is_left_out() {
+    // It may be a path. (`hidden` is a directory, so reading it fails.)
+    let (_root, mut reader) = nvme_tree(
+        &[
+            ("nvme0n1/queue/rotational", "0\n"),
+            ("nvme0n1/hidden/x", "\n"),
+            ("nvme0n2/queue/rotational", "0\n"),
+        ],
+        &[],
+    );
+    assert_eq!(
+        reader.sample().unwrap()[0].disks(),
+        Ok(&["nvme0n2".to_owned()][..])
+    );
+}
+
+#[test]
+fn a_subsystem_that_cannot_be_probed_is_passed_over() {
+    // `nvme-subsys9` is a file, so whether it lists the controller cannot
+    // be read; another subsystem does list it.
+    let mut subsystems = TWO_SUBSYSTEMS.to_vec();
+    subsystems.push(("nvme-subsys9", "\n"));
+    let (_root, mut reader) = nvme_tree(&[], &subsystems);
+    assert_eq!(
+        reader.sample().unwrap()[0].disks(),
+        Ok(&["nvme0n1".to_owned(), "nvme0n2".to_owned()][..])
+    );
+
+    // When none does, it may have been the one: the drive's disks are
+    // unavailable.
+    let (_root, mut reader) = nvme_tree(&[], &[("nvme-subsys9", "\n")]);
+    assert_eq!(
+        reader.sample().unwrap()[0].disks(),
+        Err(Unavailable::Unreadable(ErrorKind::NotADirectory))
+    );
 }
 
 #[test]

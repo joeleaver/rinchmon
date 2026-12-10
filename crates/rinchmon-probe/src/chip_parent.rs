@@ -73,24 +73,43 @@ impl ChipParent {
 /// SCSI disk. `subsystems` is the `nvme-subsystem` class directory.
 ///
 /// A disk is a block device with a request queue (a `queue` directory,
-/// which partitions and character devices lack) that is not hidden: the
+/// which partitions and character devices lack) that is not hidden. The
 /// kernel hides the per-path devices of a multipath namespace
-/// (`hidden` in `Documentation/ABI/stable/sysfs-block`).
+/// (`nvme0c0n1`), which cannot be opened, and says so in the disk's
+/// `hidden` attribute (`Documentation/ABI/stable/sysfs-block`). That
+/// attribute dates from Linux 4.15, the release that brought NVM Express
+/// multipath and its hidden paths, though its documentation is from 2023;
+/// a disk without one is on an older kernel, where no disk is hidden. A
+/// disk whose `hidden` cannot be read is left out, since it may be a path.
 ///
 /// - A SCSI disk holds its disk in its `block` directory
 ///   (`0:0:0:0/block/sda`).
-/// - An NVM Express controller holds its namespaces' disks as its children
-///   (`nvme0/nvme0n1`), beside their character devices (`ng0n1`). When its
-///   namespaces are multipath (shared across controllers), it holds only
-///   their hidden per-path devices (`nvme0c0n1`), and the disks are in its
-///   subsystem's directory (`nvme-subsys0/nvme0n1`), which lists the
-///   controller by its name (`DEVNAME` in its `uevent`).
+/// - An NVM Express controller holds the disks of its namespaces that are
+///   not multipath as its children (`nvme0/nvme0n1`), beside their
+///   character devices (`ng0n1`) and the hidden paths of those that are.
+///   A multipath namespace's disk is a child of the controller's NVM
+///   subsystem instead (`nvme-subsys0/nvme0n1`), which the kernel adds
+///   there and nowhere else (`nvme_mpath_set_live` in
+///   `drivers/nvme/host/multipath.c`), so a subsystem holds no paths. The
+///   drive's disks are both sets: whether a namespace is multipath depends
+///   on the `nvme_core` `multipath` parameters, the subsystem's controller
+///   capabilities and the namespace, so one controller may have disks in
+///   both places. A subsystem is one NVM subsystem, a drive or a fabrics
+///   target, so its disks are all on the chip's drive. Until a multipath
+///   namespace has a usable path, it has no disk anywhere.
+///
+/// The subsystem is the one that lists the controller among its children,
+/// under the controller's device name: the kernel names that link with
+/// the controller's `dev_name` (`nvme_init_subsystem` in
+/// `drivers/nvme/host/core.c`), which its `uevent` gives as `DEVNAME`, as
+/// the `nvme` class gives controllers no other device node name.
 ///
 /// Empty for a chip on any other device, or when the device lists none.
 ///
 /// # Errors
 ///
-/// Why the device's directory, or its subsystem's, could not be listed.
+/// Why the device's directory, its `uevent`, or the subsystems could not
+/// be read.
 pub(crate) fn disks_of(
     dir: &Path,
     parent: &ChipParent,
@@ -99,14 +118,14 @@ pub(crate) fn disks_of(
     match parent {
         ChipParent::Nvme => {
             let controller = dir.join("device");
-            let disks = disks_in(&controller)?;
-            if !disks.is_empty() {
-                return Ok(disks);
-            }
-            match subsystem_of(&controller, subsystems)? {
-                Some(subsystem) => disks_in(&subsystem),
-                None => Ok(disks),
-            }
+            let mut disks = match subsystem_of(&controller, subsystems)? {
+                Some(subsystem) => disks_in(&subsystem)?,
+                None => Vec::new(),
+            };
+            disks.extend(disks_in(&controller)?);
+            disks.sort_unstable();
+            disks.dedup();
+            Ok(disks)
         }
         ChipParent::Scsi { kind: Some(0) } => disks_in(&dir.join("device/block")),
         _ => Ok(Vec::new()),
@@ -121,16 +140,22 @@ fn disks_in(holder: &Path) -> Result<Vec<String>, Unavailable> {
         let disk = holder.join(name);
         sysfs::exists(&disk.join("queue")) == Ok(true)
             && sysfs::read_text(&disk.join("hidden"))
-                .is_none_or(|hidden| hidden.is_ok_and(|hidden| hidden.trim() == "0"))
+                .is_none_or(|hidden| hidden.is_ok_and(|hidden| hidden == "0"))
     });
     Ok(disks)
 }
 
 /// The directory of the NVM Express subsystem in `subsystems` that lists
-/// `controller`, when its name can be read and one does.
+/// `controller`, or `None` when the controller's `uevent` has no device
+/// name or no subsystem lists it.
+///
+/// A subsystem that cannot be probed is passed over; its error is returned
+/// only if no other subsystem lists the controller, since it may be the
+/// one that does.
 fn subsystem_of(controller: &Path, subsystems: &Path) -> Result<Option<PathBuf>, Unavailable> {
-    let Some(Ok(uevent)) = sysfs::read_text(&controller.join("uevent")) else {
-        return Ok(None);
+    let uevent = match sysfs::read_text(&controller.join("uevent")) {
+        None => return Ok(None),
+        Some(uevent) => uevent?,
     };
     let Some(name) = uevent
         .lines()
@@ -138,13 +163,18 @@ fn subsystem_of(controller: &Path, subsystems: &Path) -> Result<Option<PathBuf>,
     else {
         return Ok(None);
     };
+    let mut unprobed = None;
     for subsystem in sysfs::list_dir(subsystems).map_err(|error| Unavailable::from(&error))? {
         let subsystem = subsystems.join(subsystem);
-        if sysfs::exists(&subsystem.join(name))? {
-            return Ok(Some(subsystem));
+        match sysfs::exists(&subsystem.join(name)) {
+            Ok(true) => return Ok(Some(subsystem)),
+            Ok(false) => {}
+            Err(why) => {
+                unprobed.get_or_insert(why);
+            }
         }
     }
-    Ok(None)
+    unprobed.map_or(Ok(None), Err)
 }
 
 /// A `0x`-prefixed hexadecimal number, as sysfs writes PCI ids and classes.
