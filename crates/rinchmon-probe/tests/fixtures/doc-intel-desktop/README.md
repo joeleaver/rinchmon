@@ -18,3 +18,7 @@ plausible, not measured.
   (`Documentation/ABI/testing/sysfs-class-net`).
 - `usr/share/hwdata/pci.ids`: the database's header and Intel's A770 line,
   where Fedora and Arch install it.
+
+`lo` has no `speed` file here. On a real system the file is there and the
+kernel refuses to read it (`EINVAL`), which the probe reads as no speed; a
+plain file can't reproduce that refusal, so the tests see the file missing.

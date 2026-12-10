@@ -210,10 +210,12 @@ impl Gpu {
     /// Its power limit in watts: what the card holds the power it draws
     /// ([`power`](Self::power)) to, as the board sets it or the user changed
     /// it. From its hwmon chip's `power1_cap` (amdgpu), or else its
-    /// `power1_max` (i915 and xe: the sustained limit, PL1). Read on every
+    /// `power1_max` (i915, and xe where its card channel has one: the
+    /// sustained limit, PL1; nouveau: the board's maximum). Read on every
     /// sample, since it can be changed at any time. `None` when the driver
     /// reports neither (amdgpu's integrated GPUs, a GPU with no hwmon
-    /// chip), or the card was not read.
+    /// chip), when i915 or xe has the limit switched off (`power1_max` of
+    /// 0), or when the card was not read.
     #[must_use]
     pub fn power_limit(&self) -> Option<Result<f64, Unavailable>> {
         self.readings.power_limit

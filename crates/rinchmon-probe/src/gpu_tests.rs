@@ -340,3 +340,21 @@ fn a_gpu_with_no_pci_ids_or_hwmon_reports_nothing_it_lacks() {
     assert_eq!(gpu.power_limit(), None);
     assert_eq!(gpu.power_limit_max(), None);
 }
+
+#[test]
+fn a_limit_switched_off_is_no_limit() {
+    let (root, mut reader) = drm_tree(&[
+        ("card0/device/uevent", "DRIVER=i915\n"),
+        ("card0/device/hwmon/hwmon3/power1_max", "0\n"),
+    ]);
+    let gpu = &reader.sample().unwrap()[0];
+    assert_eq!(gpu.power_limit(), None, "i915: PL1 disabled");
+    assert_eq!(gpu.power_limit_max(), None);
+
+    write(
+        &root,
+        "sys/class/drm/card0/device/hwmon/hwmon3/power1_max",
+        "150000000\n",
+    );
+    assert_eq!(reader.sample().unwrap()[0].power_limit(), Some(Ok(150.0)));
+}

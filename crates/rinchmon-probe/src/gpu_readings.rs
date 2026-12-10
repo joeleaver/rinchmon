@@ -27,23 +27,36 @@ pub(crate) struct GpuPaths {
     vram_total: PathBuf,
     gtt_used: PathBuf,
     gtt_total: PathBuf,
-    /// The hwmon chip's power limit, and when it has one, the most it can
-    /// be raised to; `None` when the card has no chip, or its chip neither.
-    power_limit: Option<(PathBuf, Option<PathBuf>)>,
+    /// The hwmon chip's power limit; `None` when the card has no chip, or
+    /// its chip has neither attribute.
+    power_limit: Option<PowerLimitFiles>,
+}
+
+/// Which of a hwmon chip's attributes hold its power limit.
+#[derive(Debug, Clone)]
+enum PowerLimitFiles {
+    /// `power1_cap`, with `power1_cap_max`, the most it can be raised to
+    /// (amdgpu).
+    Cap { cap: PathBuf, cap_max: PathBuf },
+    /// `power1_max`: the sustained limit, PL1, on i915 and xe, where 0
+    /// means the limit is switched off; the board's maximum from its VBIOS
+    /// on nouveau.
+    Max(PathBuf),
 }
 
 /// Which of a hwmon chip's attributes in `dir` hold its power limit, by the
-/// hwmon ABI: `power1_cap` with its `power1_cap_max` (amdgpu, and nouveau
-/// on some boards), or else `power1_max` (i915 and xe: the sustained limit,
-/// PL1). A chip that cannot say whether it has a cap is read for it, so the
-/// failure shows.
-fn power_limit_files(dir: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
+/// hwmon ABI: `power1_cap`, or else `power1_max`. A chip that cannot say
+/// whether it has a cap is read for it, so the failure shows.
+fn power_limit_files(dir: &Path) -> Option<PowerLimitFiles> {
     let cap = dir.join("power1_cap");
     if sysfs::exists(&cap).unwrap_or(true) {
-        return Some((cap, Some(dir.join("power1_cap_max"))));
+        let cap_max = dir.join("power1_cap_max");
+        return Some(PowerLimitFiles::Cap { cap, cap_max });
     }
     let max = dir.join("power1_max");
-    sysfs::exists(&max).unwrap_or(true).then_some((max, None))
+    sysfs::exists(&max)
+        .unwrap_or(true)
+        .then_some(PowerLimitFiles::Max(max))
 }
 
 impl GpuPaths {
@@ -66,10 +79,13 @@ impl GpuPaths {
         let busy = sysfs::read_optional::<u32>(&self.busy_percent, buf)
             .map(|busy| busy.map(|percent| percent.min(100) as f32 / 100.0));
         let (power_limit, power_limit_max) = match &self.power_limit {
-            Some((limit, max)) => (
-                read_watts(limit, buf),
-                max.as_ref().and_then(|max| read_watts(max, buf)),
-            ),
+            Some(PowerLimitFiles::Cap { cap, cap_max }) => {
+                (read_watts(cap, buf), read_watts(cap_max, buf))
+            }
+            // A `power1_max` of 0 is a limit switched off: there is none.
+            Some(PowerLimitFiles::Max(max)) => {
+                (read_watts(max, buf).filter(|watts| *watts != Ok(0.0)), None)
+            }
             None => (None, None),
         };
         Readings {
