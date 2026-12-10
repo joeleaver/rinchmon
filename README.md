@@ -18,6 +18,36 @@ graphs fed by a made-up source until the probe is wired in.
   its SVG graphs.
 - [`xtask`](xtask): repository tasks, run as `cargo xtask <task>`.
 
+## Requirements
+
+### GPUs
+
+Every card in `/sys/class/drm` is listed, with its driver's name, whether or
+not the driver reports anything else. A card that is runtime-suspended is
+left asleep: reading it would wake it. What each driver gives:
+
+- **amdgpu:** how busy (`gpu_busy_percent`) and VRAM (`mem_info_vram_*`)
+  from the device's attributes; temperatures, power, power cap, fan and
+  clock from its hwmon chip.
+- **i915 and xe** (Intel): the clock from the driver's frequency files
+  (i915's `gt_act_freq_mhz`; xe's `tile0/gt0/freq0/act_freq`). On a
+  discrete card, power from its hwmon chip's energy counter and the power
+  limit and temperatures from the same chip (`i915` registers it on
+  discrete cards only; temperatures since Linux 6.12 on i915 and 6.15 on
+  xe). Integrated graphics have no hwmon chip, and no power or VRAM.
+- **nvidia** (NVIDIA's driver, closed or open): busy, VRAM, power, power
+  limit, clock and temperature through NVML, `libnvidia-ml.so.1`, which the
+  driver's packages install. It is opened at run time when an `nvidia`
+  card is awake, and is no build dependency; without it each value says it
+  needs the library.
+- **nouveau** and any other driver: whatever its hwmon chip reports.
+- **How busy, for a driver that writes no figure of its own** (i915, xe,
+  and drivers of ARM GPUs such as panfrost, panthor, msm and v3d): from
+  the engine time its DRM clients report in `/proc/<pid>/fdinfo`
+  (`Documentation/gpu/drm-usage-stats.rst`; i915 since Linux 5.19, xe
+  since 6.11). Only your own processes' files can be read, so the figure
+  leaves out other users' work, and the card says so.
+
 ## Building
 
 The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
