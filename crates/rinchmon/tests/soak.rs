@@ -52,6 +52,14 @@
 //!
 //! The counter is process-wide, so this is its own test binary with a single
 //! test: nothing else runs while it measures.
+//!
+//! It takes minutes, so it is ignored by plain `cargo test` and runs in its
+//! own CI job (Soak) in a release build; run it locally when a change
+//! touches the window or the samplers:
+//!
+//! ```text
+//! cargo test --release -p rinchmon --test soak -- --ignored --nocapture
+//! ```
 
 mod churn;
 mod fixture;
@@ -92,7 +100,7 @@ const WINDOW: usize = 80;
 /// windows, nothing tried kept false failures well under 1 in 10,000
 /// (Theil–Sen, repeated medians, trimmed least squares, low quantiles of
 /// every round, windows of 40 to 80 rounds), so the soak measures longer:
-/// 640 rounds more, about 50 seconds in a debug build.
+/// 640 rounds more.
 const WINDOWS: usize = 20;
 
 /// The most the heap may grow, in bytes a round, as the floors' slope.
@@ -105,6 +113,7 @@ const WINDOWS: usize = 20;
 const MAX_GROWTH: f64 = 128.0;
 
 #[test]
+#[ignore = "soak: run by the Soak CI job, in release"]
 fn memory_stays_flat_while_sampling() {
     // The shortest history, so the warm-up fills it.
     let settings = Settings {

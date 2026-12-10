@@ -32,13 +32,13 @@ use paced::Paced;
 
 /// The share of one core the window may use, sampling once a second.
 ///
-/// Proposed from the measurements of 2026-12-10 (UI v1, 961c142): the
-/// running app used 1.39–1.43 % of a core on a 32-thread desktop, of which
-/// about 80 % is rinch's frame (layout from the root, a full repaint) and
-/// about 16 % the sampler, most of that the kernel producing `/proc` and
-/// `/sys`. The goal is 1 %, which needs rinch's fixes. The owner sets the
-/// budget; until then this is the proposal.
-const CPU_BUDGET: f64 = 0.015;
+/// Set by the owner on 2026-12-10. This test measured 1.48 % on a busy
+/// 32-thread desktop, and the running app 1.39–1.43 %, of which about 80 %
+/// is rinch's frame (layout from the root, a full repaint) and about 16 %
+/// the sampler, most of that the kernel producing `/proc` and `/sys`. 2 %
+/// sits above a busy desktop's noise and still catches a real regression;
+/// the goal remains 1 %, which needs rinch's fixes.
+const CPU_BUDGET: f64 = 0.02;
 
 /// Samples before measuring, for the window's caches to warm.
 const WARM_UP: usize = 5;
