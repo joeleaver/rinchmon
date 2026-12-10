@@ -222,3 +222,19 @@ fn a_missing_diskstats_is_a_read_error() {
     let mut reader = DiskReader::new(&Source::at(root.path()));
     assert!(matches!(reader.sample(), Err(ProbeError::Read { .. })));
 }
+
+#[test]
+fn a_slash_in_a_name_is_a_bang_in_sysfs() {
+    let root = tree(
+        "104 0 cciss/c0d0 1 2 3 4 5 6 7 8 9 10 11\n",
+        &[
+            ("cciss!c0d0/size", "16\n"),
+            ("cciss!c0d0/device/model", "LOGICAL VOLUME\n"),
+        ],
+    );
+    let mut reader = DiskReader::new(&Source::at(root.path()));
+    let disk = &reader.sample().unwrap()[0];
+    assert_eq!(disk.stat.name, "cciss/c0d0");
+    assert_eq!(disk.kind, DiskKind::Disk);
+    assert_eq!(disk.size_bytes, Some(8_192));
+}

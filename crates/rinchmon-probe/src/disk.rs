@@ -322,7 +322,8 @@ impl DiskReader {
                 self.disks.push(disk);
                 self.size_paths.push(known_paths.swap_remove(at));
             } else {
-                let block = self.block_dir.join(&stat.name);
+                // A name with `/` (`cciss/c0d0`) has `!` in its place in sysfs.
+                let block = self.block_dir.join(stat.name.replace('/', "!"));
                 self.size_paths.push(block.join("size"));
                 self.disks.push(Disk::describe(&block, stat.clone()));
             }

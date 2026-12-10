@@ -83,6 +83,7 @@ pub struct NetStat {
 }
 
 /// Parses `/proc/net/dev` into `into`, reusing its entries and their names.
+/// The first two lines are the kernel's header.
 ///
 /// # Errors
 ///
@@ -92,8 +93,9 @@ pub fn parse_net_dev(text: &str, into: &mut Vec<NetStat>) -> Result<(), ParseErr
     let mut count = 0;
     for (index, line) in text.lines().enumerate() {
         let number = index + 1;
-        // The two header lines draw a table with `|`; no interface line has one.
-        if line.contains('|') || line.trim().is_empty() {
+        // The kernel writes two header lines first. A name may hold `|`, so
+        // they are skipped by position, not by their look.
+        if index < 2 || line.trim().is_empty() {
             continue;
         }
         let (name, counters) = line
@@ -225,6 +227,11 @@ pub struct Interface {
     pub stat: NetStat,
     /// What sort of interface it is.
     pub kind: NetKind,
+    /// The kernel's index for it. An interface deleted and made again
+    /// under the same name (a VPN's `tun0` reconnecting) gets a new index
+    /// and restarts its counters, so pair two samples by name and index
+    /// before taking rates. `None` when it could not be read.
+    pub ifindex: Option<u32>,
     /// Its state now, or `None` when it could not be read (the interface
     /// went away since `/proc/net/dev` was read).
     pub state: Option<OperState>,
@@ -254,7 +261,26 @@ impl Interface {
         Self {
             stat,
             kind,
+            ifindex: sysfs::read_text(&dir.join("ifindex")).and_then(|i| i.parse().ok()),
             state: None,
+        }
+    }
+}
+
+/// Where an interface's attributes are.
+#[derive(Debug)]
+struct NetPaths {
+    dir: PathBuf,
+    ifindex: PathBuf,
+    operstate: PathBuf,
+}
+
+impl NetPaths {
+    fn new(dir: PathBuf) -> Self {
+        Self {
+            ifindex: dir.join("ifindex"),
+            operstate: dir.join("operstate"),
+            dir,
         }
     }
 }
@@ -262,8 +288,9 @@ impl Interface {
 /// Reads `/proc/net/dev` again on each [`sample`](Self::sample), with each
 /// interface's kind and state.
 ///
-/// An interface's kind is looked up once, when it first appears; its state
-/// is read on every sample. While the set of interfaces stays the same, a
+/// An interface's kind is looked up when it first appears, and again when
+/// its index changes (it was made again under the same name); its index and
+/// state are read on every sample. While the set of interfaces stays the same, a
 /// sample reuses every buffer and allocates nothing.
 #[derive(Debug)]
 pub struct NetReader {
@@ -272,9 +299,8 @@ pub struct NetReader {
     buf: String,
     stats: Vec<NetStat>,
     interfaces: Vec<Interface>,
-    /// Each interface's `operstate` attribute, in the same order as
-    /// `interfaces`.
-    state_paths: Vec<PathBuf>,
+    /// Each interface's attributes, in the same order as `interfaces`.
+    paths: Vec<NetPaths>,
 }
 
 impl NetReader {
@@ -287,7 +313,7 @@ impl NetReader {
             buf: String::new(),
             stats: Vec::new(),
             interfaces: Vec::new(),
-            state_paths: Vec::new(),
+            paths: Vec::new(),
         }
     }
 
@@ -317,11 +343,17 @@ impl NetReader {
         } else {
             self.rebuild();
         }
-        for (interface, path) in self.interfaces.iter_mut().zip(&self.state_paths) {
-            interface.state = if sysfs::read_attr(path, &mut self.buf) {
+        for (interface, paths) in self.interfaces.iter_mut().zip(&self.paths) {
+            let ifindex = sysfs::read_value::<u32>(&paths.ifindex, &mut self.buf)?;
+            if ifindex.is_some() && ifindex != interface.ifindex {
+                let stat = std::mem::take(&mut interface.stat);
+                *interface = Interface::describe(&paths.dir, stat);
+                interface.ifindex = ifindex;
+            }
+            interface.state = if sysfs::read_attr(&paths.operstate, &mut self.buf) {
                 Some(
                     OperState::parse(&self.buf).ok_or_else(|| ProbeError::Parse {
-                        path: path.clone(),
+                        path: paths.operstate.clone(),
                         source: ParseError::new(1, format!("unknown state {:?}", self.buf.trim())),
                     })?,
                 )
@@ -336,18 +368,18 @@ impl NetReader {
     /// known of interfaces still present and describing new ones.
     fn rebuild(&mut self) {
         let mut known = std::mem::take(&mut self.interfaces);
-        let mut known_paths = std::mem::take(&mut self.state_paths);
+        let mut known_paths = std::mem::take(&mut self.paths);
         for stat in &self.stats {
             if let Some(at) = known.iter().position(|i| i.stat.name == stat.name) {
                 let mut interface = known.swap_remove(at);
                 interface.stat.counters = stat.counters;
                 self.interfaces.push(interface);
-                self.state_paths.push(known_paths.swap_remove(at));
+                self.paths.push(known_paths.swap_remove(at));
             } else {
                 let dir = self.class_dir.join(&stat.name);
-                self.state_paths.push(dir.join("operstate"));
                 self.interfaces
                     .push(Interface::describe(&dir, stat.clone()));
+                self.paths.push(NetPaths::new(dir));
             }
         }
     }

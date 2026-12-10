@@ -129,10 +129,14 @@ impl HwmonChip {
 /// allocates nothing. Chips come and go only when drivers load or unload;
 /// call [`rescan`](Self::rescan) to find them again.
 ///
-/// Some chips are slow to answer, though cheap in CPU: each NVMe
+/// Some chips are slow to answer, though cheap in CPU: each NVM Express
 /// temperature read sends the drive a command (2 to 3 ms here), and memory
-/// modules' `spd5118` sensors are read over SMBus (about 1.5 ms). A sample
-/// can block for tens of milliseconds, so take it off the UI thread.
+/// modules' `spd5118` sensors are read over the system management bus
+/// (about 1.5 ms). A sample can block for tens of milliseconds, so take it
+/// off the UI thread.
+///
+/// A GPU's own chip is listed here too, as well as by
+/// [`GpuReader`](crate::gpu::GpuReader).
 #[derive(Debug)]
 pub struct SensorsReader {
     dir: PathBuf,

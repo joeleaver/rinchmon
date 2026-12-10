@@ -72,7 +72,9 @@ pub(crate) fn read_text(path: &Path) -> Option<String> {
 /// (a sleeping discrete GPU would power up once a second to be watched), so
 /// collectors check this first and leave a suspended device alone. A device
 /// without runtime power management has no such file, or says
-/// `unsupported`: it is never suspended.
+/// `unsupported`: it is never suspended. A device that suspends between
+/// this check and the reads after it is woken once; only the driver could
+/// close that gap.
 pub(crate) fn is_suspended(path: &Path, buf: &mut String) -> bool {
     read_attr(path, buf) && buf.trim() == "suspended"
 }

@@ -2,6 +2,11 @@ use std::path::Path;
 
 use super::*;
 
+/// The two header lines the kernel writes first.
+const HEADER: &str = "Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+";
+
 fn fixture(name: &str) -> Source {
     Source::at(
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -35,6 +40,7 @@ fn reads_real_interfaces() {
             ("veth8f36db8", NetKind::Virtual, Some(OperState::Up), true),
         ]
     );
+    assert_eq!(interfaces[0].ifindex, Some(1), "loopback is always 1");
     let wireless = &interfaces[2].stat.counters;
     assert_eq!(wireless.rx_bytes, 25_560_304_980);
     assert_eq!(wireless.rx_packets, 19_721_040);
@@ -81,7 +87,7 @@ fn rates_come_from_two_samples() {
 fn a_name_run_into_its_counters_parses() {
     let mut stats = Vec::new();
     parse_net_dev(
-        "averyverylongif:12345678901 2 0 0 0 0 0 0 7 8 0 0 0 0 0 0\n",
+        &format!("{HEADER}averyverylongif:12345678901 2 0 0 0 0 0 0 7 8 0 0 0 0 0 0\n"),
         &mut stats,
     )
     .unwrap();
@@ -94,8 +100,8 @@ fn a_name_run_into_its_counters_parses() {
 fn a_second_parse_reuses_and_trims_the_list() {
     let line = |name: &str| format!("{name}: 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16\n");
     let mut stats = Vec::new();
-    parse_net_dev(&(line("a") + &line("b")), &mut stats).unwrap();
-    parse_net_dev(&line("c"), &mut stats).unwrap();
+    parse_net_dev(&(HEADER.to_owned() + &line("a") + &line("b")), &mut stats).unwrap();
+    parse_net_dev(&(HEADER.to_owned() + &line("c")), &mut stats).unwrap();
     assert_eq!(stats.len(), 1);
     assert_eq!(stats[0].name, "c");
     assert_eq!(
@@ -116,18 +122,32 @@ fn a_second_parse_reuses_and_trims_the_list() {
 #[test]
 fn malformed_lines_are_errors() {
     let mut stats = Vec::new();
-    let error = parse_net_dev("eth0 1 2 3\n", &mut stats).unwrap_err();
-    assert_eq!(error.line, 1);
-    let error = parse_net_dev("lo: 1 2 3 4 5 6 7 8\n", &mut stats).unwrap_err();
+    let error = parse_net_dev(&format!("{HEADER}eth0 1 2 3\n"), &mut stats).unwrap_err();
+    assert_eq!(error.line, 3);
+    let error = parse_net_dev(&format!("{HEADER}lo: 1 2 3 4 5 6 7 8\n"), &mut stats).unwrap_err();
     assert!(error.message.contains("transmit"), "{error}");
-    assert!(parse_net_dev("lo: 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 x\n", &mut stats).is_err());
+    let bad = format!("{HEADER}lo: 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 x\n");
+    assert!(parse_net_dev(&bad, &mut stats).is_err());
+}
+
+#[test]
+fn a_name_may_hold_a_bar() {
+    let mut stats = Vec::new();
+    let text = format!("{HEADER}a|b: 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16\n");
+    parse_net_dev(&text, &mut stats).unwrap();
+    assert_eq!(stats.len(), 1);
+    assert_eq!(stats[0].name, "a|b");
 }
 
 /// A tree with the given `/proc/net/dev` and sysfs files.
 fn tree(net_dev: &str, files: &[(&str, &str)]) -> tempfile::TempDir {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(root.path().join("proc/net")).unwrap();
-    std::fs::write(root.path().join("proc/net/dev"), net_dev).unwrap();
+    std::fs::write(
+        root.path().join("proc/net/dev"),
+        format!("{HEADER}{net_dev}"),
+    )
+    .unwrap();
     for (path, contents) in files {
         let path = root.path().join("sys/class/net").join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -170,7 +190,7 @@ fn a_new_interface_is_described_and_the_rest_kept() {
     std::fs::remove_dir_all(root.path().join("sys/class/net/wg0/device")).unwrap();
     std::fs::write(
         root.path().join("proc/net/dev"),
-        format!("tun0: 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16\n{ONE}"),
+        format!("{HEADER}tun0: 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16\n{ONE}"),
     )
     .unwrap();
     let interfaces = reader.sample().unwrap();
@@ -184,4 +204,24 @@ fn a_missing_net_dev_is_a_read_error() {
     let root = tempfile::tempdir().unwrap();
     let mut reader = NetReader::new(&Source::at(root.path()));
     assert!(matches!(reader.sample(), Err(ProbeError::Read { .. })));
+}
+
+#[test]
+fn an_interface_made_again_is_described_again() {
+    let root = tree(ONE, &[("wg0/ifindex", "7\n"), ("wg0/device/uevent", "\n")]);
+    let mut reader = NetReader::new(&Source::at(root.path()));
+    let wg = &reader.sample().unwrap()[0];
+    assert_eq!((wg.ifindex, wg.kind), (Some(7), NetKind::Physical));
+
+    let dir = root.path().join("sys/class/net/wg0");
+    std::fs::remove_dir_all(dir.join("device")).unwrap();
+    assert_eq!(
+        reader.sample().unwrap()[0].kind,
+        NetKind::Physical,
+        "same index"
+    );
+    std::fs::write(dir.join("ifindex"), "9\n").unwrap();
+    let wg = &reader.sample().unwrap()[0];
+    assert_eq!((wg.ifindex, wg.kind), (Some(9), NetKind::Virtual));
+    assert_eq!(wg.stat.counters.rx_bytes, 1, "counters kept");
 }
