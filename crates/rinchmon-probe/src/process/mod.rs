@@ -33,7 +33,7 @@
 //! event: it is left out of the sample, and listed in
 //! [`ProcessReader::ended`].
 
-mod listing;
+pub(crate) mod listing;
 mod load;
 mod parse;
 mod project;

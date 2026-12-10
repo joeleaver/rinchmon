@@ -41,6 +41,45 @@ fn an_intel_integrated_gpu_reports_its_clock_and_nothing_it_lacks() {
 }
 
 #[test]
+fn an_intel_gpus_busy_share_comes_from_its_clients() {
+    let (root, source) = copy_fixture("doc-intel-laptop");
+    let mut reader = GpuReader::new(&source);
+    let start = Instant::now();
+    let gpus = reader.sample(start).unwrap();
+    assert_eq!(
+        gpus[0].busy(),
+        Some(Ok(0.0)),
+        "nothing to take a share against yet"
+    );
+    assert_eq!(gpus[0].busy_source(), Some(BusySource::Clients));
+    assert_eq!(gpus[1].busy_source(), None, "asleep");
+
+    // Firefox's client rendered 0.4 s in the second since.
+    let fdinfo = "drm-driver:\ti915\ndrm-client-id:\t57\n\
+                  drm-engine-render:\t3900000000 ns\ndrm-engine-copy:\t1000000 ns\n";
+    write(&root, "proc/2100/fdinfo/40", fdinfo);
+    let gpus = reader.sample(start + Duration::from_secs(1)).unwrap();
+    assert_eq!(gpus[0].busy(), Some(Ok(0.4)));
+    assert_eq!(gpus[0].busy_source(), Some(BusySource::Clients));
+}
+
+#[test]
+fn a_gpu_whose_clients_write_no_usage_has_no_busy_share() {
+    let (root, source) = copy_fixture("doc-intel-laptop");
+    write(
+        &root,
+        "sys/class/drm/card1/device/power/runtime_status",
+        "active\n",
+    );
+    let mut reader = GpuReader::new(&source);
+    let start = Instant::now();
+    reader.sample(start).unwrap();
+    let dgpu = &reader.sample(start + Duration::from_secs(1)).unwrap()[1];
+    assert_eq!(dgpu.busy(), None, "nouveau's fdinfo has no engine keys");
+    assert_eq!(dgpu.busy_source(), None);
+}
+
+#[test]
 fn a_sleeping_nouveau_gpu_is_left_alone() {
     let mut reader = GpuReader::new(&intel_laptop());
     let dgpu = &reader.sample(Instant::now()).unwrap()[1];
@@ -213,6 +252,7 @@ fn an_nvidia_gpu_is_read_through_nvml() {
     let gpu = &reader.sample(Instant::now()).unwrap()[0];
     assert_eq!(gpu.pci_slot(), Ok(Some(SLOT)));
     assert_eq!(gpu.busy(), Some(Ok(0.37)));
+    assert_eq!(gpu.busy_source(), Some(BusySource::Device));
     assert_eq!(gpu.vram().unwrap().unwrap().total, 25_757_220_864);
     assert_eq!(gpu.power(), Some(Ok(61.25)));
     assert_eq!(gpu.power_limit(), Some(Ok(450.0)));

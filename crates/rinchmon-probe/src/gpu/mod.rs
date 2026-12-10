@@ -8,16 +8,20 @@
 //!   sensors, clocks, power and power limit from its hwmon chip.
 //! - **i915 and xe** (Intel): the actual frequency from the driver's sysfs
 //!   files, power from the hwmon chip's energy counter, and the power limit
-//!   and any sensors from the same chip ([`readings`]).
+//!   and any sensors from the same chip ([`readings`]). How busy they are
+//!   from their DRM clients' engine time ([`clients`]).
 //! - **nvidia** (NVIDIA's proprietary driver and its open kernel modules):
 //!   everything through NVML, opened at run time only if installed
 //!   ([`nvml`]).
-//! - **nouveau** and any other driver: whatever its hwmon chip reports.
+//! - **nouveau** and any other driver: whatever its hwmon chip reports, and
+//!   how busy it is from its DRM clients when the driver reports their
+//!   engine time (the drivers of ARM GPUs do).
 //!
 //! The name comes from the card or the system's PCI ID database. The types
 //! are not tied to any driver: a card whose driver reports none of them is
 //! still listed, with its driver's name, and each value it lacks is `None`.
 
+mod clients;
 mod name;
 mod nvml;
 mod readings;
@@ -30,6 +34,7 @@ use crate::hwmon::HwmonInputs;
 use crate::sensors::{Sensor, SensorKind};
 use crate::source::Source;
 use crate::sysfs;
+use clients::Clients;
 use name::PciIds;
 pub use name::{GpuName, NameSource};
 use nvml::{LibraryCard, LibraryState, Opener};
@@ -50,6 +55,18 @@ fn uevent_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
         let (name, value) = line.split_once('=')?;
         (name == key).then_some(value)
     })
+}
+
+/// Where a GPU's [`busy`](Gpu::busy) share comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BusySource {
+    /// The driver measures the whole GPU (amdgpu's `gpu_busy_percent`,
+    /// NVML).
+    Device,
+    /// The engine time of the GPU's DRM clients this user can see: its own
+    /// processes' (everyone's when run as root). Work by other users'
+    /// processes is not counted, so it is a lower bound.
+    Clients,
 }
 
 /// What a card's `device/uevent` says of it.
@@ -80,6 +97,10 @@ pub struct Gpu {
     /// For a card read through a vendor's library (NVML), the card to the
     /// library, and why the library gave nothing at the last sample.
     library: Option<(LibraryCard, Option<Unavailable>)>,
+    /// The card's DRM device nodes (`card0`, `renderD128`), by which its
+    /// clients' descriptors are told apart from other cards'.
+    nodes: Vec<String>,
+    busy_source: Option<BusySource>,
     paths: GpuPaths,
 }
 
@@ -178,11 +199,20 @@ impl Gpu {
         self.suspended
     }
 
-    /// The share of the last moment the GPU was busy, from 0 to 1, as the
-    /// driver measures it.
+    /// The share of the last moment the GPU was busy, from 0 to 1: as the
+    /// driver measures it, or else from its DRM clients' engine time over
+    /// the time since the last sample (see [`busy_source`](Self::busy_source)).
+    /// From clients it is `None` on the first sample, and until one of the
+    /// card's clients has reported its engine time.
     #[must_use]
     pub fn busy(&self) -> Option<Result<f32, Unavailable>> {
         self.readings.busy
+    }
+
+    /// Where [`busy`](Self::busy) came from, when it has a value.
+    #[must_use]
+    pub fn busy_source(&self) -> Option<BusySource> {
+        self.busy_source
     }
 
     /// Its own memory (VRAM). An integrated GPU has a small carve-out of
@@ -329,6 +359,16 @@ impl Gpu {
             Err(error) => (None, HwmonInputs::empty(Err(Unavailable::from(&error)))),
         };
         let chip_dir = hwmon_chip.as_ref().map(|chip| hwmon_dir.join(chip));
+        // The device's `drm/` lists every node of it: the card and its
+        // render node.
+        let mut nodes: Vec<String> = sysfs::list_dir(&device.join("drm"))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|node| is_card(node) || node.starts_with("renderD"))
+            .collect();
+        if !nodes.contains(&card) {
+            nodes.push(card.clone());
+        }
         let library = match &identity {
             Ok(Identity {
                 driver: Some(driver),
@@ -350,6 +390,8 @@ impl Gpu {
             hwmon_chip,
             hwmon,
             library,
+            nodes,
+            busy_source: None,
         }
     }
 
@@ -379,7 +421,14 @@ impl Gpu {
                 read.unwrap_or_else(Readings::all)
             }
         };
+        self.busy_source = matches!(self.readings.busy, Some(Ok(_))).then_some(BusySource::Device);
         self.hwmon.sample_awake(self.suspended, buf);
+    }
+
+    /// Whether its busy share is to be taken from its clients: it is awake,
+    /// and its driver gave none of its own.
+    fn wants_clients(&self) -> bool {
+        self.suspended == Ok(false) && self.readings.busy.is_none() && self.library.is_none()
     }
 }
 
@@ -409,6 +458,11 @@ pub struct GpuReader {
     /// How NVML is opened: not at all for a source other than the live
     /// system, since it reads the hardware rather than the source's files.
     open: Opener,
+    /// The cards' DRM clients, for the busy share of a card whose driver
+    /// gives none.
+    clients: Clients,
+    /// Which cards' clients to read in this sample.
+    wanted: Vec<bool>,
 }
 
 /// The opener for a source that is not the live system: there is no
@@ -444,6 +498,8 @@ impl GpuReader {
             scanned: false,
             library: LibraryState::default(),
             open,
+            clients: Clients::new(source),
+            wanted: Vec::new(),
         }
     }
 
@@ -466,6 +522,7 @@ impl GpuReader {
                 self.gpus.push(Gpu::discover(name, &card_dir, &mut pci_ids));
             }
         }
+        self.clients.reset(self.gpus.len());
         self.scanned = true;
         Ok(())
     }
@@ -483,8 +540,21 @@ impl GpuReader {
         if !self.scanned {
             self.rescan()?;
         }
+        self.wanted.clear();
         for gpu in &mut self.gpus {
             gpu.sample(at, &mut self.library, self.open, &mut self.buf);
+            self.wanted.push(gpu.wants_clients());
+        }
+        let gpus = &self.gpus;
+        self.clients.sample(at, &self.wanted, |node| {
+            gpus.iter()
+                .position(|gpu| gpu.nodes.iter().any(|n| n == node))
+        });
+        for (index, gpu) in self.gpus.iter_mut().enumerate() {
+            if self.wanted[index] {
+                gpu.readings.busy = self.clients.busy(index).map(Ok);
+                gpu.busy_source = gpu.readings.busy.is_some().then_some(BusySource::Clients);
+            }
         }
         Ok(&self.gpus)
     }

@@ -58,6 +58,7 @@ fn reads_a_real_discrete_gpu() {
     assert_eq!(gpu.hwmon_chip(), Some("hwmon6"));
     assert_eq!(gpu.is_suspended(), Ok(false));
     assert!((busy(gpu) - 0.04).abs() < 1e-6);
+    assert_eq!(gpu.busy_source(), Some(BusySource::Device));
     assert_eq!(
         gpu.vram(),
         Some(Ok(MemoryUse {
