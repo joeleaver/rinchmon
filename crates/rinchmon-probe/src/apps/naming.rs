@@ -316,7 +316,8 @@ fn work_queue_tag(queue: &str) -> &'static str {
 /// `app[-<launcher>]-<id>[@<random>].service`, where a `-` in the id is
 /// escaped as `\x2d` and the launcher has none (`app-gnome-org.gnome.Nautilus-2345.scope`,
 /// `app-flatpak-org.mozilla.firefox-12.scope`). `None` for a unit that
-/// does not follow it.
+/// does not follow it. A launcher that leaves a `-` in the id unescaped
+/// breaks the naming, and the id is read as what follows that `-`.
 #[must_use]
 pub fn desktop_id(unit: &str) -> Option<(String, bool)> {
     let rest = unit.strip_prefix("app-")?;

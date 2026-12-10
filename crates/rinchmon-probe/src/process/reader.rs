@@ -10,7 +10,7 @@ use super::Process;
 use super::listing::Lister;
 use super::load::Waits;
 use super::parse::{parse_cgroup, parse_schedstat, parse_smaps_rollup, parse_stat, parse_status};
-use super::project::{RepoRoot, project_of};
+use super::project::{RepoRoot, find_repo, project_of};
 use crate::error::{ProbeError, Unavailable};
 use crate::source::Source;
 
@@ -338,7 +338,7 @@ impl Files {
                 .cwd
                 .push_str(&String::from_utf8_lossy(&process.cwd_raw));
             process.project =
-                find_repo(source, process.pid, &process.cwd).and_then(|(root, git_file)| {
+                find_repo(source, process.pid, &process.cwd_raw).and_then(|(root, git_file)| {
                     project_of(Some(RepoRoot {
                         root: &root,
                         git_file: git_file.as_deref(),
@@ -410,48 +410,14 @@ impl Files {
             }
         }
         // A kernel built without scheduler statistics has no `schedstat`:
-        // the waits are unknown, not zero.
+        // the waits are unknown, not zero. Delay accounting needs those
+        // statistics too, so no I/O figure is lost.
         if read_any {
             Ok(waits)
         } else {
             Err(Unavailable::Unreadable(ErrorKind::NotFound))
         }
     }
-}
-
-/// The git repository the folder `cwd` of process `pid` is in: the
-/// nearest folder at or above it that holds `.git`, and what that `.git`
-/// holds when it is a file. Looked up only when a working folder changes,
-/// so it may allocate.
-///
-/// The folder is looked up through the process's own root
-/// (`/proc/<pid>/root`), so a process in a container is looked up in its
-/// container. A folder that has been deleted (the kernel adds
-/// ` (deleted)` to the link) is in no repository.
-fn find_repo(source: &Source, pid: u32, cwd: &str) -> Option<(String, Option<String>)> {
-    if cwd.ends_with(" (deleted)") {
-        return None;
-    }
-    let root = source.proc_path(format!("{pid}/root"));
-    let mut folder = Some(Path::new(cwd));
-    while let Some(dir) = folder {
-        let relative = dir.strip_prefix("/").unwrap_or(dir);
-        let git = root.join(relative).join(".git");
-        match std::fs::symlink_metadata(&git) {
-            Ok(meta) if meta.is_dir() => return Some((dir.to_string_lossy().into_owned(), None)),
-            Ok(meta) if meta.is_file() => {
-                let text = std::fs::read_to_string(&git).ok()?;
-                return Some((dir.to_string_lossy().into_owned(), Some(text)));
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            // A folder that cannot be searched hides whether it is a
-            // repository: no project, rather than a wrong one above it.
-            Err(_) => return None,
-        }
-        folder = dir.parent();
-    }
-    None
 }
 
 #[cfg(test)]

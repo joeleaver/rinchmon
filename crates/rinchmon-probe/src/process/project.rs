@@ -1,6 +1,13 @@
 //! The project a working folder belongs to, named the way people think of
 //! it: the repository, and the worktree when it is not the main one.
 
+use std::ffi::OsStr;
+use std::io::ErrorKind;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+
+use crate::source::Source;
+
 /// The git repository a folder is in, as the reader found it walking up
 /// from the folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +70,52 @@ fn last_component(path: &str) -> Option<&str> {
     let path = path.trim_end_matches('/');
     let name = path.rsplit('/').next()?;
     (!name.is_empty()).then_some(name)
+}
+
+/// The git repository the working folder `cwd` of process `pid` is in, as
+/// the kernel wrote the folder (any bytes): the nearest folder at or above
+/// it that holds `.git`, named as the kernel names it, and what that `.git`
+/// holds when it is a file. Looked up only when a working folder changes,
+/// so it may allocate.
+///
+/// The folder is looked up through the process's own root
+/// (`/proc/<pid>/root`), so a process in a container is looked up in its
+/// container. The kernel writes the folder as seen from the reader's root:
+/// for a process in another mount namespace that is a path inside its
+/// root, and for one chrooted below the reader's root it is a path here
+/// that starts with that root's, which is taken off. A folder that has
+/// been deleted (the kernel adds ` (deleted)` to the link) is in no
+/// repository.
+pub(super) fn find_repo(source: &Source, pid: u32, cwd: &[u8]) -> Option<(String, Option<String>)> {
+    if cwd.ends_with(b" (deleted)") {
+        return None;
+    }
+    let root = source.proc_path(format!("{pid}/root"));
+    let root_text = std::fs::read_link(&root).ok()?;
+    let chrooted = root_text != Path::new("/");
+    let inside = match cwd.strip_prefix(root_text.as_os_str().as_bytes()) {
+        Some([]) if chrooted => b"/".as_slice(),
+        Some(rest) if chrooted && rest.starts_with(b"/") => rest,
+        _ => cwd,
+    };
+    let named = Path::new(OsStr::from_bytes(cwd)).ancestors();
+    for (dir, name) in Path::new(OsStr::from_bytes(inside)).ancestors().zip(named) {
+        let relative = dir.strip_prefix("/").unwrap_or(dir);
+        let git = root.join(relative).join(".git");
+        match std::fs::symlink_metadata(&git) {
+            Ok(meta) if meta.is_dir() => return Some((name.to_string_lossy().into_owned(), None)),
+            Ok(meta) if meta.is_file() => {
+                let text = std::fs::read_to_string(&git).ok()?;
+                return Some((name.to_string_lossy().into_owned(), Some(text)));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            // A folder that cannot be searched hides whether it is a
+            // repository: no project, rather than a wrong one above it.
+            Err(_) => return None,
+        }
+    }
+    None
 }
 
 #[cfg(test)]

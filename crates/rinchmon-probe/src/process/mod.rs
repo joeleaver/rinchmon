@@ -116,6 +116,7 @@ impl Process {
         self.cwd_read = UNREAD;
         self.project = None;
         self.cgroup.clear();
+        self.cgroup_hierarchy = CgroupHierarchy::Unified;
         self.cgroup_read = UNREAD;
         self.memory = None;
         self.load = ProcessLoad::default();

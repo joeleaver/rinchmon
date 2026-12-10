@@ -116,3 +116,79 @@ fn a_folder_is_looked_up_in_the_process_own_root() {
     let processes = reader.sample(Instant::now(), &REFRESH).expect("lists");
     assert_eq!(processes[0].project(), None, "not the host's repository");
 }
+
+#[test]
+fn a_repository_whose_folder_is_not_utf8_is_found() {
+    let (dir, source) = scratch();
+    write(&dir, "repo/x/.git/HEAD", "ref: refs/heads/main\n");
+    std::fs::rename(
+        dir.path().join("repo/x"),
+        dir.path().join(OsStr::from_bytes(b"repo/\xff")),
+    )
+    .expect("renamed");
+    fake_process(
+        &dir,
+        &FakeProcess {
+            pid: 84,
+            cwd: Some("/repo"),
+            ..FakeProcess::default()
+        },
+    );
+    relink_cwd(&dir, 84, b"/repo/\xff");
+    let mut reader = ProcessReader::new(&source);
+    let processes = reader.sample(Instant::now(), &REFRESH).expect("lists");
+    assert_eq!(
+        processes[0].project().map(|p| p.name.as_str()),
+        Some("\u{fffd}"),
+        "the folder itself, not the one above"
+    );
+}
+
+#[test]
+fn a_chrooted_folder_is_looked_up_below_its_root() {
+    let (dir, source) = scratch();
+    write(
+        &dir,
+        "srv/jail/src/tool/.git/HEAD",
+        "ref: refs/heads/main\n",
+    );
+    let jail = dir.path().join("srv/jail");
+    let cwd = jail.join("src/tool");
+    fake_process(
+        &dir,
+        &FakeProcess {
+            pid: 85,
+            cwd: Some(cwd.to_str().expect("a UTF-8 scratch path")),
+            ..FakeProcess::default()
+        },
+    );
+    // Chrooted at `/srv/jail`: the kernel writes its folder as a path
+    // here, which starts with its root's.
+    let root = dir.path().join("proc/85/root");
+    std::fs::remove_file(&root).expect("removed");
+    std::os::unix::fs::symlink(&jail, root).expect("linked");
+    let mut reader = ProcessReader::new(&source);
+    let processes = reader.sample(Instant::now(), &REFRESH).expect("lists");
+    assert_eq!(
+        processes[0].project().map(|p| p.name.as_str()),
+        Some("tool")
+    );
+}
+
+#[test]
+fn a_sample_that_fails_has_seen_nothing_end() {
+    let (dir, source) = scratch();
+    fake_process(&dir, &FakeProcess::default());
+    let mut reader = ProcessReader::new(&source);
+    reader
+        .sample(Instant::now(), &Reads::default())
+        .expect("lists");
+    std::fs::remove_dir_all(dir.path().join("proc/100")).expect("removed");
+    reader
+        .sample(Instant::now(), &Reads::default())
+        .expect("lists");
+    assert_eq!(reader.ended(), [(100, 1_000)]);
+    std::fs::remove_dir_all(dir.path().join("proc")).expect("removed");
+    assert!(reader.sample(Instant::now(), &Reads::default()).is_err());
+    assert_eq!(reader.ended(), [], "not the sample before's");
+}

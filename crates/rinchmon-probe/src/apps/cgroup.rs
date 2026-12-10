@@ -137,7 +137,8 @@ impl Default for CgroupStats {
 /// first mount of type `cgroup2`, its mount point unescaped (`\040` is a
 /// space). Systems differ: `/sys/fs/cgroup` when it is the only hierarchy,
 /// `/sys/fs/cgroup/unified` on a "hybrid" system, none with cgroup v1
-/// alone.
+/// alone. It is read when the tracker is made: a hierarchy mounted later
+/// is not seen.
 #[must_use]
 pub fn cgroup2_mount(mounts: &str) -> Option<String> {
     mounts.lines().find_map(|line| {
@@ -155,6 +156,7 @@ fn unescape_mount(text: &str) -> String {
         out.push_str(&rest[..at]);
         let code = rest
             .get(at + 1..at + 4)
+            .filter(|octal| octal.bytes().all(|b| matches!(b, b'0'..=b'7')))
             .and_then(|octal| u8::from_str_radix(octal, 8).ok())
             .filter(u8::is_ascii);
         if let Some(code) = code {
@@ -297,6 +299,7 @@ mod tests {
         let escaped = "none /mnt/cg\\040two cgroup2 rw 0 0\n";
         assert_eq!(cgroup2_mount(escaped).as_deref(), Some("/mnt/cg two"));
         assert_eq!(unescape_mount("a\\9b"), "a\\9b", "not an escape");
+        assert_eq!(unescape_mount("a\\+12"), "a\\+12", "a sign is not a digit");
     }
 
     #[test]
