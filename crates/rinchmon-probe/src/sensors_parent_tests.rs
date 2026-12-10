@@ -238,10 +238,11 @@ fn a_disk_whose_hidden_cannot_be_read_is_left_out() {
 
 #[test]
 fn a_subsystem_that_cannot_be_probed_is_passed_over() {
-    // `nvme-subsys9` is a file, so whether it lists the controller cannot
-    // be read; another subsystem does list it.
+    // `nvme-broken` is a file, so whether it lists the controller cannot
+    // be read. It is listed (and probed) before the subsystems, one of which
+    // does list it.
     let mut subsystems = TWO_SUBSYSTEMS.to_vec();
-    subsystems.push(("nvme-subsys9", "\n"));
+    subsystems.push(("nvme-broken", "\n"));
     let (_root, mut reader) = nvme_tree(&[], &subsystems);
     assert_eq!(
         reader.sample().unwrap()[0].disks(),
