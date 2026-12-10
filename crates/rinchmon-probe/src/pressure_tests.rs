@@ -79,8 +79,13 @@ fn each_resource_fails_on_its_own() {
     write(&dir, "proc/pressure/cpu", BOTH);
     write(&dir, "proc/pressure/io", "some avg10=0.00\n");
     let pressure = *PressureReader::new(&source).sample();
-    assert_eq!(pressure.cpu, parse(BOTH).map_err(|e| Unavailable::from(&e)));
-    assert!(pressure.cpu.is_ok());
+    assert_eq!(
+        pressure.cpu,
+        Ok(ResourcePressure {
+            some: stall(1.50, 0.25, 100.0, 1_500_000),
+            full: Some(stall(0.0, 0.0, 0.0, 0)),
+        })
+    );
     assert_eq!(
         pressure.memory,
         Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound))

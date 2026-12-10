@@ -91,7 +91,14 @@ fn each_device_fails_on_its_own() {
     assert_eq!(
         devices[2].stats,
         Err(Unavailable::Unreadable(ErrorKind::NotFound)),
-        "a device without mm_stat is kept, not rescanned away"
+        "a device without mm_stat is kept"
+    );
+
+    write(&dir, "sys/block/zram3/mm_stat", "4 5 6\n");
+    assert_eq!(
+        reader.sample().unwrap().len(),
+        3,
+        "a device without mm_stat does not make every sample rescan"
     );
 }
 

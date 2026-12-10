@@ -92,15 +92,20 @@ fn every_reader_on_the_fixture() -> impl FnMut() {
     }
 }
 
-/// Samples readers whose every item fails: with no such root, every
-/// pressure file is missing, and so is `/sys/block`.
+/// Samples readers whose every item fails: a root with no pressure files,
+/// and a zram device without `mm_stat` (as on kernels before 4.1).
 #[cfg(test)]
 fn items_that_keep_failing() -> impl FnMut() {
-    let source = Source::at("/nonexistent/rinchmon-probe-root");
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root.path().join("sys/block/zram0")).unwrap();
+    let source = Source::at(root.path());
     let mut pressure = pressure::PressureReader::new(&source);
     let mut zram = zram::ZramReader::new(&source);
     move || {
+        let _root = &root;
         assert!(pressure.sample().memory.is_err());
-        assert_eq!(zram.sample().unwrap().len(), 0);
+        let devices = zram.sample().unwrap();
+        assert_eq!(devices.len(), 1);
+        assert!(devices[0].stats.is_err());
     }
 }
