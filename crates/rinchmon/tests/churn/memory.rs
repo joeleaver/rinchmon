@@ -57,7 +57,9 @@ impl Mover for Memory {
                 return Ok(false);
             };
             let wander = base / 10;
-            let value = (base - wander + random.below(2 * wander + 1)).min(self.total);
+            let value = (base - wander)
+                .saturating_add(random.below(2 * wander + 1))
+                .min(self.total);
             write!(out, "{name}: {value} kB")?;
             Ok(true)
         })

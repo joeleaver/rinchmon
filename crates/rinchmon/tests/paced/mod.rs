@@ -3,10 +3,9 @@
 //! frame that shows it.
 //!
 //! A round is [`Paced::step`], then [`Paced::show`], then [`Paced::look`]
-//! to check the window kept up. The sampler runs on
-//! its own thread, and each round pauses one sampling interval before
-//! letting the window catch up, so a round is usually one sample and one
-//! frame. Nothing measured depends on that: a round that sees no sample or
+//! to check the window kept up. The sampler runs on its own thread, and
+//! each round pauses one sampling interval before letting the window catch
+//! up, so a round is usually one sample and one frame. Nothing measured depends on that: a round that sees no sample or
 //! two is still the steady loop, and the tests count heap bytes, never wall
 //! time.
 
