@@ -2,13 +2,22 @@
 //! changes what a row shows, and a re-sort moves it, without making a new
 //! node for it.
 
+#[expect(
+    dead_code,
+    reason = "this test samples slower than `mount`'s quick pace, so the helpers built on it go unused here"
+)]
 mod support;
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use rinchmon_probe::sampler::Config;
 
 use rinch::testing::TestApp;
-use support::{DESKTOP, attributes, copy_tree, has_rates, mount, texts, wait_for};
+use support::{DESKTOP, attributes, copy_tree, has_rates, mount_with, texts, wait_for};
 
 /// Load's rows' names.
 const LOAD_LABELS: &str = "[data-area=load] .rinchmon-apptree-label";
@@ -60,7 +69,13 @@ fn run(machine: &Path, pid: u32, ticks: u64) -> std::io::Result<()> {
 fn a_row_keeps_its_node_through_samples_and_re_sorts() {
     let machine = tempfile::tempdir().expect("a machine");
     copy_tree(Path::new(DESKTOP), machine.path()).expect("the desktop");
-    let mut app = mount(&machine.path().to_string_lossy());
+    // Slow enough samples that each sees Konsole's time go up many times
+    // below, however the test's threads are scheduled.
+    let config = Config {
+        interval: Duration::from_millis(100),
+        sensors_interval: Duration::from_millis(100),
+    };
+    let mut app = mount_with(&machine.path().to_string_lossy(), config);
     wait_for(&mut app, "rates", has_rates);
     wait_for(&mut app, "Konsole's row", |app| {
         place(app, "Konsole").is_some()
@@ -69,13 +84,23 @@ fn a_row_keeps_its_node_through_samples_and_re_sorts() {
     let konsole = place(&app, "Konsole").expect("Konsole's row");
     assert!(konsole > 0, "Konsole, idle, is not first");
 
-    // Many samples later, and Konsole busier than anything: it rises to
-    // the top at the next re-sort.
-    let busy = machine.path().to_owned();
+    // Konsole busier than anything on every sample from now on: it rises
+    // to the top at the next re-sort.
+    let stop = Arc::new(AtomicBool::new(false));
+    let busy = {
+        let (machine, stop) = (machine.path().to_owned(), Arc::clone(&stop));
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                run(&machine, KONSOLE, 1_000).expect("Konsole ran");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        })
+    };
     wait_for(&mut app, "Konsole at the top", |app| {
-        run(&busy, KONSOLE, 1_000).expect("Konsole ran");
         place(app, "Konsole") == Some(0)
     });
+    stop.store(true, Ordering::Relaxed);
+    busy.join().expect("Konsole's thread");
 
     // It is an app's row still, at the tree's top level.
     let depths = attributes(
