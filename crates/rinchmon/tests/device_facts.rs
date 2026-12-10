@@ -119,6 +119,12 @@ fn gpus_are_named_and_a_power_meter_shows_only_against_a_known_limit() {
     let values = texts(&app, "[data-area=gpu] .rinchmon-meter-value");
     assert!(values[3].ends_with(" of 317.0 W"), "{values:?}");
     assert!(!values[1].contains(" of "), "{values:?}");
+    // Power has no level, however near its cap: a GPU at its cap is working
+    // as meant.
+    assert_eq!(
+        attributes(&app, "[data-area=gpu] .rinchmon-gpu-power", "data-level"),
+        [None, None]
+    );
     // The GPU and VRAM dials name the GPUs they stand for.
     let named = "card0: Granite Ridge [Radeon Graphics]\n\
                  card1: Navi 48 [Radeon RX 9070/9070 XT/9070 GRE]";

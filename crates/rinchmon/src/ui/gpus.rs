@@ -91,7 +91,9 @@ fn card(data: Data, gpu: &Head) -> NodeHandle {
                             div { class: "rinchmon-meter-fill", style: {move || Segment(vram_share.get(), Colour::Gpu.css())} }
                         }
                     }
-                    div { class: "rinchmon-meter rinchmon-gpu-power", "data-level": {move || level(power_share.get())},
+                    // Power has no level: a GPU at its power cap is working
+                    // as meant, not in trouble.
+                    div { class: "rinchmon-meter rinchmon-gpu-power",
                         div { class: "rinchmon-meter-head",
                             span { class: "rinchmon-meter-label", "Power" }
                             span { class: "rinchmon-meter-value", title: {move || Why(power_why.get())},
