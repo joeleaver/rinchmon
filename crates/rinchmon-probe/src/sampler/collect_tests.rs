@@ -31,6 +31,13 @@ fn the_first_sample_reads_everything_but_has_no_rates() {
 
     assert_eq!(sample.gpus.unwrap().len(), 2);
     assert_eq!(sample.sensors.unwrap().unwrap().len(), 8);
+
+    assert_eq!(sample.online_cpus, Ok(32));
+    assert_eq!(sample.waiting, Ok(None));
+    assert_eq!(sample.hostname, Ok(Some("desktop")));
+    assert!(sample.uptime.is_ok());
+    let mounts = sample.mounts.unwrap();
+    assert!(mounts.iter().any(|mount| mount.mount_point == "/mnt/data"));
 }
 
 #[test]
@@ -54,6 +61,8 @@ fn the_next_sample_has_rates_against_the_one_before() {
             .iter()
             .all(|(_, usage)| usage == Some(CpuUsage::default()))
     );
+    // Nobody waited for a CPU in between.
+    assert_eq!(sample.waiting, Ok(Some(0.0)));
     let paging = sample.paging.unwrap().rates.unwrap();
     assert!(paging.minor_faults.abs() < f64::EPSILON);
     assert_eq!(paging.oom_kills, Some(0));
@@ -161,6 +170,21 @@ fn a_collector_that_fails_is_unavailable_and_leaves_the_others() {
     assert_eq!(sample.swaps.map(|_| ()), missing);
     assert_eq!(sample.disks.map(|_| ()), missing);
     assert_eq!(sample.interfaces.map(|_| ()), missing);
+    assert_eq!(
+        sample.online_cpus,
+        Err(Unavailable::Unreadable(ErrorKind::NotFound))
+    );
+    assert_eq!(
+        sample.waiting,
+        Err(Unavailable::NotProvided),
+        "no /proc/schedstat: this kernel has none"
+    );
+    assert_eq!(
+        sample.hostname,
+        Err(Unavailable::Unreadable(ErrorKind::NotFound))
+    );
+    assert_eq!(sample.uptime.map(|_| ()), missing);
+    assert_eq!(sample.mounts.map(|_| ()), missing);
     // No class directory is no devices, not a failure.
     assert_eq!(sample.zram.unwrap().len(), 0);
     assert_eq!(sample.gpus.unwrap().len(), 0);
@@ -187,4 +211,72 @@ fn after_a_failure_the_next_reading_has_no_rate() {
     let cpu = sample.cpu.unwrap();
     assert_eq!(cpu.usage, None);
     assert!(cpu.cores.iter().all(|(_, usage)| usage.is_none()));
+}
+
+/// `/proc/schedstat` of a 2-CPU machine whose CPUs have waited `waited`
+/// nanoseconds on their run queues.
+fn schedstat(dir: &tempfile::TempDir, waited: [u64; 2]) {
+    let [a, b] = waited;
+    write(
+        dir,
+        "proc/schedstat",
+        &format!("version 15\ntimestamp 1\ncpu0 0 0 0 0 0 0 0 {a} 0\ncpu1 0 0 0 0 0 0 0 {b} 0\n"),
+    );
+}
+
+#[test]
+fn waiting_is_the_run_queue_wait_over_the_time_between_samples() {
+    let (dir, source) = scratch();
+    schedstat(&dir, [0, 0]);
+    let mut collectors = Collectors::new(&source);
+    let start = Instant::now();
+    assert_eq!(collectors.take(start, false).waiting, Ok(None));
+
+    // In half a second the two CPUs' queues held 0.5 s and 0.25 s of
+    // waiting threads: 1.5 threads waiting, on average.
+    schedstat(&dir, [500_000_000, 250_000_000]);
+    let sample = collectors.take(start + Duration::from_millis(500), false);
+    let waiting = sample.waiting.unwrap().unwrap();
+    assert!((waiting - 1.5).abs() < 1e-6, "{waiting}");
+
+    // A reading that fails leaves the next with nothing to compare to.
+    write(&dir, "proc/schedstat", "version 15\ncpu0 0 0\n");
+    assert_eq!(
+        collectors
+            .take(start + Duration::from_secs(1), false)
+            .waiting,
+        Err(Unavailable::Malformed { line: 2 })
+    );
+    schedstat(&dir, [600_000_000, 300_000_000]);
+    let later = collectors.take(start + Duration::from_secs(2), false);
+    assert_eq!(later.waiting, Ok(None));
+}
+
+#[test]
+fn waiting_a_kernel_never_provides_is_said_to_be_permanent() {
+    let (dir, source) = scratch();
+    let mut collectors = Collectors::new(&source);
+    let start = Instant::now();
+    // No file: a kernel built without CONFIG_SCHEDSTATS.
+    let missing = collectors.take(start, false).waiting;
+    assert_eq!(missing, Err(Unavailable::NotProvided));
+    // A format version whose fields are not known, or no version at all.
+    for text in [
+        "version 99\ncpu0 0 0 0 0 0 0 0 0 0\n",
+        "cpu0 0 0 0 0 0 0 0 0 0\n",
+        "",
+    ] {
+        write(&dir, "proc/schedstat", text);
+        let waiting = collectors.take(start, false).waiting;
+        assert_eq!(waiting, Err(Unavailable::NotProvided), "{text:?}");
+        assert!(waiting.unwrap_err().is_permanent());
+    }
+    // A malformed CPU line in a known version may pass.
+    write(
+        &dir,
+        "proc/schedstat",
+        "version 16\ncpu0 0 x 0 0 0 0 0 0 0\n",
+    );
+    let waiting = collectors.take(start, false).waiting.unwrap_err();
+    assert!(!waiting.is_permanent(), "{waiting:?}");
 }

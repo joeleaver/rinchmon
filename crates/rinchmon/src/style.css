@@ -69,6 +69,12 @@
 .rinchmon .rinchmon-panel{min-height:0;overflow:hidden}
 .rinchmon :is([data-area=load],[data-area=mem]) .rinchmon-panel-body{min-height:0}
 .rinchmon .rinchmon-apptree{flex:1 1 150px;height:150px;min-height:150px;overflow-y:auto}
+/* The mounts take what room the Disks card has left and scroll past it, so a
+   machine with many keeps its disks' row in view. rinch's scrollbar overlays
+   the content (6px and a 2px margin): the gutter keeps it off the values */
+.rinchmon [data-area=disk] .rinchmon-panel-body{min-height:0}
+.rinchmon [data-area=disk] .rinchmon-meters{flex:0 1 auto;min-height:0;overflow-y:auto;padding-right:10px}
+.rinchmon [data-area=disk] .rinchmon-facts{flex-shrink:0}
 .rinchmon-panel-head{display:flex;align-items:baseline;gap:var(--rinch-spacing-sm)}
 .rinchmon-panel-title{margin:0;font-size:var(--rinchmon-title-size);font-weight:var(--rinchmon-weight-strong);
   color:var(--rinchmon-color-title)}

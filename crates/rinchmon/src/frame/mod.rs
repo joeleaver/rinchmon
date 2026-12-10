@@ -12,6 +12,7 @@
 mod device;
 mod fill;
 mod items;
+mod system;
 #[cfg(test)]
 mod tests;
 mod totals;
@@ -22,6 +23,7 @@ use rinchmon_probe::sampler::Sample;
 pub use device::{DRIVERS, Device};
 pub use fill::bytes;
 pub use items::{Head, Item, Items, Labelled, Reading, fill_vec, set, set_joined, set_str};
+pub use system::{HostNow, LoadNow, MountValues};
 pub use totals::MemorySplit;
 
 /// The CPUs at one sample.
@@ -210,6 +212,14 @@ pub struct Frame {
     /// Whether this sample read the sensor chips: they have a slower
     /// cadence of their own, and `chips` is from the last read.
     pub chips_read: bool,
+    /// How many CPUs are online: the threads the machine can run at once.
+    pub online: Result<u32, Option<Unavailable>>,
+    /// Threads waiting for a CPU, on average since the sample before.
+    pub waiting: Reading,
+    /// The host's name and uptime.
+    pub host: HostNow,
+    /// The mounted filesystems, one per device, by mount point.
+    pub mounts: Items<MountValues>,
 }
 
 impl Clone for Frame {
@@ -232,6 +242,10 @@ impl Clone for Frame {
         self.gpus.clone_from(&source.gpus);
         self.chips.clone_from(&source.chips);
         self.chips_read = source.chips_read;
+        self.online = source.online;
+        self.waiting = source.waiting;
+        self.host.clone_from(&source.host);
+        self.mounts.clone_from(&source.mounts);
     }
 }
 
@@ -248,6 +262,10 @@ impl Default for Frame {
             gpus: Items::default(),
             chips: Items::default(),
             chips_read: false,
+            online: Err(None),
+            waiting: Err(None),
+            host: HostNow::default(),
+            mounts: Items::default(),
         }
     }
 }
@@ -263,6 +281,10 @@ impl Frame {
         fill::disks(&mut self.disks, sample);
         fill::interfaces(&mut self.interfaces, sample);
         fill::gpus(&mut self.gpus, sample.gpus);
+        self.online = system::online(sample);
+        self.waiting = system::waiting(sample);
+        system::host(&mut self.host, sample);
+        system::mounts(&mut self.mounts, sample);
         self.chips_read = sample.sensors.is_some();
         if let Some(chips) = sample.sensors {
             fill::chips(&mut self.chips, chips, sample.gpus);

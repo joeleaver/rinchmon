@@ -19,8 +19,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use rinchmon::frame::{Frame, bytes};
 use rinchmon::graph::{
-    Colour, Graphed, PlotKind, PlotSeries, PlotSpec, Unit, line_peak, spark_peak, stacked_peak,
-    stride, write_line_path, write_readout, write_spark_half, write_stacked_area_path,
+    Colour, Graphed, PlotKind, PlotSeries, PlotSpec, Unit, line_peak, spark_peak, stride,
+    write_line_path, write_readout, write_spark_half, write_stacked_area_path,
     write_stacked_top_path,
 };
 use rinchmon::history::History;
@@ -79,12 +79,15 @@ impl fmt::Write for Sink {
 /// graphs `readouts` describe.
 fn draw(out: &mut Sink, store: &Store, frame: &Frame, readouts: &[PlotSpec; 2]) -> fmt::Result {
     let step = stride(store.capacity());
-    for series in [store.load.series(), store.memory.series()] {
-        let top = stacked_peak(series);
-        for which in 0..series.len() {
-            write_stacked_area_path(out, series, which, top, step)?;
-            write_stacked_top_path(out, series, which, top, step)?;
-        }
+    for graphed in [Graphed::Load, Graphed::Memory] {
+        graphed.stack(store, |stack| {
+            let top = stack.peak();
+            for which in 0..stack.series.len() {
+                write_stacked_area_path(&mut *out, stack, which, top, step)?;
+                write_stacked_top_path(&mut *out, stack, which, top, step)?;
+            }
+            Ok::<(), fmt::Error>(())
+        })?;
     }
     for series in [
         store.pressure.series(),
@@ -125,7 +128,8 @@ fn draw(out: &mut Sink, store: &Store, frame: &Frame, readouts: &[PlotSpec; 2]) 
     // At the newest sample: the history is short, and further back holds
     // nothing yet.
     let [memory, temperatures] = readouts;
-    write_readout(out, memory, store, 1.0, stacked_peak(store.memory.series()))?;
+    let memory_top = Graphed::Memory.stacked_peak(store);
+    write_readout(out, memory, store, 1.0, memory_top)?;
     write_readout(out, temperatures, store, 1.0, 100.0)?;
     write!(out, "{:?} {:?}", frame.busiest_disk(), frame.fullest_vram())
 }

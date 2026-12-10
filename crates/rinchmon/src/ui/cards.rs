@@ -336,6 +336,7 @@ pub(super) fn disks(data: Data) -> NodeHandle {
             div { class: "rinchmon-panel-body",
                 {plot(__scope, &spec, store, top, Memo::new(|| None))}
                 {legend(__scope, rows)}
+                {super::mounts::meters(__scope, latest)}
                 div { class: "rinchmon-facts",
                     {listed(__scope, latest, |frame| frame.disks.why)}
                     for disk in disks.get() {

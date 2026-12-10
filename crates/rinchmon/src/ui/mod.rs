@@ -23,6 +23,7 @@ mod glance;
 mod gpus;
 mod load;
 mod memory;
+mod mounts;
 mod temps;
 mod text;
 mod zoom;
@@ -144,6 +145,8 @@ pub fn window(
         }]
     });
     let dialog_open = Signal::new(false);
+    // The bar's host facts outlive any one run: each run writes them.
+    let host = create_context(bar::Host::new());
     // The stylesheet's tokens follow `data-scheme`; rinch's own components
     // follow its theme.
     Effect::new(move || {
@@ -158,7 +161,7 @@ pub fn window(
             class: "rinchmon",
             "data-scheme": {move || settings.get().scheme.key()},
             style { {STYLESHEET} }
-            {bar::bar(__scope, dialog_open)}
+            {bar::bar(__scope, dialog_open, host)}
             for run in runs.get() {
                 div { key: run.id, class: "rinchmon-run", Overview { run: run.clone() } }
             }
@@ -216,6 +219,7 @@ pub fn Overview(
     // A ring the window answers late still finds the newest sample, and
     // every sample in the histories.
     let mut reader = Reader::default();
+    let host = use_context::<bar::Host>();
     Effect::new(move || {
         if tick.get() == 0 {
             return;
@@ -228,6 +232,7 @@ pub fn Overview(
                 return;
             };
             latest.update(|latest| latest.clone_from(mailbox.frame()));
+            host.show(&mailbox.frame().host);
             store.update(|store| store.clone_from(mailbox.store()));
         });
     });

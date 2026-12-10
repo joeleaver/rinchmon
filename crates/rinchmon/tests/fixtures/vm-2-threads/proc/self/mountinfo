@@ -1,0 +1,4 @@
+22 27 0:21 / /sys rw,nosuid,nodev,noexec,relatime shared:7 - sysfs sysfs rw
+23 27 0:22 / /proc rw,nosuid,nodev,noexec,relatime shared:13 - proc proc rw
+24 27 0:5 / /dev rw,nosuid,relatime shared:2 - devtmpfs udev rw,size=1004532k,nr_inodes=251133,mode=755
+27 1 252:1 / / rw,relatime shared:1 - ext4 /dev/vda1 rw

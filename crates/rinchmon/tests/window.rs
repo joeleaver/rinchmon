@@ -163,12 +163,19 @@ fn what_is_unavailable_is_a_dash_with_the_reason() {
             texts(&app, &selector).iter().all(|value| value == "–"),
             "{card}"
         );
+        let mut titles = attributes(&app, &selector, "title");
+        if card == "load" {
+            // With no /proc/schedstat, waiting is not provided by this
+            // kernel, rather than unreadable.
+            let waiting = titles.remove(1);
+            let not_provided = format!("Not available: {}", Unavailable::NotProvided);
+            assert_eq!(waiting.as_deref(), Some(not_provided.as_str()));
+        }
         assert!(
-            attributes(&app, &selector, "title")
+            titles
                 .iter()
                 .all(|title| title.as_deref() == Some(reason.as_str())),
-            "{card}: {:?}",
-            attributes(&app, &selector, "title")
+            "{card}: {titles:?}"
         );
     }
     // The disks and interfaces could not be listed: a dash with the reason.
