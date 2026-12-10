@@ -35,16 +35,7 @@ impl Stall {
     /// 0.
     #[must_use]
     pub fn share_since(&self, earlier: &Stall, interval: Duration) -> f32 {
-        if interval.is_zero() {
-            return 0.0;
-        }
-        let stalled = self.total.saturating_sub(earlier.total);
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "a share from 0 to 1 needs no more than f32's precision"
-        )]
-        let share = (stalled.as_secs_f64() / interval.as_secs_f64()).min(1.0) as f32;
-        share
+        crate::rate::share(self.total.saturating_sub(earlier.total), interval)
     }
 }
 

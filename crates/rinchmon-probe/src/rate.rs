@@ -21,14 +21,23 @@ pub(crate) fn per_second(later: u64, earlier: u64, interval: Duration) -> f64 {
 }
 
 /// The share of `interval` that `busy_ms` milliseconds of it cover, from 0
-/// to 1. The kernel's busy time can run slightly ahead of the wall clock the
-/// caller measured, so the share is capped at 1.
+/// to 1, as [`share`] gives it.
 pub(crate) fn share_of(busy_ms: u64, interval: Duration) -> f32 {
+    share(Duration::from_millis(busy_ms), interval)
+}
+
+/// The share of `interval` that `busy` of it covers, from 0 to 1. The
+/// kernel's busy time can run slightly ahead of the wall clock the caller
+/// measured, so the share is capped at 1; with no interval it is zero.
+pub(crate) fn share(busy: Duration, interval: Duration) -> f32 {
+    if interval.is_zero() {
+        return 0.0;
+    }
     #[expect(
         clippy::cast_possible_truncation,
         reason = "a share from 0 to 1 needs no more than f32's precision"
     )]
-    let share = (per_second(busy_ms, 0, interval) / 1000.0).min(1.0) as f32;
+    let share = (busy.as_secs_f64() / interval.as_secs_f64()).min(1.0) as f32;
     share
 }
 
@@ -51,11 +60,14 @@ mod tests {
     fn no_time_is_no_rate() {
         assert!(per_second(10, 0, Duration::ZERO).abs() < f64::EPSILON);
         assert!(share_of(10, Duration::ZERO).abs() < f32::EPSILON);
+        assert!(share(Duration::from_secs(1), Duration::ZERO).abs() < f32::EPSILON);
     }
 
     #[test]
     fn a_share_is_capped_at_one() {
         assert!((share_of(250, Duration::from_millis(500)) - 0.5).abs() < 1e-6);
         assert!((share_of(1_010, Duration::from_secs(1)) - 1.0).abs() < f32::EPSILON);
+        let quarter = share(Duration::from_millis(250), Duration::from_secs(1));
+        assert!((quarter - 0.25).abs() < 1e-6);
     }
 }

@@ -97,7 +97,8 @@ impl ZramReader {
         }
     }
 
-    /// Lists `/sys/block` again for zram devices, in the kernel's numbering.
+    /// Lists `/sys/block` again for zram devices, in natural order (`zram2`
+    /// before `zram10`).
     /// No `/sys/block` at all is read as no devices.
     ///
     /// # Errors
@@ -107,27 +108,10 @@ impl ZramReader {
         self.scanned = true;
         self.paths.clear();
         self.devices.clear();
-        let read_error = |source| ProbeError::Read {
-            path: self.block.clone(),
-            source,
-        };
-        let entries = match std::fs::read_dir(&self.block) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(read_error(error)),
-        };
-        let mut found = Vec::new();
-        for entry in entries {
-            let entry = entry.map_err(read_error)?;
-            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+        for name in crate::sysfs::list_dir(&self.block)? {
+            if !is_zram(&name) {
                 continue;
-            };
-            if let Some(id) = zram_id(&name) {
-                found.push((id, name));
             }
-        }
-        found.sort_unstable();
-        for (_, name) in found {
             self.paths.push(self.block.join(&name).join("mm_stat"));
             self.devices.push(ZramDevice {
                 name,
@@ -175,13 +159,10 @@ fn read_mm_stat(path: &Path, buf: &mut String, into: &mut ZramStats) -> Result<(
     })
 }
 
-/// The number of a block device named `zram<N>`.
-fn zram_id(name: &str) -> Option<u32> {
-    let digits = name.strip_prefix("zram")?;
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse().ok()
+/// Whether a block device's name is `zram<N>`.
+fn is_zram(name: &str) -> bool {
+    name.strip_prefix("zram")
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
 #[cfg(test)]
