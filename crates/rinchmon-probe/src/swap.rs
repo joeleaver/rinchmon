@@ -35,7 +35,8 @@ pub struct SwapDevice {
 /// order.
 ///
 /// Entries already in `into` are reused, keeping their path's storage, so
-/// parsing the same areas again allocates nothing.
+/// parsing the same areas again allocates nothing. When parsing fails,
+/// `into` is left partly updated and should not be used.
 ///
 /// # Errors
 ///

@@ -11,6 +11,9 @@ use crate::source::Source;
 
 /// Paging counters since boot.
 ///
+/// Reading it needs a kernel built with `CONFIG_VM_EVENT_COUNTERS`, as every
+/// distribution's is: without it the event counters are not written at all.
+///
 /// Counts of pages are in the kernel's page size (4 KiB on x86-64), which
 /// `/proc/vmstat` does not state; amounts read from and written to disk are
 /// in bytes.
@@ -39,7 +42,8 @@ pub struct VmStat {
 
 /// Page reclaim since boot, in pages. kswapd reclaims in the background;
 /// direct reclaim is done by a program that is made to wait for memory, so
-/// it is the one that stalls.
+/// it is the one that stalls. Reclaim by khugepaged and proactive reclaim
+/// (`memory.reclaim`), which newer kernels count apart, are not included.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Reclaim {
     /// Pages kswapd looked at (`pgscan_kswapd`).

@@ -70,6 +70,15 @@ fn a_kernel_without_psi_is_not_available() {
 }
 
 #[test]
+fn psi_switched_off_is_told_apart_from_other_failures() {
+    use std::io::{Error, ErrorKind};
+    assert!(means_no_psi(&Error::from(ErrorKind::NotFound)));
+    assert!(means_no_psi(&Error::from(ErrorKind::Unsupported)));
+    assert!(!means_no_psi(&Error::from(ErrorKind::PermissionDenied)));
+    assert!(!means_no_psi(&Error::from(ErrorKind::InvalidData)));
+}
+
+#[test]
 fn a_missing_memory_file_beside_cpu_is_an_error() {
     let (dir, source) = scratch();
     write(&dir, "proc/pressure/cpu", BOTH);

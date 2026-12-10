@@ -78,7 +78,7 @@ pub fn parse_loadavg(text: &str, into: &mut LoadAvg) -> Result<(), ParseError> {
 /// What `/proc/uptime` says at one moment.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Uptime {
-    /// Time since boot, suspend excluded.
+    /// Time since boot, time spent suspended included.
     pub since_boot: Duration,
     /// Time the CPUs have spent idle, added over every CPU, so it can be
     /// many times `since_boot`.

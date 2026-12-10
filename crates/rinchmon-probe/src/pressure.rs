@@ -152,8 +152,9 @@ impl PressureReader {
     /// Reads and parses the three files now.
     ///
     /// Gives `None` when this kernel does not report pressure: it was built
-    /// without PSI, or booted with `psi=0`, and `/proc/pressure/cpu` does not
-    /// exist.
+    /// without PSI, or PSI is switched off (`psi=0`, or built off by default).
+    /// Kernels from 5.13 then have no `/proc/pressure`; older ones keep the
+    /// files but refuse to read them with `EOPNOTSUPP`.
     ///
     /// # Errors
     ///
@@ -164,9 +165,7 @@ impl PressureReader {
     pub fn sample(&mut self) -> Result<Option<&SystemPressure>, ProbeError> {
         let cpu = match self.cpu.sample(parse_pressure) {
             Ok(cpu) => *cpu,
-            Err(ProbeError::Read { source, .. }) if source.kind() == ErrorKind::NotFound => {
-                return Ok(None);
-            }
+            Err(ProbeError::Read { source, .. }) if means_no_psi(&source) => return Ok(None),
             Err(error) => return Err(error),
         };
         self.pressure = SystemPressure {
@@ -176,6 +175,12 @@ impl PressureReader {
         };
         Ok(Some(&self.pressure))
     }
+}
+
+/// Whether reading `/proc/pressure/cpu` failed because the kernel does not
+/// report pressure, rather than for some other reason.
+fn means_no_psi(error: &std::io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::Unsupported)
 }
 
 #[cfg(test)]
