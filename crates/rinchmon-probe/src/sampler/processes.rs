@@ -153,7 +153,7 @@ pub(super) struct ProcessCollector {
     stale: Vec<u32>,
     scratch: Vec<(Staleness, u32, u64)>,
     /// The resident memory the next samples may read through.
-    memory_credit: u64,
+    memory_credit: i64,
     /// Samples taken.
     count: u64,
 }
@@ -186,7 +186,12 @@ impl ProcessCollector {
             &mut self.scratch,
             &mut self.stale,
         );
-        self.memory_of.clone_from(&self.stale);
+        self.memory_of.clear();
+        // Room for the most a sample reads, so that a steady one does not
+        // grow it as more turn stale.
+        self.memory_of
+            .reserve(self.plan.memory.per_sample + self.asked.memory_of.len());
+        self.memory_of.extend_from_slice(&self.stale);
         self.memory_of.extend_from_slice(&self.asked.memory_of);
         // The reader searches both lists by halves.
         self.memory_of.sort_unstable();

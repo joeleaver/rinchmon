@@ -31,7 +31,7 @@ use rinchmon::history::History;
 use rinchmon::mailbox::{Handoff, Reader};
 use rinchmon::store::Store;
 use rinchmon_probe::Source;
-use rinchmon_probe::sampler::{Collectors, ProcessPlan, SharedDemand};
+use rinchmon_probe::sampler::{Collectors, ProcessPlan, Sample, SharedDemand};
 
 /// The system allocator, counting every allocation and reallocation.
 struct Counting;
@@ -206,6 +206,22 @@ fn two(series: &[History<f64>]) -> [&History<f64>; 2] {
     [&series[0], &series[1]]
 }
 
+/// Whether every process in `sample` has had its proportional memory read:
+/// the plan reads it a few at a time, and the apps' figures move until it
+/// has.
+fn memory_read(sample: &Sample<'_>) -> bool {
+    sample
+        .processes
+        .as_ref()
+        .and_then(|processes| processes.as_ref().ok())
+        .is_some_and(|processes| {
+            processes
+                .processes
+                .iter()
+                .all(|process| process.stat().kernel_thread || process.memory().is_some())
+        })
+}
+
 #[test]
 fn a_steady_sample_allocates_nothing_in_the_window() {
     let source = Source::at(
@@ -251,6 +267,7 @@ fn a_steady_sample_allocates_nothing_in_the_window() {
     let mut step = || {
         at += Duration::from_secs(1);
         let sample = collectors.take(at, true);
+        let settled = memory_read(&sample);
         handoff.post(&sample, SystemTime::now(), |_| {});
         let mailbox = reader.take(&handoff).expect("each sample is new");
         latest.clone_from(mailbox.frame());
@@ -270,14 +287,20 @@ fn a_steady_sample_allocates_nothing_in_the_window() {
             trees.draw(&mut out, &store, &latest, &demand, at).is_ok(),
             "a sink takes everything"
         );
+        settled
     };
-    // The first samples grow every buffer, and the second has rates.
-    step();
+    // The first samples grow every buffer, the second has rates, and those
+    // until every process's memory is read move the apps' figures.
+    let mut warming = 0;
+    while !step() {
+        warming += 1;
+        assert!(warming < 60, "the plan reads every process's memory");
+    }
     step();
     let before = ALLOCATIONS.load(Ordering::Relaxed);
     assert!(before > 0, "the counting allocator is installed and counts");
     for _ in 0..5 {
-        step();
+        assert!(step(), "memory read once stays read");
     }
     assert_eq!(
         ALLOCATIONS.load(Ordering::Relaxed) - before,

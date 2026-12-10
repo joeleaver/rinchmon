@@ -169,11 +169,11 @@ fn waits_out_of_their_part_keep_their_figure_until_its_turn() {
         ..Reads::default()
     };
     let at = Instant::now();
-    // Asked for with nothing to take a read against: read out of turn.
+    // Asked for with no figure yet: read out of turn, until it has one.
     reader.sample(at, &reads(1)).expect("lists");
     write(&dir, "proc/300/schedstat", "0 1000000000 2\n");
     let processes = reader
-        .sample(at + Duration::from_secs(1), &reads(0))
+        .sample(at + Duration::from_secs(1), &reads(1))
         .expect("lists");
     assert_eq!(processes[0].load().waiting, Some(1.0));
 

@@ -132,40 +132,57 @@ fn a_failed_read_is_tried_again_only_when_old() {
     assert_eq!(stale(processes, old, &plan(8)), [30]);
 }
 
+/// A process of `rss_kib` with its `smaps_rollup`, so a read of it succeeds.
+fn readable(dir: &tempfile::TempDir, pid: u32, rss_kib: u64) {
+    fake_process(
+        dir,
+        &FakeProcess {
+            pid,
+            rss_kib,
+            ..FakeProcess::default()
+        },
+    );
+    rollup(dir, pid, rss_kib);
+}
+
 #[test]
-fn reads_go_as_far_as_their_memory_allows_and_a_big_one_waits_its_turn() {
+fn a_big_read_is_paid_for_after_it_and_a_newcomer_cannot_delay_it() {
     let (dir, source) = scratch();
-    // 8 MiB, then three of 1 MiB.
-    for (pid, rss_kib) in [(10, 8_192), (11, 1_024), (12, 1_024), (13, 1_024)] {
-        fake_process(
-            &dir,
-            &FakeProcess {
-                pid,
-                rss_kib,
-                ..FakeProcess::default()
-            },
-        );
-    }
-    let mut reader = ProcessReader::new(&source);
-    let at = Instant::now();
-    let processes = reader.sample(at, &Reads::default()).expect("lists");
+    // 8 MiB and 1 MiB, unread; a sample's worth is 2 MiB.
+    readable(&dir, 10, 8_192);
+    readable(&dir, 11, 1_024);
     let plan = MemoryPlan {
-        bytes_per_sample: 3 << 20,
+        bytes_per_sample: 2 << 20,
         ..plan(10)
     };
-    let (mut credit, mut scratch, mut out) = (0, Vec::new(), Vec::new());
-    let mut sample = |credit: &mut u64| {
-        stale_memory(processes, at, &plan, credit, &mut scratch, &mut out);
-        out.clone()
+    let mut reader = ProcessReader::new(&source);
+    let (mut credit, mut scratch) = (0, Vec::new());
+    let (mut chosen, mut at) = (Vec::new(), Instant::now());
+    // Each sample reads what the one before chose, as the sampler does.
+    let mut sample = |credit: &mut i64| {
+        let reads = Reads {
+            memory_of: &chosen.clone(),
+            ..Reads::default()
+        };
+        at += Duration::from_secs(1);
+        let processes = reader.sample(at, &reads).expect("lists");
+        stale_memory(processes, at, &plan, credit, &mut scratch, &mut chosen);
+        chosen.clone()
     };
-    // The biggest is the most out of date: nothing is read until its
-    // 8 MiB have gathered, and the small ones do not jump the queue.
-    assert_eq!(sample(&mut credit), Vec::<u32>::new());
-    assert_eq!(sample(&mut credit), Vec::<u32>::new());
-    assert_eq!(sample(&mut credit), [10], "8 of 9 MiB kept, then spent");
-    assert_eq!(credit, 0);
-    // Credit is kept only up to what the first in line needs.
-    let mut plenty = u64::MAX - 1;
-    assert_eq!(sample(&mut plenty), [10]);
-    assert_eq!(plenty, 0);
+    // The 8 MiB one is chosen at once, though it is four samples' worth,
+    // and the small one waits behind it...
+    assert_eq!(sample(&mut credit), [10]);
+    assert_eq!(credit, -(6 << 20));
+    // ...while three samples pay for it. A newcomer arriving meanwhile
+    // takes nothing that was saved: there is no saving to lose.
+    readable(&dir, 12, 512);
+    for _ in 0..3 {
+        assert_eq!(sample(&mut credit), Vec::<u32>::new());
+    }
+    // Then the newcomer, the biggest unread, and the other.
+    assert_eq!(sample(&mut credit), [11, 12]);
+    // Nothing is left to read, and the credit kept is a sample's worth.
+    let mut plenty = i64::MAX - 1;
+    assert_eq!(sample(&mut plenty), Vec::<u32>::new());
+    assert_eq!(plenty, 2 << 20);
 }

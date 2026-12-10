@@ -38,7 +38,8 @@ pub struct Reads<'a> {
     /// the others keep their figure, and the counters it was taken from,
     /// until their part's turn, so reading them a part a sample spreads the
     /// cost and their figures span the samples between. A process asked
-    /// for with no counters yet is read on any sample.
+    /// for with no figure yet is read on any sample, so it has one from
+    /// its second.
     pub waiting: Part,
     /// Read the proportional memory (`smaps_rollup`) of this part of the
     /// processes: [`Part::ALL`] for every one, or a part of them on each
@@ -323,7 +324,7 @@ impl Files {
             self.read_memory(process, at);
         }
         if reads.waiting_of.binary_search(&pid).is_ok() {
-            if reads.waiting.holds(pid) || process.counters.waits.is_none() {
+            if reads.waiting.holds(pid) || process.load.waiting.is_none() {
                 match self.read_waits(process) {
                     Ok(waits) => process.load.advance_waits(
                         &mut process.counters,

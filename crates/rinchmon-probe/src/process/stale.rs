@@ -19,10 +19,11 @@ use super::Process;
 pub struct MemoryPlan {
     /// The most processes read in one sample.
     pub per_sample: usize,
-    /// The resident memory read through in one sample, about: what a read
-    /// costs grows with the memory it walks. What a sample leaves unspent
-    /// carries over, so a process bigger than this is read once enough
-    /// has gathered, in its turn, and the others wait behind it.
+    /// The resident memory read through in a sample, on average: what a
+    /// read costs grows with the memory it walks. The most out of date
+    /// process is read whenever the samples before have paid for theirs,
+    /// however big it is; a read bigger than this is paid for by the
+    /// samples after it, which read nothing until it is.
     pub bytes_per_sample: u64,
     /// Resident memory moving by this many bytes since the last read makes
     /// it out of date…
@@ -67,16 +68,19 @@ enum Kind {
 
 /// Puts in `out` the pids of up to `plan.per_sample` processes of
 /// `processes` whose proportional memory is out of date at `at`, the most
-/// out of date first, as far as `credit` covers their resident memory.
-/// `credit` gains `plan.bytes_per_sample` on each call and keeps what is
-/// not spent, up to what the most out of date process needs. `scratch` is
+/// out of date first, while `credit` lasts. `credit` gains
+/// `plan.bytes_per_sample` on each call, up to that much, and each read
+/// takes its process's resident memory from it, going below zero for a
+/// read bigger than what is left: a debt the next calls pay before they
+/// read again. So no read waits on another's, and the memory read through
+/// averages `bytes_per_sample` a call at most. `scratch` is
 /// kept between calls so that a steady sample allocates nothing. Kernel
 /// threads have no memory and are left out.
 pub fn stale_memory(
     processes: &[Process],
     at: Instant,
     plan: &MemoryPlan,
-    credit: &mut u64,
+    credit: &mut i64,
     scratch: &mut Vec<(Staleness, u32, u64)>,
     out: &mut Vec<u32>,
 ) {
@@ -91,16 +95,17 @@ pub fn stale_memory(
         scratch.truncate(plan.per_sample);
     }
     scratch.sort_unstable_by_key(most_first);
-    let needed = scratch.first().map_or(0, |&(.., resident)| resident);
-    *credit = credit
-        .saturating_add(plan.bytes_per_sample)
-        .min(plan.bytes_per_sample.max(needed));
+    let per_sample = i64::try_from(plan.bytes_per_sample).unwrap_or(i64::MAX);
+    *credit = credit.saturating_add(per_sample).min(per_sample);
     out.clear();
+    // Room for the most a call reads, once, so that a steady call does not
+    // grow it.
+    out.reserve(plan.per_sample);
     for &(_, pid, resident) in scratch.iter() {
-        if resident > *credit {
+        if *credit <= 0 {
             break;
         }
-        *credit -= resident;
+        *credit = credit.saturating_sub(i64::try_from(resident).unwrap_or(i64::MAX));
         out.push(pid);
     }
 }
