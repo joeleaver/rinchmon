@@ -7,8 +7,15 @@
 //! which tests root at a directory of captured kernel files.
 
 pub mod cpu;
+pub mod disk;
 mod error;
+pub mod gpu;
+mod hwmon;
+pub mod net;
+mod rate;
+pub mod sensors;
 mod source;
+mod sysfs;
 
 pub use error::{ParseError, ProbeError};
 pub use source::Source;
