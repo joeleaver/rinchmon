@@ -224,8 +224,12 @@ pub fn Overview(
         }
         let mailbox = mailbox.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(new) = recorder.take(&mailbox) {
-            latest.update(|latest| latest.clone_from(new.frame));
-            store.update(|store| new.record(store));
+            // The one place a sample is written: every card reads it
+            // through memos, and the two writes flush once, together.
+            batch(|| {
+                latest.update(|latest| latest.clone_from(new.frame));
+                store.update(|store| new.record(store));
+            });
         }
     });
     // The GPU row is left out only when there is known to be no GPU.
