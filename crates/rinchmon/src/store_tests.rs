@@ -167,11 +167,10 @@ fn what_the_machine_had_is_kept_for_each_sample() {
     gone.swaps.list.clear();
     gone.zram = Ok(ZramNow::default());
     store.record(&gone, SystemTime::now());
-    store.skip();
     let had: Vec<u8> = store.memory_had.iter().collect();
     let without = 0b1_1111 & !(1 << MEMORY_SWAP) & !(1 << MEMORY_ZRAM);
-    assert_eq!(had, [0b1_1111, without, without], "a gap keeps what it had");
-    assert_eq!(store.temperatures_had.iter().collect::<Vec<_>>(), [0, 0, 0]);
+    assert_eq!(had, [0b1_1111, without]);
+    assert_eq!(store.temperatures_had.iter().collect::<Vec<_>>(), [0, 0]);
 }
 
 /// `frame` with a chip of kind `device` reading `celsius`.
@@ -209,4 +208,24 @@ fn a_sensor_of_no_known_kind_is_drawn_only_when_it_is_the_only_kind() {
     assert_eq!(latest(&store), [Some(60.0), None, None, None, None]);
     store.record(&other, SystemTime::now());
     assert_eq!(latest(&store), [None, None, None, None, Some(99.0)]);
+}
+
+#[test]
+fn a_copy_holds_the_same_histories_as_gpus_come_and_go() {
+    // Gaps are NaN, which equals nothing: compare what the two print.
+    let same = |copy: &Store, store: &Store| format!("{copy:?}") == format!("{store:?}");
+    let mut store = Store::new(4);
+    let mut copy = Store::new(4);
+    let mut two = frame(&["card0", "card1"], 10.0);
+    for busy in [10.0, 20.0, 30.0] {
+        two.gpus.list[0].values.busy = Ok(busy);
+        store.record(&two, SystemTime::now());
+        copy.clone_from(&store);
+        assert!(same(&copy, &store));
+    }
+    store.record(&frame(&["card1"], 50.0), SystemTime::now());
+    copy.clone_from(&store);
+    assert!(same(&copy, &store));
+    assert_eq!(copy.gpus.len(), 1);
+    assert!(same(&store.clone(), &store));
 }

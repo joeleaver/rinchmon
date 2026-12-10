@@ -10,7 +10,7 @@
 /// writes in place, and iterating borrows.
 ///
 /// [`push`]: History::push
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct History<T> {
     /// The ring's storage. Its length is the capacity.
     slots: Box<[T]>,
@@ -35,6 +35,26 @@ impl<T: Copy + Default> History<T> {
             len: 0,
             pushed: 0,
         }
+    }
+}
+
+impl<T: Copy> Clone for History<T> {
+    fn clone(&self) -> Self {
+        Self {
+            slots: self.slots.clone(),
+            next: self.next,
+            len: self.len,
+            pushed: self.pushed,
+        }
+    }
+
+    /// Copies `source` into this history's ring when the two are the same
+    /// size, allocating nothing.
+    fn clone_from(&mut self, source: &Self) {
+        self.slots.clone_from(&source.slots);
+        self.next = source.next;
+        self.len = source.len;
+        self.pushed = source.pushed;
     }
 }
 

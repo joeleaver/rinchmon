@@ -1,6 +1,6 @@
 //! A steady sample allocates nothing on the window's side either: once the
-//! frame, its copy and the histories have grown to the machine, posting a
-//! sample to the mailbox, copying it out, recording it and writing what
+//! frame, the histories and the window's copies of both have grown to the
+//! machine, posting and recording a sample, copying it out and writing what
 //! the cards draw from it must not touch the heap; nor must the hover
 //! readout's, with the pointer resting on a graph.
 //!
@@ -24,7 +24,7 @@ use rinchmon::graph::{
     write_stacked_top_path,
 };
 use rinchmon::history::History;
-use rinchmon::mailbox::{Mailbox, Recorder};
+use rinchmon::mailbox::{Handoff, Reader};
 use rinchmon::store::Store;
 use rinchmon_probe::Source;
 use rinchmon_probe::sampler::Collectors;
@@ -142,8 +142,8 @@ fn a_steady_sample_allocates_nothing_in_the_window() {
             .join("../rinchmon-probe/tests/fixtures/desktop-32-threads"),
     );
     let mut collectors = Collectors::new(&source);
-    let mut mailbox = Mailbox::default();
-    let mut recorder = Recorder::default();
+    let handoff = Handoff::new(600);
+    let mut reader = Reader::default();
     let mut latest = Frame::default();
     // Ten minutes at one a second: drawn in buckets of three.
     let mut store = Store::new(600);
@@ -173,10 +173,11 @@ fn a_steady_sample_allocates_nothing_in_the_window() {
     let mut step = || {
         at += Duration::from_secs(1);
         let sample = collectors.take(at, true);
-        mailbox.post(&sample, SystemTime::now());
-        let new = recorder.take(&mailbox).expect("each sample is new");
-        latest.clone_from(new.frame);
-        new.record(&mut store);
+        handoff.post(&sample, SystemTime::now(), |_| {});
+        let mailbox = reader.take(&handoff).expect("each sample is new");
+        latest.clone_from(mailbox.frame());
+        store.clone_from(mailbox.store());
+        drop(mailbox);
         assert!(
             draw(&mut out, &store, &latest, &readouts).is_ok(),
             "a sink takes everything"

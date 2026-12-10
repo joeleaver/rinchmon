@@ -2,12 +2,13 @@
 //! dialog.
 //!
 //! The probe's sampler runs on its own thread. Its callback fills one
-//! [`Frame`] in place, kept in a [`Mailbox`] the two threads share, and
-//! sends the window a tick. On the tick the window copies the newest
-//! sample into its own frame (`latest`) and records it in the histories
-//! ([`Store`]) once, after a gap for each sample it fell behind on, all into
-//! buffers they already have: a steady sample allocates nothing on the
-//! window's side. The cards read `latest` and the store.
+//! [`Frame`] in place and records it in the histories ([`Store`]), both
+//! kept in a [`Handoff`] the two threads share, and rings the window unless
+//! a ring is already waiting. On a ring the window copies the newest frame
+//! (`latest`) and the histories into its own, into buffers they already
+//! have: a steady sample allocates nothing on the window's side, a stalled
+//! window loses no sample from the histories, and never more than one ring
+//! waits for it. The cards read `latest` and the store.
 //!
 //! Changing how often to sample or how much history to keep starts the
 //! overview afresh, with a new sampler and histories of the new size.
@@ -26,7 +27,7 @@ mod zoom;
 
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use rinch::prelude::*;
@@ -36,7 +37,7 @@ use rinchmon_probe::sampler::{Config, Sampler};
 
 use crate::STYLESHEET;
 use crate::frame::Frame;
-use crate::mailbox::{Mailbox, Recorder};
+use crate::mailbox::{Handoff, Reader};
 use crate::settings::{Interval, Keep, Scheme, Settings};
 use crate::store::Store;
 
@@ -194,14 +195,10 @@ pub fn Overview(
     let latest = Signal::new(Frame::default());
     let store = Signal::new(Store::new(run.capacity));
     let tick: Signal<u64> = Signal::new(0);
-    let mailbox = Arc::new(Mutex::new(Mailbox::default()));
-    let filled = Arc::clone(&mailbox);
+    let handoff = Arc::new(Handoff::new(run.capacity));
+    let posting = Arc::clone(&handoff);
     let started = Sampler::start(&run.source.0, run.sampling, move |sample| {
-        let posted = filled
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .post(sample, SystemTime::now());
-        tick.send(posted);
+        posting.post(sample, SystemTime::now(), |posted| tick.send(posted));
     });
     let failure: Option<NodeHandle> = match started {
         Ok(sampler) => {
@@ -214,21 +211,19 @@ pub fn Overview(
             Some(rsx! { div { class: "rinchmon-failure", {message} } })
         }
     };
-    // rinch runs this once for each tick sent, but the mailbox holds only
-    // the newest sample: the recorder records each sample once, and a gap
-    // for each the window missed.
-    let mut recorder = Recorder::default();
+    // A ring the window answers late still finds the newest sample, and
+    // every sample in the histories.
+    let mut reader = Reader::default();
     Effect::new(move || {
         if tick.get() == 0 {
             return;
         }
-        let mailbox = mailbox.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(new) = recorder.take(&mailbox) {
+        if let Some(mailbox) = reader.take(&handoff) {
             // The one place a sample is written: every card reads it
             // through memos, and the two writes flush once, together.
             batch(|| {
-                latest.update(|latest| latest.clone_from(new.frame));
-                store.update(|store| new.record(store));
+                latest.update(|latest| latest.clone_from(mailbox.frame()));
+                store.update(|store| store.clone_from(mailbox.store()));
             });
         }
     });

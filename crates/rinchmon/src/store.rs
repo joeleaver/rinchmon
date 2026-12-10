@@ -27,7 +27,7 @@ pub const MEMORY_FREE: usize = 3;
 pub const MEMORY_SWAP: usize = 4;
 
 /// One GPU's history.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct GpuHistory {
     /// Its card (`card1`).
     pub key: String,
@@ -36,7 +36,7 @@ pub struct GpuHistory {
 }
 
 /// Every history the window draws.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct Store {
     /// Threads using a CPU, and blocked on I/O.
     pub load: Samples,
@@ -65,6 +65,45 @@ pub struct Store {
     /// Which kinds of device had a line in the Temperatures graph at each
     /// sample ([`Frame::sensed`]), as bits in series order.
     pub temperatures_had: History<u8>,
+}
+
+impl Clone for GpuHistory {
+    fn clone(&self) -> Self {
+        Self {
+            key: self.key.clone(),
+            busy: self.busy.clone(),
+        }
+    }
+
+    /// Copies `source` into this history's buffers.
+    fn clone_from(&mut self, source: &Self) {
+        self.key.clone_from(&source.key);
+        self.busy.clone_from(&source.busy);
+    }
+}
+
+impl Clone for Store {
+    fn clone(&self) -> Self {
+        let mut store = Self::new(self.capacity());
+        store.clone_from(self);
+        store
+    }
+
+    /// Copies `source` into this store's buffers: once the GPUs are the
+    /// same and the capacity is, this allocates nothing.
+    fn clone_from(&mut self, source: &Self) {
+        self.load.clone_from(&source.load);
+        self.memory.clone_from(&source.memory);
+        self.pressure.clone_from(&source.pressure);
+        self.disks.clone_from(&source.disks);
+        self.net.clone_from(&source.net);
+        self.temperatures.clone_from(&source.temperatures);
+        self.gpus.clone_from(&source.gpus);
+        self.gpus_generation = source.gpus_generation;
+        self.latest = source.latest;
+        self.memory_had.clone_from(&source.memory_had);
+        self.temperatures_had.clone_from(&source.temperatures_had);
+    }
 }
 
 impl Store {
@@ -136,29 +175,6 @@ impl Store {
         push(&mut self.temperatures, Some(&hottest));
 
         self.record_gpus(frame);
-    }
-
-    /// Adds a gap to every history: a sample that was taken but never
-    /// recorded.
-    pub fn skip(&mut self) {
-        for samples in [
-            &mut self.load,
-            &mut self.memory,
-            &mut self.pressure,
-            &mut self.disks,
-            &mut self.net,
-            &mut self.temperatures,
-        ] {
-            samples.push_gap();
-        }
-        // What the machine had stays as it was: a gap is a sample not
-        // read, not a change of hardware.
-        for had in [&mut self.memory_had, &mut self.temperatures_had] {
-            had.push(had.latest().unwrap_or(u8::MAX));
-        }
-        for gpu in &mut self.gpus {
-            gpu.busy.push(f64::NAN);
-        }
     }
 
     /// Adds each GPU's busy share to its ring, first making a ring for a
