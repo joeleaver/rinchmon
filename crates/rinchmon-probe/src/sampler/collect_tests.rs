@@ -1,0 +1,190 @@
+use std::io::ErrorKind;
+use std::time::{Duration, Instant};
+
+use super::*;
+use crate::test_support::{desktop, scratch, write};
+
+#[test]
+fn the_first_sample_reads_everything_but_has_no_rates() {
+    let mut collectors = Collectors::new(&desktop());
+    let sample = collectors.take(Instant::now(), true);
+
+    let cpu = sample.cpu.unwrap();
+    assert_eq!(cpu.stat.cores.len(), 32);
+    assert_eq!(cpu.usage, None);
+    assert_eq!(cpu.cores.len(), 32);
+    assert!(cpu.cores.iter().all(|(_, usage)| usage.is_none()));
+
+    assert_eq!(sample.memory.unwrap().total, 32_746_426_368);
+    assert_eq!(sample.paging.unwrap().rates, None);
+    assert!(sample.pressure.memory.is_ok());
+    assert!(sample.load.is_ok());
+    assert_eq!(sample.swaps.unwrap().len(), 2);
+    assert_eq!(sample.zram.unwrap().len(), 1);
+
+    let disks = sample.disks.unwrap();
+    assert!(disks.iter().any(|(disk, _)| disk.stat.name == "nvme0n1"));
+    assert!(disks.iter().all(|(_, rates)| rates.is_none()));
+    let interfaces = sample.interfaces.unwrap();
+    assert!(interfaces.iter().any(|(i, _)| i.stat.name == "wlp10s0"));
+    assert!(interfaces.iter().all(|(_, rates)| rates.is_none()));
+
+    assert_eq!(sample.gpus.unwrap().len(), 2);
+    assert_eq!(sample.sensors.unwrap().unwrap().len(), 8);
+}
+
+#[test]
+fn the_sensors_are_read_only_when_asked() {
+    let mut collectors = Collectors::new(&desktop());
+    assert!(collectors.take(Instant::now(), false).sensors.is_none());
+}
+
+#[test]
+fn the_next_sample_has_rates_against_the_one_before() {
+    let mut collectors = Collectors::new(&desktop());
+    let start = Instant::now();
+    collectors.take(start, false);
+    let sample = collectors.take(start + Duration::from_secs(1), false);
+
+    // The fixture's files do not change, so nothing happened in between.
+    let cpu = sample.cpu.unwrap();
+    assert_eq!(cpu.usage, Some(CpuUsage::default()));
+    assert!(
+        cpu.cores
+            .iter()
+            .all(|(_, usage)| usage == Some(CpuUsage::default()))
+    );
+    let paging = sample.paging.unwrap().rates.unwrap();
+    assert!(paging.minor_faults.abs() < f64::EPSILON);
+    assert_eq!(paging.oom_kills, Some(0));
+    assert!(
+        sample
+            .disks
+            .unwrap()
+            .iter()
+            .all(|(_, rates)| rates == Some(DiskRates::default()))
+    );
+    for (interface, rates) in sample.interfaces.unwrap().iter() {
+        assert_eq!(rates.is_some(), interface.ifindex.is_ok());
+    }
+}
+
+/// A tree with one core, one disk and one interface, whose counters are
+/// written by `counters`.
+fn machine(dir: &tempfile::TempDir, cpu: [u64; 4], disk: [u64; 2], net: [u64; 2]) {
+    let [user, system, idle, iowait] = cpu;
+    let times = format!("{user} 0 {system} {idle} {iowait} 0 0 0 0 0");
+    write(dir, "proc/stat", &format!("cpu {times}\ncpu0 {times}\n"));
+    let [read, written] = disk;
+    write(
+        dir,
+        "proc/diskstats",
+        &format!("   8 0 sda 10 0 {read} 5 20 0 {written} 7 0 9 12\n"),
+    );
+    let [received, sent] = net;
+    write(
+        dir,
+        "proc/net/dev",
+        &format!(
+            "Inter-|   Receive\n face |bytes\n  eth0: {received} 1 0 0 0 0 0 0 {sent} 1 0 0 0 0 0 0\n"
+        ),
+    );
+    write(dir, "sys/class/block/sda/device/model", "Disk\n");
+    write(dir, "sys/class/block/sda/size", "1000\n");
+    write(dir, "sys/class/net/eth0/device/vendor", "0x8086\n");
+    write(dir, "sys/class/net/eth0/ifindex", "2\n");
+    write(dir, "sys/class/net/eth0/type", "1\n");
+    write(dir, "sys/class/net/eth0/operstate", "up\n");
+}
+
+#[test]
+fn rates_are_the_growth_over_the_time_between_samples() {
+    let (dir, source) = scratch();
+    machine(&dir, [100, 100, 800, 0], [0, 0], [0, 0]);
+    let mut collectors = Collectors::new(&source);
+    let start = Instant::now();
+    collectors.take(start, false);
+
+    // In half a second: 50 ticks of user time, 25 of system, 25 idle; 2048
+    // sectors read and 1024 written; 1000 bytes received and 500 sent.
+    machine(&dir, [150, 125, 825, 0], [2048, 1024], [1000, 500]);
+    let sample = collectors.take(start + Duration::from_millis(500), false);
+
+    let cpu = sample.cpu.unwrap();
+    let usage = cpu.usage.unwrap();
+    assert!((usage.user - 0.5).abs() < 1e-6, "{usage:?}");
+    assert!((usage.system - 0.25).abs() < 1e-6, "{usage:?}");
+    assert_eq!(cpu.cores.iter().next().unwrap().1, Some(usage));
+
+    let (disk, rates) = sample.disks.unwrap().iter().next().unwrap();
+    assert_eq!(disk.stat.name, "sda");
+    let rates = rates.unwrap();
+    assert!((rates.read_bytes_per_sec - 2048.0 * 512.0 * 2.0).abs() < 1e-6);
+    assert!((rates.written_bytes_per_sec - 1024.0 * 512.0 * 2.0).abs() < 1e-6);
+
+    let (interface, rates) = sample.interfaces.unwrap().iter().next().unwrap();
+    assert_eq!(interface.stat.name, "eth0");
+    let rates = rates.unwrap();
+    assert!((rates.rx_bytes_per_sec - 2000.0).abs() < 1e-6);
+    assert!((rates.tx_bytes_per_sec - 1000.0).abs() < 1e-6);
+}
+
+#[test]
+fn an_interface_made_again_starts_afresh() {
+    let (dir, source) = scratch();
+    machine(&dir, [100, 100, 800, 0], [0, 0], [5000, 5000]);
+    let mut collectors = Collectors::new(&source);
+    let start = Instant::now();
+    collectors.take(start, false);
+
+    machine(&dir, [100, 100, 800, 0], [0, 0], [100, 100]);
+    write(&dir, "sys/class/net/eth0/ifindex", "7\n");
+    let sample = collectors.take(start + Duration::from_secs(1), false);
+    let (interface, rates) = sample.interfaces.unwrap().iter().next().unwrap();
+    assert_eq!(interface.ifindex, Ok(7));
+    assert_eq!(rates, None);
+}
+
+#[test]
+fn a_collector_that_fails_is_unavailable_and_leaves_the_others() {
+    let (dir, source) = scratch();
+    write(&dir, "proc/stat", "cpu 1 0 1 8 0 0 0 0 0 0\n");
+    let mut collectors = Collectors::new(&source);
+    let sample = collectors.take(Instant::now(), true);
+
+    assert!(sample.cpu.is_ok());
+    let missing = Err(Unavailable::Unreadable(ErrorKind::NotFound));
+    assert_eq!(sample.memory.map(|_| ()), missing);
+    assert_eq!(sample.paging.map(|_| ()), missing);
+    assert_eq!(sample.pressure.cpu.map(|_| ()), missing);
+    assert_eq!(sample.load.map(|_| ()), missing);
+    assert_eq!(sample.swaps.map(|_| ()), missing);
+    assert_eq!(sample.disks.map(|_| ()), missing);
+    assert_eq!(sample.interfaces.map(|_| ()), missing);
+    // No class directory is no devices, not a failure.
+    assert_eq!(sample.zram.unwrap().len(), 0);
+    assert_eq!(sample.gpus.unwrap().len(), 0);
+    assert_eq!(sample.sensors.unwrap().unwrap().len(), 0);
+}
+
+#[test]
+fn after_a_failure_the_next_reading_has_no_rate() {
+    let (dir, source) = scratch();
+    machine(&dir, [100, 100, 800, 0], [0, 0], [0, 0]);
+    let mut collectors = Collectors::new(&source);
+    let start = Instant::now();
+    collectors.take(start, false);
+
+    write(&dir, "proc/stat", "garbled\n");
+    let sample = collectors.take(start + Duration::from_secs(1), false);
+    assert_eq!(
+        sample.cpu.map(|_| ()),
+        Err(Unavailable::Malformed { line: 1 })
+    );
+
+    machine(&dir, [200, 100, 800, 0], [0, 0], [0, 0]);
+    let sample = collectors.take(start + Duration::from_secs(2), false);
+    let cpu = sample.cpu.unwrap();
+    assert_eq!(cpu.usage, None);
+    assert!(cpu.cores.iter().all(|(_, usage)| usage.is_none()));
+}

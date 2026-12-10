@@ -40,6 +40,7 @@ fn reads_a_real_discrete_gpu() {
     assert_eq!(gpu.driver(), Ok(Some("amdgpu")));
     assert_eq!(gpu.pci_id(), Ok(Some("1002:7550")));
     assert_eq!(gpu.pci_slot(), Ok(Some("0000:03:00.0")));
+    assert_eq!(gpu.hwmon_chip(), Some("hwmon6"));
     assert_eq!(gpu.is_suspended(), Ok(false));
     assert!((busy(gpu) - 0.04).abs() < 1e-6);
     assert_eq!(
@@ -107,6 +108,7 @@ fn another_driver_is_listed_with_nothing_reported() {
     assert_eq!(gpu.vram(), None);
     assert_eq!(gpu.gtt(), None);
     assert_eq!(gpu.sensors(), Ok(&[][..]));
+    assert_eq!(gpu.hwmon_chip(), None);
     assert!(gpu.power().is_none());
 }
 
@@ -219,6 +221,7 @@ fn an_unreadable_uevent_or_hwmon_is_unavailable_and_the_rest_are_read() {
         gpu.sensors(),
         Err(Unavailable::Unreadable(ErrorKind::NotADirectory))
     );
+    assert_eq!(gpu.hwmon_chip(), None);
     assert!(gpu.power().is_none());
     assert_eq!(gpu.driver(), Err(A_DIRECTORY));
     assert_eq!(gpu.pci_id(), Err(A_DIRECTORY));

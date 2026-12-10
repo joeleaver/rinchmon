@@ -7,9 +7,10 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use rinchmon_probe::{
-    Source, cpu, disk, gpu, load, memory, net, pressure, sensors, swap, vmstat, zram,
+    Source, cpu, disk, gpu, load, memory, net, pressure, sampler, sensors, swap, vmstat, zram,
 };
 
 /// The system allocator, counting every allocation and reallocation.
@@ -63,6 +64,11 @@ fn steady_samples_allocate_nothing() {
         "a steady sample of every reader allocated"
     );
     assert_eq!(
+        allocations_in_second(every_collector_with_rates()),
+        0,
+        "a steady sample of the sampler's collectors, with rates, allocated"
+    );
+    assert_eq!(
         allocations_in_second(items_that_keep_failing()),
         0,
         "an item that keeps failing allocated"
@@ -99,6 +105,22 @@ fn every_reader_on_the_fixture() -> impl FnMut() {
         assert_eq!(interfaces.sample().unwrap().len(), 7);
         assert!(gpus.sample().unwrap()[1].busy().is_some());
         assert_eq!(chips.sample().unwrap().len(), 8);
+    }
+}
+
+/// Takes a sample of every collector together, the sensors included, as
+/// the sampler does, with rates against the sample before.
+#[cfg(test)]
+fn every_collector_with_rates() -> impl FnMut() {
+    let source =
+        Source::at(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/desktop-32-threads"));
+    let mut collectors = sampler::Collectors::new(&source);
+    let mut at = Instant::now();
+    move || {
+        at += Duration::from_secs(1);
+        let sample = collectors.take(at, true);
+        assert_eq!(sample.cpu.unwrap().cores.len(), 32);
+        assert!(sample.sensors.unwrap().is_ok());
     }
 }
 

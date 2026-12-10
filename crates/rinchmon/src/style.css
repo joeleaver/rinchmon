@@ -1,0 +1,193 @@
+/* rinchmon's look: every colour, size and spacing the window uses is a
+   custom property here, so a restyle changes this file and nothing else.
+   The defaults follow the rinch theme, and so its light or dark scheme. */
+
+:root {
+  /* Surfaces and text. */
+  --rinchmon-background: var(--rinch-color-body);
+  --rinchmon-text: var(--rinch-color-text);
+  --rinchmon-dimmed: var(--rinch-color-dimmed);
+  --rinchmon-surface: var(--rinch-color-default);
+  --rinchmon-border: var(--rinch-color-default-border);
+  --rinchmon-failure: var(--rinch-color-red-6);
+
+  /* Type. */
+  --rinchmon-font-size-small: var(--rinch-font-size-sm);
+  --rinchmon-font-size-tiny: var(--rinch-font-size-xs);
+  --rinchmon-font-weight-strong: 600;
+
+  /* Spacing and shape. */
+  --rinchmon-page-padding: 12px;
+  --rinchmon-section-gap: 16px;
+  --rinchmon-grid-gap: 12px;
+  --rinchmon-stack-gap: 6px;
+  --rinchmon-title-gap: 8px;
+  --rinchmon-legend-gap: 14px;
+  --rinchmon-border-width: 1px;
+  --rinchmon-card-padding: 10px 12px;
+  --rinchmon-radius: 8px;
+  --rinchmon-swatch-size: 10px;
+  --rinchmon-swatch-radius: 2px;
+
+  /* Graphs. */
+  --rinchmon-graph-height: 120px;
+  --rinchmon-gridline: var(--rinch-color-default-border);
+  --rinchmon-line-width: 1.5;
+  --rinchmon-band-opacity: 0.35;
+
+  /* The per-core strip. */
+  --rinchmon-cores-height: 36px;
+  --rinchmon-cores-gap: 2px;
+  --rinchmon-cores-padding: 4px;
+  --rinchmon-core-track: var(--rinch-color-default-border);
+  --rinchmon-core-bar: var(--rinch-color-blue-6);
+
+  /* The series palette (graph::Palette). */
+  --rinchmon-palette-blue: var(--rinch-color-blue-6);
+  --rinchmon-palette-cyan: var(--rinch-color-cyan-6);
+  --rinchmon-palette-teal: var(--rinch-color-teal-6);
+  --rinchmon-palette-green: var(--rinch-color-green-6);
+  --rinchmon-palette-lime: var(--rinch-color-lime-6);
+  --rinchmon-palette-yellow: var(--rinch-color-yellow-6);
+  --rinchmon-palette-orange: var(--rinch-color-orange-6);
+  --rinchmon-palette-red: var(--rinch-color-red-6);
+  --rinchmon-palette-pink: var(--rinch-color-pink-6);
+  --rinchmon-palette-grape: var(--rinch-color-grape-6);
+  --rinchmon-palette-violet: var(--rinch-color-violet-6);
+  --rinchmon-palette-indigo: var(--rinch-color-indigo-6);
+}
+
+/* The page. */
+.rinchmon {
+  height: 100%;
+  overflow-y: auto;
+  padding: var(--rinchmon-page-padding);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--rinchmon-section-gap);
+  background: var(--rinchmon-background);
+  color: var(--rinchmon-text);
+}
+
+.rinchmon-failure {
+  color: var(--rinchmon-failure);
+}
+
+.rinchmon-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--rinchmon-grid-gap);
+}
+
+.rinchmon-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rinchmon-stack-gap);
+}
+
+.rinchmon-memory-summary {
+  font-size: var(--rinchmon-font-size-small);
+  color: var(--rinchmon-dimmed);
+}
+
+/* Sections. */
+.rinchmon-section-title {
+  font-weight: var(--rinchmon-font-weight-strong);
+  margin-bottom: var(--rinchmon-title-gap);
+}
+
+.rinchmon-section-note {
+  margin-left: var(--rinchmon-title-gap);
+  font-weight: normal;
+  color: var(--rinchmon-dimmed);
+}
+
+.rinchmon-gpu {
+  margin-bottom: var(--rinchmon-grid-gap);
+}
+
+.rinchmon-gpu-title {
+  margin-bottom: var(--rinchmon-stack-gap);
+}
+
+.rinchmon-gpu-note {
+  margin-left: var(--rinchmon-stack-gap);
+  color: var(--rinchmon-dimmed);
+}
+
+/* The per-core strip. */
+.rinchmon-cores {
+  display: flex;
+  gap: var(--rinchmon-cores-gap);
+  height: var(--rinchmon-cores-height);
+  padding: var(--rinchmon-cores-padding);
+  border: var(--rinchmon-border-width) solid var(--rinchmon-border);
+  border-radius: var(--rinchmon-radius);
+  background: var(--rinchmon-surface);
+}
+
+.rinchmon-core {
+  flex: 1;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  background: var(--rinchmon-core-track);
+}
+
+.rinchmon-core-bar {
+  background: var(--rinchmon-core-bar);
+}
+
+/* A graph. */
+.rinchmon-graph {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rinchmon-stack-gap);
+  padding: var(--rinchmon-card-padding);
+  border: var(--rinchmon-border-width) solid var(--rinchmon-border);
+  border-radius: var(--rinchmon-radius);
+  background: var(--rinchmon-surface);
+}
+
+.rinchmon-graph-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.rinchmon-graph-title {
+  font-weight: var(--rinchmon-font-weight-strong);
+}
+
+.rinchmon-graph-top {
+  font-size: var(--rinchmon-font-size-tiny);
+  color: var(--rinchmon-dimmed);
+}
+
+.rinchmon-graph-plot {
+  width: 100%;
+  height: var(--rinchmon-graph-height);
+}
+
+.rinchmon-graph-legend {
+  font-size: var(--rinchmon-font-size-small);
+}
+
+.rinchmon-graph-value {
+  margin-right: var(--rinchmon-legend-gap);
+  white-space: nowrap;
+}
+
+.rinchmon-graph-swatch {
+  display: inline-block;
+  width: var(--rinchmon-swatch-size);
+  height: var(--rinchmon-swatch-size);
+  border-radius: var(--rinchmon-swatch-radius);
+  margin-right: var(--rinchmon-stack-gap);
+}
+
+.rinchmon-graph-reading {
+  font-weight: var(--rinchmon-font-weight-strong);
+}
