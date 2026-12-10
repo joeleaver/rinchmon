@@ -1,0 +1,430 @@
+//! Reading every process's files on each sample, into buffers that are
+//! kept and reused.
+
+use std::fmt::Write as _;
+use std::io::{ErrorKind, Read as _};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use super::Process;
+use super::listing::Lister;
+use super::load::Waits;
+use super::parse::{parse_cgroup, parse_schedstat, parse_smaps_rollup, parse_stat, parse_status};
+use super::project::{RepoRoot, project_of};
+use crate::error::{ProbeError, Unavailable};
+use crate::source::Source;
+
+/// How many ended processes are kept to stand for new ones, so a process
+/// that starts reuses an ended one's buffers instead of allocating.
+const SPARE_PROCESSES: usize = 256;
+
+/// What to read on a sample beyond `stat` and `status`, which are read
+/// every time.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Reads<'a> {
+    /// Read each thread's waiting for a CPU (and for I/O, with delay
+    /// accounting on), for [`ProcessLoad::waiting`](super::ProcessLoad).
+    pub waiting: bool,
+    /// Read every process's proportional memory (`smaps_rollup`).
+    pub memory: bool,
+    /// Read the proportional memory of these processes, by pid, even when
+    /// [`memory`](Self::memory) is off: the rows the user has expanded.
+    pub memory_of: &'a [u32],
+    /// Read every process's working folder and cgroup again.
+    pub refresh: bool,
+}
+
+/// A process that has ended since the sample before: its pid and start
+/// time, as [`Process::id`] gives them.
+pub type Ended = (u32, u64);
+
+/// Reads every process on each [`sample`](Self::sample).
+///
+/// Each process keeps its strings from one sample to the next, and an
+/// ended process's are kept to stand for the next new one, so a sample
+/// with no new processes allocates nothing, and a process that starts
+/// allocates at most once.
+#[derive(Debug)]
+pub struct ProcessReader {
+    source: Source,
+    proc_dir: PathBuf,
+    files: Files,
+    pids: Vec<u32>,
+    processes: Vec<Process>,
+    next: Vec<Process>,
+    spare: Vec<Process>,
+    ended: Vec<Ended>,
+}
+
+/// What reading one process's files needs: the buffers, kept between
+/// processes and samples.
+#[derive(Debug)]
+struct Files {
+    /// `proc/` under the source's root, as text, to build paths from.
+    proc_root: String,
+    /// The path being read.
+    path: String,
+    /// The file being read.
+    buf: String,
+    /// The command line being read, which need not be UTF-8.
+    bytes: Vec<u8>,
+    lister: Lister,
+    tids: Vec<u32>,
+    ticks_per_second: u64,
+    /// Whether the kernel's delay accounting is on, read with the waits.
+    delay_accounting: bool,
+}
+
+impl ProcessReader {
+    /// A reader of `source`'s `proc/`.
+    #[must_use]
+    pub fn new(source: &Source) -> Self {
+        let proc_dir = source.proc_path("");
+        Self {
+            source: source.clone(),
+            files: Files {
+                proc_root: proc_dir.to_string_lossy().trim_end_matches('/').to_owned(),
+                path: String::new(),
+                buf: String::new(),
+                bytes: Vec::new(),
+                lister: Lister::new(),
+                tids: Vec::new(),
+                ticks_per_second: rustix::param::clock_ticks_per_second(),
+                delay_accounting: false,
+            },
+            proc_dir,
+            pids: Vec::new(),
+            processes: Vec::new(),
+            next: Vec::new(),
+            spare: Vec::new(),
+            ended: Vec::new(),
+        }
+    }
+
+    /// Lists and reads every process now, `at` being the caller's clock
+    /// just before the call (the rates are over the time between one
+    /// sample's `at` and the next's), reading what `reads` asks beyond the
+    /// usual. The processes come in order of pid.
+    ///
+    /// # Errors
+    ///
+    /// [`ProbeError::Read`] when `/proc` cannot be listed. A process whose
+    /// `stat` cannot be read has ended, and is left out; any other file of
+    /// a process that cannot be read makes that value
+    /// [`Unavailable`].
+    pub fn sample(&mut self, at: Instant, reads: &Reads<'_>) -> Result<&[Process], ProbeError> {
+        self.files
+            .lister
+            .numbers(&self.proc_dir, &mut self.pids)
+            .map_err(|source| ProbeError::Read {
+                path: self.proc_dir.clone(),
+                source,
+            })?;
+        self.pids.sort_unstable();
+        if reads.waiting {
+            self.files.read_delay_accounting();
+        }
+        self.ended.clear();
+        let mut old = self.processes.drain(..).peekable();
+        for &pid in &self.pids {
+            while let Some(gone) = old.next_if(|process| process.pid < pid) {
+                retire(gone, &mut self.ended, &mut self.spare);
+            }
+            let mut process = match old.next_if(|process| process.pid == pid) {
+                Some(process) => process,
+                None => fresh(&mut self.spare, pid),
+            };
+            match self.files.read(&mut process, at, reads, &self.source) {
+                Ok(replaced) => {
+                    self.ended.extend(replaced);
+                    self.next.push(process);
+                }
+                Err(Gone) => retire(process, &mut self.ended, &mut self.spare),
+            }
+        }
+        for gone in old {
+            retire(gone, &mut self.ended, &mut self.spare);
+        }
+        std::mem::swap(&mut self.processes, &mut self.next);
+        // The two lists take turns; the one the next sample fills is grown
+        // now, so that sample need not grow it while the count is steady.
+        self.next.reserve(self.processes.len());
+        Ok(&self.processes)
+    }
+
+    /// The processes the last sample read, in order of pid.
+    #[must_use]
+    pub fn processes(&self) -> &[Process] {
+        &self.processes
+    }
+
+    /// The processes that ended since the sample before the last: those it
+    /// read and the last did not, and those it found had been replaced by
+    /// a new process with the same pid.
+    #[must_use]
+    pub fn ended(&self) -> &[Ended] {
+        &self.ended
+    }
+}
+
+/// A process seen on an earlier sample is gone: it is listed as ended
+/// (when it had been read), and kept to stand for a new one.
+fn retire(process: Process, ended: &mut Vec<Ended>, spare: &mut Vec<Process>) {
+    if process.read {
+        ended.push(process.id());
+    }
+    if spare.len() < SPARE_PROCESSES {
+        spare.push(process);
+    }
+}
+
+/// A process to read `pid` into: a kept one when there is one.
+fn fresh(spare: &mut Vec<Process>, pid: u32) -> Process {
+    match spare.pop() {
+        Some(mut process) => {
+            process.reset(pid);
+            process
+        }
+        None => Process::new(pid),
+    }
+}
+
+/// The process ended before its `stat` could be read.
+struct Gone;
+
+impl Files {
+    /// Reads `process`'s files. A process seen before whose `stat` now
+    /// shows another start time has been replaced by a new one with the
+    /// same pid: it is read as new, and the one it replaced is returned.
+    fn read(
+        &mut self,
+        process: &mut Process,
+        at: Instant,
+        reads: &Reads<'_>,
+        source: &Source,
+    ) -> Result<Option<Ended>, Gone> {
+        let pid = process.pid;
+        self.set_path(pid, "stat");
+        Source::read_raw(Path::new(&self.path), &mut self.buf).map_err(|_| Gone)?;
+        // A malformed `stat` is not what the kernel writes; the process is
+        // left out rather than shown with nothing known of it.
+        let (stat, comm) = parse_stat(&self.buf).map_err(|_| Gone)?;
+        let mut replaced = None;
+        if process.read && stat.start_ticks != process.stat.start_ticks {
+            replaced = Some(process.id());
+            process.reset(pid);
+        }
+        let is_new = !process.read;
+        process.read = true;
+        let renamed = process.comm != comm;
+        if renamed {
+            process.comm.clear();
+            process.comm.push_str(comm);
+        }
+        process.stat = stat;
+        process.load.advance_cpu(
+            &mut process.counters,
+            stat.cpu_ticks(),
+            at,
+            self.ticks_per_second,
+        );
+
+        self.set_path(pid, "status");
+        process.status = self
+            .read_text()
+            .and_then(|()| parse_status(&self.buf).map_err(|error| Unavailable::from(&error)));
+
+        if is_new || renamed {
+            self.read_cmdline(process);
+        }
+        if is_new || reads.refresh {
+            self.read_cgroup(process);
+            self.read_cwd(process, source);
+        }
+        if reads.memory || reads.memory_of.contains(&pid) {
+            self.read_memory(process, at);
+        }
+        if reads.waiting {
+            match self.read_waits(process) {
+                Ok(waits) => process.load.advance_waits(
+                    &mut process.counters,
+                    waits,
+                    at,
+                    self.ticks_per_second,
+                ),
+                Err(_) => process.load.forget_waits(&mut process.counters),
+            }
+        }
+        Ok(replaced)
+    }
+
+    /// Points `path` at the file `name` of process `pid`.
+    fn set_path(&mut self, pid: u32, name: &str) {
+        self.path.clear();
+        // Writing to a `String` cannot fail.
+        let _ = write!(self.path, "{}/{pid}/{name}", self.proc_root);
+    }
+
+    /// Points `path` at the file `name` of thread `tid` of process `pid`.
+    fn set_thread_path(&mut self, pid: u32, tid: u32, name: &str) {
+        self.path.clear();
+        let _ = write!(self.path, "{}/{pid}/task/{tid}/{name}", self.proc_root);
+    }
+
+    /// Reads the file at `path` into `buf`.
+    fn read_text(&mut self) -> Result<(), Unavailable> {
+        Source::read_raw(Path::new(&self.path), &mut self.buf).map_err(|e| Unavailable::from(&e))
+    }
+
+    /// Reads `/proc/sys/kernel/task_delayacct`: delay accounting is on
+    /// when it holds 1. A kernel without the file has it off.
+    fn read_delay_accounting(&mut self) {
+        self.path.clear();
+        let _ = write!(self.path, "{}/sys/kernel/task_delayacct", self.proc_root);
+        self.delay_accounting = self.read_text().is_ok() && self.buf.trim() == "1";
+    }
+
+    fn read_cmdline(&mut self, process: &mut Process) {
+        self.set_path(process.pid, "cmdline");
+        self.bytes.clear();
+        let read = std::fs::File::open(Path::new(&self.path))
+            .and_then(|mut file| file.read_to_end(&mut self.bytes));
+        process.cmdline_read = read.map(drop).map_err(|error| Unavailable::from(&error));
+        process.cmdline.clear();
+        if process.cmdline_read.is_ok() {
+            let args = self.bytes.strip_suffix(b"\0").unwrap_or(&self.bytes);
+            process.cmdline.push_str(&String::from_utf8_lossy(args));
+        }
+    }
+
+    fn read_cgroup(&mut self, process: &mut Process) {
+        self.set_path(process.pid, "cgroup");
+        process.cgroup_read = self.read_text();
+        let path = parse_cgroup(&self.buf).filter(|_| process.cgroup_read.is_ok());
+        let path = path.unwrap_or("");
+        if process.cgroup != path {
+            process.cgroup.clear();
+            process.cgroup.push_str(path);
+        }
+    }
+
+    /// Reads the working folder, and when it has changed, finds its
+    /// project. A kernel thread's is the root: it is not read.
+    fn read_cwd(&mut self, process: &mut Process, source: &Source) {
+        if process.stat.kernel_thread {
+            process.cwd_read = Err(Unavailable::Unreadable(ErrorKind::NotFound));
+            return;
+        }
+        self.set_path(process.pid, "cwd");
+        let target = match self.lister.read_link(Path::new(&self.path)) {
+            Ok(target) => target,
+            Err(error) => {
+                process.cwd_read = Err(Unavailable::from(&error));
+                return;
+            }
+        };
+        let changed = process.cwd_read.is_err() || process.cwd.as_bytes() != target;
+        process.cwd_read = Ok(());
+        if changed {
+            process.cwd.clear();
+            process.cwd.push_str(&String::from_utf8_lossy(target));
+            process.project = find_repo(source, &process.cwd).and_then(|(root, git_file)| {
+                project_of(Some(RepoRoot {
+                    root: &root,
+                    git_file: git_file.as_deref(),
+                }))
+            });
+        }
+    }
+
+    fn read_memory(&mut self, process: &mut Process, at: Instant) {
+        let detail = if process.stat.kernel_thread {
+            Ok(super::MemoryDetail::default())
+        } else {
+            self.set_path(process.pid, "smaps_rollup");
+            self.read_text().and_then(|()| {
+                parse_smaps_rollup(&self.buf).map_err(|error| Unavailable::from(&error))
+            })
+        };
+        process.memory = Some((at, detail));
+    }
+
+    /// Sums the waits of every thread of `process`. A process with one
+    /// thread has it read from its own files, which count its main thread
+    /// alone; one with more has each thread read.
+    fn read_waits(&mut self, process: &Process) -> Result<Waits, Unavailable> {
+        let pid = process.pid;
+        if process.stat.threads <= 1 {
+            self.set_path(pid, "schedstat");
+            self.read_text()?;
+            let sched = parse_schedstat(&self.buf).map_err(|e| Unavailable::from(&e))?;
+            return Ok(Waits {
+                cpu_ns: sched.wait_ns,
+                io_ticks: self.delay_accounting.then_some(process.stat.blkio_ticks),
+            });
+        }
+        self.set_path(pid, "task");
+        let mut tids = std::mem::take(&mut self.tids);
+        let listed = self.lister.numbers(Path::new(&self.path), &mut tids);
+        let waits = listed
+            .map_err(|error| Unavailable::from(&error))
+            .map(|()| self.sum_threads(pid, &tids));
+        self.tids = tids;
+        waits
+    }
+
+    /// Sums the waits of the threads `tids` of process `pid`. A thread that
+    /// has ended since the listing, or cannot be read, counts nothing.
+    fn sum_threads(&mut self, pid: u32, tids: &[u32]) -> Waits {
+        let mut waits = Waits {
+            cpu_ns: 0,
+            io_ticks: self.delay_accounting.then_some(0),
+        };
+        for &tid in tids {
+            self.set_thread_path(pid, tid, "schedstat");
+            if self.read_text().is_ok()
+                && let Ok(sched) = parse_schedstat(&self.buf)
+            {
+                waits.cpu_ns += sched.wait_ns;
+            }
+            if let Some(io_ticks) = &mut waits.io_ticks {
+                self.set_thread_path(pid, tid, "stat");
+                if self.read_text().is_ok()
+                    && let Ok((stat, _)) = parse_stat(&self.buf)
+                {
+                    *io_ticks += stat.blkio_ticks;
+                }
+            }
+        }
+        waits
+    }
+}
+
+/// The git repository the folder `cwd` (a path on the host) is in: the
+/// nearest folder at or above it that holds `.git`, and what that `.git`
+/// holds when it is a file. Looked up only when a working folder changes,
+/// so it may allocate.
+fn find_repo(source: &Source, cwd: &str) -> Option<(String, Option<String>)> {
+    let mut folder = Some(Path::new(cwd));
+    while let Some(dir) = folder {
+        let git = source.host_path(dir).join(".git");
+        match std::fs::symlink_metadata(&git) {
+            Ok(meta) if meta.is_dir() => return Some((dir.to_string_lossy().into_owned(), None)),
+            Ok(meta) if meta.is_file() => {
+                let text = std::fs::read_to_string(&git).ok()?;
+                return Some((dir.to_string_lossy().into_owned(), Some(text)));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            // A folder that cannot be searched hides whether it is a
+            // repository: no project, rather than a wrong one above it.
+            Err(_) => return None,
+        }
+        folder = dir.parent();
+    }
+    None
+}
+
+#[cfg(test)]
+#[path = "reader_tests.rs"]
+mod tests;

@@ -9,6 +9,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use rinchmon_probe::apps::AppTracker;
+use rinchmon_probe::process::{ProcessReader, Reads};
 use rinchmon_probe::{
     Source, cpu, disk, gpu, load, memory, net, pressure, sampler, sensors, swap, vmstat, zram,
 };
@@ -69,6 +71,11 @@ fn steady_samples_allocate_nothing() {
         "a steady sample of the sampler's collectors, with rates, allocated"
     );
     assert_eq!(
+        allocations_in_second(processes_and_apps_on_the_fixture()),
+        0,
+        "a steady sample of every process, read in full, and its apps allocated"
+    );
+    assert_eq!(
         allocations_in_second(items_that_keep_failing()),
         0,
         "an item that keeps failing allocated"
@@ -105,6 +112,33 @@ fn every_reader_on_the_fixture() -> impl FnMut() {
         assert_eq!(interfaces.sample().unwrap().len(), 7);
         assert!(gpus.sample().unwrap()[1].busy().is_some());
         assert_eq!(chips.sample().unwrap().len(), 8);
+    }
+}
+
+/// Reads every captured process with everything a sample can read (each
+/// thread's waiting, every process's `smaps_rollup`, working folders and
+/// cgroups again), and groups them into apps with their trees, cgroups and
+/// histories.
+#[cfg(test)]
+fn processes_and_apps_on_the_fixture() -> impl FnMut() {
+    let source =
+        Source::at(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/desktop-32-threads"));
+    let mut reader = ProcessReader::new(&source);
+    let mut tracker = AppTracker::new(&source, 600)
+        .with_desktop_dirs(vec![source.host_path("/usr/share/applications")]);
+    let mut at = Instant::now();
+    move || {
+        let reads = Reads {
+            waiting: true,
+            memory: true,
+            memory_of: &[2_537_086],
+            refresh: true,
+        };
+        at += Duration::from_secs(1);
+        let processes = reader.sample(at, &reads).unwrap();
+        assert_eq!(processes.len(), 19);
+        tracker.update(processes, at);
+        assert_eq!(tracker.apps().len(), 5);
     }
 }
 

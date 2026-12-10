@@ -1,0 +1,239 @@
+//! Every process, from `/proc/<pid>/`: what it is, what it runs, where,
+//! in which cgroup, and the CPU and memory it uses.
+//!
+//! A [`ProcessReader`] lists `/proc` on each sample and reads each
+//! process's files. What is cheap is read on every sample; what is not is
+//! read when the caller asks, through [`Reads`]:
+//!
+//! - every sample: `stat` (CPU time, threads, nice, state, start time) and
+//!   `status` (user, resident memory, swap);
+//! - [`Reads::waiting`]: each thread's `schedstat` and, with the kernel's
+//!   delay accounting on, its `stat`, for the time spent waiting for a CPU
+//!   and for I/O. `/proc/<pid>/schedstat` counts the main thread alone, so a
+//!   process with many threads has each read;
+//! - [`Reads::memory`] and [`Reads::memory_of`]: `smaps_rollup`, for the
+//!   proportional figures (PSS), which make the kernel walk every mapping;
+//! - [`Reads::refresh`]: the working folder and the cgroup, which change
+//!   rarely. Both are also read when a process first appears, and the
+//!   command line whenever its name changes (it ran a new program).
+//!
+//! What each costs, measured on a desktop with about 1,500 processes and
+//! 11,000 threads (`examples/process_cost.rs` measures it again):
+//! `stat` and `status` about 30 ms a sample; with the working folder and
+//! cgroup, 37 ms; with each thread's waiting, 83 ms; with every process's
+//! `smaps_rollup`, about a second, nearly all of it the kernel walking
+//! mappings (a large browser or Electron process alone takes 25 to 60
+//! ms). So the proportional figures are for the rows a person is looking
+//! at ([`Reads::memory_of`]), not for every process every second; totals
+//! are of the resident figures, which every sample has.
+//!
+//! A process that ends between the listing and the reads is a normal
+//! event: it is left out of the sample, and listed in
+//! [`ProcessReader::ended`].
+
+mod listing;
+mod load;
+mod parse;
+mod project;
+mod reader;
+
+pub use load::ProcessLoad;
+pub use parse::{
+    MemoryDetail, ProcStat, ProcessState, SchedStat, Status, parse_cgroup, parse_schedstat,
+    parse_smaps_rollup, parse_stat, parse_status,
+};
+pub use project::{Project, RepoRoot, project_of};
+pub use reader::{Ended, ProcessReader, Reads};
+
+use std::time::Instant;
+
+use crate::error::Unavailable;
+
+/// One process, as the last sample read it.
+#[derive(Debug, Clone)]
+pub struct Process {
+    pid: u32,
+    /// Whether a sample has read it: a process kept to stand for a new
+    /// one has not.
+    read: bool,
+    comm: String,
+    stat: ProcStat,
+    status: Result<Status, Unavailable>,
+    cmdline: String,
+    cmdline_read: Result<(), Unavailable>,
+    cwd: String,
+    cwd_read: Result<(), Unavailable>,
+    project: Option<Project>,
+    cgroup: String,
+    cgroup_read: Result<(), Unavailable>,
+    memory: Option<(Instant, Result<MemoryDetail, Unavailable>)>,
+    load: ProcessLoad,
+    counters: load::Counters,
+}
+
+/// Nothing read yet.
+const UNREAD: Result<(), Unavailable> = Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound));
+
+impl Process {
+    fn new(pid: u32) -> Self {
+        Self {
+            pid,
+            read: false,
+            comm: String::new(),
+            stat: ProcStat::default(),
+            status: Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound)),
+            cmdline: String::new(),
+            cmdline_read: UNREAD,
+            cwd: String::new(),
+            cwd_read: UNREAD,
+            project: None,
+            cgroup: String::new(),
+            cgroup_read: UNREAD,
+            memory: None,
+            load: ProcessLoad::default(),
+            counters: load::Counters::default(),
+        }
+    }
+
+    /// Makes a kept process ready to stand for a new one, keeping its
+    /// strings' buffers.
+    fn reset(&mut self, pid: u32) {
+        self.pid = pid;
+        self.read = false;
+        self.comm.clear();
+        self.stat = ProcStat::default();
+        self.status = Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound));
+        self.cmdline.clear();
+        self.cmdline_read = UNREAD;
+        self.cwd.clear();
+        self.cwd_read = UNREAD;
+        self.project = None;
+        self.cgroup.clear();
+        self.cgroup_read = UNREAD;
+        self.memory = None;
+        self.load = ProcessLoad::default();
+        self.counters = load::Counters::default();
+    }
+
+    /// Its process id.
+    #[must_use]
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    /// Its pid and start time together: what tells it apart from a later
+    /// process that reuses the pid.
+    #[must_use]
+    pub fn id(&self) -> (u32, u64) {
+        (self.pid, self.stat.start_ticks)
+    }
+
+    /// The kernel's name for it (`comm`): its program's name cut to 15
+    /// bytes, or whatever it set itself; a kernel worker's says what it is
+    /// working on.
+    #[must_use]
+    pub fn comm(&self) -> &str {
+        &self.comm
+    }
+
+    /// What `/proc/<pid>/stat` said.
+    #[must_use]
+    pub fn stat(&self) -> &ProcStat {
+        &self.stat
+    }
+
+    /// What `/proc/<pid>/status` said: its user and resident memory.
+    ///
+    /// # Errors
+    ///
+    /// Why the file could not be read or parsed.
+    pub fn status(&self) -> Result<&Status, Unavailable> {
+        self.status.as_ref().map_err(|error| *error)
+    }
+
+    /// Its command line, its arguments separated by NUL characters, as the
+    /// kernel gives it, without the last NUL. Empty for a kernel thread
+    /// and a zombie. Bytes that are not UTF-8 are replaced.
+    ///
+    /// It is read when the process appears and again when its name
+    /// changes, so a process that rewrites its own arguments
+    /// (`setproctitle`) without changing its name keeps the first reading.
+    ///
+    /// # Errors
+    ///
+    /// Why the file could not be read.
+    pub fn cmdline(&self) -> Result<&str, Unavailable> {
+        self.cmdline_read.map(|()| self.cmdline.as_str())
+    }
+
+    /// Its arguments: the [`cmdline`](Self::cmdline) split at each NUL.
+    /// None when the command line could not be read or is empty.
+    pub fn args(&self) -> impl Iterator<Item = &str> {
+        let text = self.cmdline().unwrap_or("");
+        text.split('\0').filter(move |_| !text.is_empty())
+    }
+
+    /// The folder it works in, when read; a process of another user's
+    /// cannot be read without privilege.
+    ///
+    /// # Errors
+    ///
+    /// Why the link could not be read: `PermissionDenied` for another
+    /// user's process, and for a kernel thread, which works in no folder,
+    /// `NotFound`.
+    pub fn cwd(&self) -> Result<&str, Unavailable> {
+        self.cwd_read.map(|()| self.cwd.as_str())
+    }
+
+    /// The project its working folder is in, when that folder is in a git
+    /// repository.
+    #[must_use]
+    pub fn project(&self) -> Option<&Project> {
+        self.project.as_ref()
+    }
+
+    /// Its cgroup v2 path, such as
+    /// `/user.slice/user-1000.slice/user@1000.service/app.slice/app-x.scope`;
+    /// `None` on a system with cgroup v1 alone.
+    ///
+    /// # Errors
+    ///
+    /// Why the file could not be read.
+    pub fn cgroup(&self) -> Result<Option<&str>, Unavailable> {
+        self.cgroup_read
+            .map(|()| (!self.cgroup.is_empty()).then_some(self.cgroup.as_str()))
+    }
+
+    /// Its proportional memory from `smaps_rollup`, and when it was read;
+    /// `None` until it is first read. A process of another user's cannot
+    /// be read without privilege.
+    #[must_use]
+    pub fn memory(&self) -> Option<(Instant, Result<&MemoryDetail, Unavailable>)> {
+        self.memory
+            .as_ref()
+            .map(|(at, detail)| (*at, detail.as_ref().map_err(|error| *error)))
+    }
+
+    /// Its resident memory (RSS) from `status`, which counts shared pages
+    /// in full in every process that maps them; 0 when `status` could not
+    /// be read. Read on every sample, so sums of it are comparable from
+    /// one sample to the next. The proportional figure is in
+    /// [`memory`](Self::memory), where it has been read.
+    #[must_use]
+    pub fn ram(&self) -> u64 {
+        self.status.as_ref().map_or(0, |status| status.rss)
+    }
+
+    /// Its swapped-out memory (`VmSwap` in `status`), counted in full as
+    /// [`ram`](Self::ram) is; 0 when `status` could not be read.
+    #[must_use]
+    pub fn swap(&self) -> u64 {
+        self.status.as_ref().map_or(0, |status| status.swap)
+    }
+
+    /// The CPU it used and waited for, from the last samples.
+    #[must_use]
+    pub fn load(&self) -> &ProcessLoad {
+        &self.load
+    }
+}

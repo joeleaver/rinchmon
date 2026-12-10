@@ -42,6 +42,15 @@ impl Source {
         self.root.join("sys").join(relative)
     }
 
+    /// The path under the root of `absolute`, a path on the host such as a
+    /// process's working folder: `absolute` itself on the live system.
+    #[must_use]
+    pub fn host_path(&self, absolute: impl AsRef<Path>) -> PathBuf {
+        let absolute = absolute.as_ref();
+        self.root
+            .join(absolute.strip_prefix("/").unwrap_or(absolute))
+    }
+
     /// Reads the file at `path` into `buf`, replacing what `buf` held.
     ///
     /// Collectors keep one buffer each and pass it here on every sample, so
@@ -82,6 +91,11 @@ mod tests {
             source.sys_path("class/drm"),
             Path::new("/fixture/sys/class/drm")
         );
+        assert_eq!(
+            source.host_path("/home/user/src"),
+            Path::new("/fixture/home/user/src")
+        );
+        assert_eq!(Source::live().host_path("/home"), Path::new("/home"));
     }
 
     #[test]
