@@ -288,6 +288,7 @@ fn a_new_program_reads_its_command_line_and_status_again() {
     reader
         .sample(Instant::now(), &Reads::default())
         .expect("lists");
+    assert!(reader.processes()[0].is_new(), "first read");
     // It ran `exec cargo build`: the same pid and start, a new name, and
     // more memory.
     fake_process(
@@ -307,6 +308,10 @@ fn a_new_program_reads_its_command_line_and_status_again() {
         processes[0].status().map(|status| status.rss),
         Ok(8 << 20),
         "its `status` is read again too"
+    );
+    assert!(
+        !processes[0].is_new(),
+        "the same process, running another program"
     );
     assert_eq!(reader.ended(), []);
 }

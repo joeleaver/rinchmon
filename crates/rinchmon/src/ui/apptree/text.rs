@@ -1,0 +1,261 @@
+//! What a tree's line says: its figures, counts and titles, written
+//! straight into the text they show without allocating.
+
+use std::fmt;
+
+use super::TreeKind;
+use super::row::RowNow;
+use crate::apptable::Change;
+use crate::biggest::ShortName;
+use crate::graph::Unit;
+
+/// How much memory a row must have gained in ten minutes for its change
+/// to stand out.
+const GREW: i64 = 512 << 20;
+
+/// Whether a row's last figure stands out: a memory row that grew fast.
+pub(super) fn tone(row: Option<RowNow>, kind: TreeKind) -> &'static str {
+    match (kind, row.and_then(|row| row.change)) {
+        (TreeKind::Memory, Some(change)) if change.bytes >= GREW => "up",
+        _ => "",
+    }
+}
+
+/// Whether a row's change is since it was first seen, less than ten
+/// minutes ago, rather than over ten minutes.
+pub(super) fn young(row: Option<RowNow>) -> &'static str {
+    match row.and_then(|row| row.change) {
+        Some(Change { full: false, .. }) => "true",
+        _ => "false",
+    }
+}
+
+/// A label or tag, or nothing.
+pub(super) struct Label(pub(super) Option<ShortName>);
+
+impl fmt::Display for Label {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.map_or(Ok(()), |name| name.fmt(f))
+    }
+}
+
+/// A row's count: an app's processes, a process's pid.
+pub(super) struct Count(pub(super) Option<RowNow>);
+
+impl fmt::Display for Count {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some(RowNow { pid: Some(pid), .. }) => write!(f, "pid {pid}"),
+            Some(row) => write!(f, "{}", row.figures.processes),
+            None => Ok(()),
+        }
+    }
+}
+
+/// A row's figure `which` in its tree's columns, or a dash.
+pub(super) struct Figure(
+    pub(super) Option<RowNow>,
+    pub(super) TreeKind,
+    pub(super) usize,
+);
+
+impl fmt::Display for Figure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Some(row) = self.0 else {
+            return Ok(());
+        };
+        let figures = &row.figures;
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "bytes beyond 2^53 are past any machine's memory"
+        )]
+        let size = |bytes: u64| Unit::Bytes.show(bytes as f64);
+        match (self.1, self.2) {
+            (TreeKind::Load, 0) => threads(f, Some(figures.using), 0),
+            (TreeKind::Load, 1) => threads(f, figures.waiting, figures.waits_unknown),
+            (TreeKind::Load, 2) => threads(f, figures.io, figures.waits_unknown),
+            (TreeKind::Load, _) => {
+                let total =
+                    figures.using + figures.waiting.unwrap_or(0.0) + figures.io.unwrap_or(0.0);
+                threads(f, Some(total), figures.waits_unknown)
+            }
+            (TreeKind::Memory, 0) => size(figures.ram).fmt(f),
+            (TreeKind::Memory, 1) if figures.swap == 0 => f.write_str("–"),
+            (TreeKind::Memory, 1) => size(figures.swap).fmt(f),
+            (TreeKind::Memory, _) => Changed(row.change.map(|change| change.bytes)).fmt(f),
+        }
+    }
+}
+
+/// Threads to a tenth, or a dash for none or none known. A sum that
+/// leaves out `unknown` processes (new ones, whose waits take two samples
+/// to measure) is marked as at least that: `24.1+`.
+fn threads(f: &mut fmt::Formatter<'_>, value: Option<f32>, unknown: u32) -> fmt::Result {
+    match value {
+        Some(value) if value >= 0.05 => {
+            write!(f, "{value:.1}")?;
+            if unknown > 0 {
+                f.write_str("+")
+            } else {
+                Ok(())
+            }
+        }
+        _ => f.write_str("–"),
+    }
+}
+
+/// How old a row's proportional memory may be (`Proportional memory read
+/// up to 3 min ago`), or which of its processes still show their resident
+/// memory: for its RAM figure's title. Nothing when it is fresh.
+pub(super) struct MemoryAge(pub(super) Option<RowNow>);
+
+/// How old proportional memory must be for its title to say so.
+const STALE_AFTER: u64 = 5;
+
+impl fmt::Display for MemoryAge {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Some(row) = self.0 else {
+            return Ok(());
+        };
+        let figures = &row.figures;
+        match figures.resident_only {
+            0 => {}
+            n if n == figures.processes => {
+                return f.write_str(
+                    "Resident memory (RSS), shared pages counted in full: its proportional \
+                     memory is not read yet",
+                );
+            }
+            1 => f.write_str("1 process shows its resident memory until it is read. ")?,
+            n => write!(
+                f,
+                "{n} processes show their resident memory until it is read. "
+            )?,
+        }
+        match row.memory_age {
+            Some(age) if age >= STALE_AFTER => {
+                let up_to = if figures.processes > 1 { "up to " } else { "" };
+                write!(f, "Proportional memory read {up_to}")?;
+                if age < 120 {
+                    write!(f, "{age} s ago")
+                } else {
+                    write!(f, "{} min ago", age / 60)
+                }
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// A memory change: `+512 MiB`, `−1.2 GiB`, or a dash for none or none
+/// known.
+pub(super) struct Changed(pub(super) Option<i64>);
+
+impl fmt::Display for Changed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some(change) if change.unsigned_abs() >= 1 << 20 => {
+                f.write_str(if change > 0 { "+" } else { "−" })?;
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "bytes beyond 2^53 are past any machine's memory"
+                )]
+                let size = change.unsigned_abs() as f64;
+                Unit::Bytes.show(size).fmt(f)
+            }
+            _ => f.write_str("–"),
+        }
+    }
+}
+/// How many apps "Everything else" holds.
+pub(super) struct Apps(pub(super) u32);
+
+impl fmt::Display for Apps {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            1 => write!(f, "1 app"),
+            n => write!(f, "{n} apps"),
+        }
+    }
+}
+
+/// A line's depth, as its `data-depth`.
+pub(super) struct Depth(pub(super) u8);
+
+impl fmt::Display for Depth {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// A counting line's text.
+pub(super) struct More(pub(super) u32);
+
+impl fmt::Display for More {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} more", self.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MemoryAge, RowNow, young};
+    use crate::apptable::{Change, Row};
+
+    fn row(processes: u32, resident_only: u32, age: Option<u64>) -> RowNow {
+        let mut row = RowNow::of(&Row::default());
+        row.figures.processes = processes;
+        row.figures.resident_only = resident_only;
+        row.memory_age = age;
+        row
+    }
+
+    #[test]
+    fn a_ram_title_says_how_old_its_proportional_memory_is() {
+        let title = |row| MemoryAge(Some(row)).to_string();
+        assert_eq!(title(row(1, 0, Some(2))), "", "fresh");
+        assert_eq!(
+            title(row(1, 0, Some(40))),
+            "Proportional memory read 40 s ago"
+        );
+        assert_eq!(
+            title(row(12, 0, Some(300))),
+            "Proportional memory read up to 5 min ago"
+        );
+        assert_eq!(
+            title(row(3, 3, None)),
+            "Resident memory (RSS), shared pages counted in full: its proportional memory \
+             is not read yet"
+        );
+        assert_eq!(
+            title(row(3, 1, Some(9))),
+            "1 process shows its resident memory until it is read. Proportional memory \
+             read up to 9 s ago"
+        );
+        assert_eq!(MemoryAge(None).to_string(), "");
+    }
+
+    #[test]
+    fn a_change_since_a_row_was_first_seen_is_marked() {
+        let with = |change| {
+            let mut now = row(1, 0, None);
+            now.change = change;
+            young(Some(now))
+        };
+        assert_eq!(
+            with(Some(Change {
+                bytes: 5,
+                full: false
+            })),
+            "true"
+        );
+        assert_eq!(
+            with(Some(Change {
+                bytes: 5,
+                full: true
+            })),
+            "false"
+        );
+        assert_eq!(with(None), "false");
+    }
+}

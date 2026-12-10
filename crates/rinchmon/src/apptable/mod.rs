@@ -75,6 +75,9 @@ pub struct Row {
     /// is known (two samples of an app; a process's first sample, or its
     /// proportional memory first read).
     pub change: Option<Change>,
+    /// How old the oldest proportional memory figure in its RAM was, as of
+    /// the sample; `None` when none is.
+    pub memory_age: Option<Duration>,
     /// When it ended; `None` while it runs.
     pub ended: Option<Instant>,
     /// What its name card shows.
@@ -98,6 +101,11 @@ pub struct Card {
     /// processes' and the page cache and kernel memory they caused. An
     /// app's, when it is a unit with cgroup v2 accounting.
     pub charged: Option<u64>,
+    /// The page cache its cgroup is charged (`memory.stat`'s `file`).
+    pub cache: Option<u64>,
+    /// The kernel memory its cgroup is charged, network buffers included
+    /// ([`CgroupMemory::kernel_memory`](rinchmon_probe::apps::CgroupMemory::kernel_memory)).
+    pub kernel: Option<u64>,
     /// How many instances an app merges (one per unit, or per heading
     /// process).
     pub instances: u32,
@@ -117,6 +125,8 @@ impl Clone for Card {
         self.nice = source.nice;
         self.cgroup.clone_from(&source.cgroup);
         self.charged = source.charged;
+        self.cache = source.cache;
+        self.kernel = source.kernel;
         self.instances = source.instances;
     }
 }
@@ -140,6 +150,7 @@ impl Clone for Row {
         self.tag.clone_from(&source.tag);
         self.figures = source.figures;
         self.change = source.change;
+        self.memory_age = source.memory_age;
         self.ended = source.ended;
         self.card.clone_from(&source.card);
     }

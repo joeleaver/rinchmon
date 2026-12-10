@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use super::cgroup::{CgroupFiles, CgroupStats};
+use super::cgroup::{CgroupFiles, CgroupReads, CgroupStats};
 use super::desktop::{desktop_dirs, lookup_name};
 use super::group::{Grouping, UnitKind, grouping};
 use super::history::History;
@@ -200,12 +200,12 @@ impl AppTracker {
     /// apps, and adds a value to each app's history. `at` is when the
     /// processes were read.
     ///
-    /// With `read_cgroups`, each unit's cgroup files are read again (six
-    /// files an app, a third of the cost of an update on a desktop);
-    /// without it, only those of apps that appeared since the last update
-    /// are, and the others keep what they last read, which their
+    /// `reads` says which of each unit's cgroup files are read again (six
+    /// files an app, a third of the cost of an update on a desktop). An
+    /// app that appeared since the last update has them all read; the
+    /// others keep what they last read, which their
     /// [`CgroupStats::cpu_using`] is taken over.
-    pub fn update(&mut self, processes: &[Process], at: Instant, read_cgroups: bool) {
+    pub fn update(&mut self, processes: &[Process], at: Instant, reads: CgroupReads) {
         for app in &mut self.apps {
             app.seen = false;
         }
@@ -232,9 +232,11 @@ impl AppTracker {
         }
         for app in &mut self.apps {
             if let (Key::Cgroup(path), Some(stats)) = (&app.key, &mut app.cgroup)
-                && (read_cgroups || !app.cgroup_read)
+                && (reads != CgroupReads::New || !app.cgroup_read)
             {
-                self.cgroups.read(path, stats, &mut app.last_cpu, at);
+                let memory_stat = reads == CgroupReads::All || !app.cgroup_read;
+                self.cgroups
+                    .read(path, stats, &mut app.last_cpu, at, memory_stat);
                 app.cgroup_read = true;
             }
             let totals = &app.totals;

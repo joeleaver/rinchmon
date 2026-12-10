@@ -75,6 +75,12 @@ impl AppTable {
         self.io_measured = processes.is_some_and(|processes| processes.delay_accounting);
         if let Some(processes) = processes {
             self.fill_apps(processes, at, change_over);
+            for row in &mut self.rows[..self.len] {
+                row.memory_age = row
+                    .figures
+                    .memory_read
+                    .map(|read| at.saturating_duration_since(read));
+            }
         }
         self.keep_ended(at);
     }
@@ -96,6 +102,9 @@ impl AppTable {
                 row.card.instances += 1;
                 let charged = app.cgroup().and_then(|stats| stats.memory.ok());
                 row.card.charged = sum(row.card.charged, charged);
+                let (cache, kernel) = breakdown(app);
+                row.card.cache = sum(row.card.cache, cache);
+                row.card.kernel = sum(row.card.kernel, kernel);
                 group
             } else {
                 let group = self.slot(id, None);
@@ -106,6 +115,7 @@ impl AppTable {
                 row.change = app_change(app, change_over);
                 row.card.instances = 1;
                 row.card.charged = app.cgroup().and_then(|stats| stats.memory.ok());
+                (row.card.cache, row.card.kernel) = breakdown(app);
                 match app.first_root() {
                     Some(root) => fill_card(&mut row.card, &processes[root], ticks),
                     None => clear_card(&mut row.card),
@@ -155,6 +165,8 @@ impl AppTable {
             write_label(row, label(process, parent));
             fill_card(&mut row.card, process, ticks);
             row.card.charged = None;
+            row.card.cache = None;
+            row.card.kernel = None;
             row.card.instances = 0;
             let mut child = node.first_child;
             while let Some(at) = child {
@@ -196,6 +208,7 @@ impl AppTable {
             slot.tag.clone_from(&row.tag);
             slot.figures = row.figures;
             slot.change = row.change;
+            slot.memory_age = row.memory_age;
             slot.card.clone_from(&row.card);
             slot.ended = Some(ended);
         }
@@ -270,6 +283,16 @@ impl AppTable {
 }
 
 /// The sum of two figures known for some instances: known when either is.
+/// The page cache and kernel memory `app`'s cgroup is charged, when it is
+/// a unit whose `memory.stat` was read.
+fn breakdown(app: &App) -> (Option<u64>, Option<u64>) {
+    let stat = app.cgroup().and_then(|stats| stats.memory_stat.ok());
+    (
+        stat.and_then(|stat| stat.file),
+        stat.and_then(|stat| stat.kernel_memory()),
+    )
+}
+
 /// How `app`'s memory changed over its last `samples` samples.
 fn app_change(app: &App, samples: usize) -> Option<Change> {
     let history = app.history();

@@ -2,6 +2,7 @@
 //! what each subtree uses.
 
 use std::cmp::Reverse;
+use std::time::Instant;
 
 use crate::process::Process;
 
@@ -28,6 +29,10 @@ pub struct Totals {
     /// [`waiting`](Self::waiting) or [`io`](Self::io): new ones, and those
     /// not asked for.
     pub waits_unknown: u32,
+    /// How many of the [`waits_unknown`](Self::waits_unknown) processes
+    /// started since the sample before: their waits take two samples to
+    /// measure.
+    pub waits_new: u32,
     /// Memory in bytes, as [`Process::ram`]: proportional (PSS), except
     /// for the [`resident_only`](Self::resident_only) processes.
     pub ram: u64,
@@ -37,6 +42,9 @@ pub struct Totals {
     /// their resident figures (RSS), because their proportional ones have
     /// not been read: shared pages are counted in full in each of them.
     pub resident_only: u32,
+    /// When the oldest of the proportional figures in
+    /// [`ram`](Self::ram) was read; `None` when none is.
+    pub memory_read: Option<Instant>,
 }
 
 impl Totals {
@@ -51,9 +59,14 @@ impl Totals {
             waiting: load.waiting,
             io: load.io,
             waits_unknown: u32::from(load.waiting.is_none()),
+            waits_new: u32::from(load.waiting.is_none() && process.is_new()),
             ram: process.ram(),
             swap: process.swap(),
             resident_only: u32::from(!process.proportional()),
+            memory_read: process
+                .memory()
+                .filter(|(_, detail)| detail.is_ok())
+                .map(|(at, _)| at),
         }
     }
 
@@ -71,10 +84,15 @@ impl Totals {
         add_known(&mut self.waiting, other.waiting);
         add_known(&mut self.io, other.io);
         self.waits_unknown += other.waits_unknown;
+        self.waits_new += other.waits_new;
         self.processes += other.processes;
         self.ram += other.ram;
         self.swap += other.swap;
         self.resident_only += other.resident_only;
+        self.memory_read = match (self.memory_read, other.memory_read) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
     }
 }
 
@@ -230,9 +248,11 @@ mod tests {
             waiting: Some(0.125),
             io: None,
             waits_unknown: 0,
+            waits_new: 0,
             ram: 5,
             swap: 7,
             resident_only: 1,
+            memory_read: None,
         };
         let mut sum = Totals::default();
         sum.add(&measured);
@@ -250,10 +270,12 @@ mod tests {
             using: 0.5,
             ram: 10,
             waits_unknown: 1,
+            waits_new: 1,
             ..Totals::default()
         };
         sum.add(&unread);
         assert_eq!((sum.waiting, sum.waits_unknown), (Some(0.25), 1));
+        assert_eq!(sum.waits_new, 1);
         assert_eq!(sum.using, 1.0);
         sum.add(&measured);
         assert_eq!((sum.waiting, sum.waits_unknown), (Some(0.375), 1));

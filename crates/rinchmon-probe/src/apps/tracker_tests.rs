@@ -59,7 +59,7 @@ fn app_named<'a>(tracker: &'a AppTracker, name: &str) -> (usize, &'a App) {
 fn the_captured_processes_in_their_apps() {
     let processes = captured();
     let mut tracker = tracker();
-    tracker.update(&processes, Instant::now(), true);
+    tracker.update(&processes, Instant::now(), CgroupReads::All);
     let apps: Vec<(&str, AppKind)> = tracker
         .apps()
         .iter()
@@ -105,7 +105,7 @@ fn the_captured_processes_in_their_apps() {
 fn subtrees_add_up() {
     let processes = captured();
     let mut tracker = tracker();
-    tracker.update(&processes, Instant::now(), true);
+    tracker.update(&processes, Instant::now(), CgroupReads::All);
     let nodes = tracker.nodes();
     let at = |pid: u32| {
         processes
@@ -136,7 +136,7 @@ fn a_units_cgroup_is_read() {
     let processes = captured();
     let mut tracker = tracker();
     let at = Instant::now();
-    tracker.update(&processes, at, true);
+    tracker.update(&processes, at, CgroupReads::All);
     let (_, claude) = app_named(&tracker, "Claude");
     let stats = claude.cgroup().expect("a unit has its cgroup read");
     assert!(stats.memory.is_ok_and(|bytes| bytes > 0));
@@ -156,7 +156,7 @@ fn a_units_cgroup_is_read() {
         Ok(11_533_674_100)
     );
     assert_eq!(stats.cpu_using, None, "one reading measures no rate");
-    tracker.update(&processes, at + Duration::from_secs(1), true);
+    tracker.update(&processes, at + Duration::from_secs(1), CgroupReads::All);
     let (_, claude) = app_named(&tracker, "Claude");
     assert_eq!(claude.cgroup().expect("read").cpu_using, Some(0.0));
     let (_, kernel) = app_named(&tracker, "Kernel");
@@ -168,20 +168,20 @@ fn cgroups_are_read_again_only_when_asked() {
     let processes = captured();
     let mut tracker = tracker();
     let at = Instant::now();
-    tracker.update(&processes, at, false);
+    tracker.update(&processes, at, CgroupReads::New);
     let (_, claude) = app_named(&tracker, "Claude");
     assert!(
         claude.cgroup().expect("a unit").cpu.is_ok(),
         "a new app's cgroup is read without being asked"
     );
-    tracker.update(&processes, at + Duration::from_secs(1), false);
+    tracker.update(&processes, at + Duration::from_secs(1), CgroupReads::New);
     let (_, claude) = app_named(&tracker, "Claude");
     assert_eq!(
         claude.cgroup().expect("a unit").cpu_using,
         None,
         "not read again"
     );
-    tracker.update(&processes, at + Duration::from_secs(2), true);
+    tracker.update(&processes, at + Duration::from_secs(2), CgroupReads::All);
     let (_, claude) = app_named(&tracker, "Claude");
     assert_eq!(claude.cgroup().expect("a unit").cpu_using, Some(0.0));
 }
@@ -190,7 +190,7 @@ fn cgroups_are_read_again_only_when_asked() {
 fn an_app_without_a_desktop_entry_is_named_by_its_id() {
     let processes = captured();
     let mut tracker = AppTracker::new(&desktop(), 4).with_desktop_dirs(Vec::new());
-    tracker.update(&processes, Instant::now(), true);
+    tracker.update(&processes, Instant::now(), CgroupReads::All);
     let names: Vec<&str> = tracker.apps().iter().map(App::name).collect();
     assert_eq!(names, ["Kernel", "init", "pipewire", "Claude", "konsole"]);
 }
@@ -223,7 +223,7 @@ fn without_units_processes_are_grouped_under_the_one_heading_them() {
         .expect("lists")
         .to_vec();
     let mut tracker = AppTracker::new(&source, 4).with_desktop_dirs(Vec::new());
-    tracker.update(&processes, Instant::now(), true);
+    tracker.update(&processes, Instant::now(), CgroupReads::All);
     let apps: Vec<(&str, AppKind, u32)> = tracker
         .apps()
         .iter()
@@ -264,7 +264,11 @@ fn a_history_is_kept_while_its_app_lasts_and_reused_after() {
         let processes = reader
             .sample(at + Duration::from_secs(second), &Reads::default())
             .expect("lists");
-        tracker.update(processes, at + Duration::from_secs(second), true);
+        tracker.update(
+            processes,
+            at + Duration::from_secs(second),
+            CgroupReads::All,
+        );
     }
     let history = tracker.apps()[0].history();
     assert_eq!(history.ram.len(), 3, "the ring holds three samples");
@@ -288,7 +292,7 @@ fn a_history_is_kept_while_its_app_lasts_and_reused_after() {
     let processes = reader
         .sample(at + Duration::from_secs(4), &Reads::default())
         .expect("lists");
-    tracker.update(processes, at + Duration::from_secs(4), true);
+    tracker.update(processes, at + Duration::from_secs(4), CgroupReads::All);
     let apps = tracker.apps();
     assert_eq!(apps.len(), 1);
     assert_eq!(apps[0].name(), "two");
@@ -328,7 +332,7 @@ fn an_app_ending_between_others_leaves_them_in_line() {
             .sample(at, &Reads::default())
             .expect("lists")
             .to_vec();
-        tracker.update(&processes, at, true);
+        tracker.update(&processes, at, CgroupReads::All);
         processes
     };
     sample(&mut tracker, 0);

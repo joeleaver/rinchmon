@@ -116,7 +116,7 @@ impl ProcessReader {
     #[must_use]
     pub fn new(source: &Source) -> Self {
         let proc_dir = source.proc_path("");
-        Self {
+        let mut reader = Self {
             source: source.clone(),
             files: Files {
                 proc_root: proc_dir.to_string_lossy().trim_end_matches('/').to_owned(),
@@ -135,7 +135,9 @@ impl ProcessReader {
             next: Vec::new(),
             spare: Vec::new(),
             ended: Vec::new(),
-        }
+        };
+        reader.files.read_delay_accounting();
+        reader
     }
 
     /// Lists and reads every process now, `at` being the caller's clock
@@ -160,7 +162,10 @@ impl ProcessReader {
                 source,
             })?;
         self.pids.sort_unstable();
-        if !reads.waiting_of.is_empty() {
+        // Whether delay accounting is on is read when the reader is made,
+        // and again with the folders, so turning it on shows within a
+        // refresh.
+        if reads.refresh {
             self.files.read_delay_accounting();
         }
         let mut old = self.processes.drain(..).peekable();
@@ -190,9 +195,10 @@ impl ProcessReader {
         Ok(&self.processes)
     }
 
-    /// Whether the kernel's delay accounting was on when waits were last
-    /// read: without it no process's [`io`](super::ProcessLoad::io) is
-    /// known. `false` until a sample has read waits.
+    /// Whether the kernel's delay accounting was on when it was last read
+    /// (when the reader was made, and on each
+    /// [`refresh`](Reads::refresh)): without it no process's
+    /// [`io`](super::ProcessLoad::io) is known.
     #[must_use]
     pub fn delay_accounting(&self) -> bool {
         self.files.delay_accounting

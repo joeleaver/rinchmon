@@ -194,9 +194,9 @@ fn a_process_row_shows_its_memory_change_marked_while_young() {
     assert_eq!((first.bytes, first.full), (0, false));
 
     // Its resident pages double, from 256 to 512.
-    let stat = dir.path().join("proc/900/stat");
-    let text = std::fs::read_to_string(&stat).expect("stat");
-    std::fs::write(&stat, text.replace(" 256 ", " 512 ")).expect("written");
+    let stat_file = dir.path().join("proc/900/stat");
+    let text = std::fs::read_to_string(&stat_file).expect("stat");
+    std::fs::write(&stat_file, text.replace(" 256 ", " 512 ")).expect("written");
     fill(&mut table, &mut collectors, start + Duration::from_secs(30));
     let (young, after) = row_of(&table);
     let grown = i64::try_from(after - before).expect("a small change");

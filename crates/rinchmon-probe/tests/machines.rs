@@ -7,7 +7,7 @@ mod support;
 use std::time::{Duration, Instant};
 
 use rinchmon_probe::Unavailable;
-use rinchmon_probe::apps::{App, AppTracker};
+use rinchmon_probe::apps::{App, AppTracker, CgroupReads};
 use rinchmon_probe::disk::DiskKind;
 use rinchmon_probe::mounts::MountDevice;
 use rinchmon_probe::net::NetKind;
@@ -234,7 +234,7 @@ fn every_process_reader_reads_every_machine_with_processes() {
             let processes = reader
                 .sample(at, &reads)
                 .unwrap_or_else(|why| panic!("{name}: {why}"));
-            tracker.update(processes, at, true);
+            tracker.update(processes, at, CgroupReads::All);
         }
         let apps: Vec<_> = tracker.apps().iter().map(App::name).collect();
         assert_eq!(apps, expected.apps, "{name}");

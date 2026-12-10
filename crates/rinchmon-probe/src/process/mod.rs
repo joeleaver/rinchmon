@@ -73,6 +73,8 @@ pub struct Process {
     /// Whether a sample has read it: a process kept to stand for a new
     /// one has not.
     read: bool,
+    /// Whether the last sample was the first to read it.
+    new: bool,
     comm: String,
     stat: ProcStat,
     /// Its resident memory in bytes, from `stat` on every sample.
@@ -105,6 +107,7 @@ impl Process {
         Self {
             pid,
             read: false,
+            new: false,
             comm: String::new(),
             stat: ProcStat::default(),
             resident: 0,
@@ -130,6 +133,7 @@ impl Process {
     fn reset(&mut self, pid: u32) {
         self.pid = pid;
         self.read = false;
+        self.new = false;
         self.comm.clear();
         self.stat = ProcStat::default();
         self.resident = 0;
@@ -147,6 +151,13 @@ impl Process {
         self.load = ProcessLoad::default();
         self.counters = load::Counters::default();
         self.minutes.clear();
+    }
+
+    /// Whether the last sample was the first to read it: it started since
+    /// the sample before (or the pid was taken by a new process).
+    #[must_use]
+    pub fn is_new(&self) -> bool {
+        self.new
     }
 
     /// Its process id.

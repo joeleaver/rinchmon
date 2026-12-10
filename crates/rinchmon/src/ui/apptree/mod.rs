@@ -10,6 +10,7 @@
 
 mod card;
 mod row;
+mod text;
 
 use std::cell::RefCell;
 use std::rc::Rc;

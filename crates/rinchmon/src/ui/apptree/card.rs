@@ -6,8 +6,8 @@ use std::time::{Duration, SystemTime};
 
 use rinch::prelude::*;
 
-use super::Tree;
 use super::row::RowNow;
+use super::{Tree, TreeKind};
 use crate::apptable::RowId;
 use crate::graph::Unit;
 
@@ -86,7 +86,14 @@ pub(super) fn card(
     .into_iter()
     .filter(|(_, value)| !value.is_empty())
     .collect();
-    let charged = facts.charged;
+    // Load's waiting leaves out processes not measured yet; the card says
+    // which. The line comes and goes with them; its text follows samples.
+    let unknown = Memo::new(move || {
+        tree.kind == TreeKind::Load && now.get().is_some_and(|row| row.figures.waits_unknown > 0)
+    });
+    let charged = facts
+        .charged
+        .map(|charged| Charged(charged, facts.cache, facts.kernel).to_string());
     rsx! {
         div {
             class: "rinchmon-hover-card rinchmon-name-card",
@@ -105,10 +112,16 @@ pub(super) fn card(
                 span { class: "rinchmon-name-card-key", "Priority" }
                 span { class: "rinchmon-name-card-value", {move || Priority(now.get().and_then(|row| row.nice))} }
             }
-            if let Some(charged) = charged {
+            if unknown.get() {
+                div { class: "rinchmon-name-card-row",
+                    span { class: "rinchmon-name-card-key", "Waiting" }
+                    span { class: "rinchmon-name-card-value", {move || Unknown(now.get())} }
+                }
+            }
+            if let Some(charged) = charged.clone() {
                 div { class: "rinchmon-name-card-row",
                     span { class: "rinchmon-name-card-key", "Charged" }
-                    span { class: "rinchmon-name-card-value", {Charged(charged).to_string()} }
+                    span { class: "rinchmon-name-card-value", {charged} }
                 }
             }
         }
@@ -187,8 +200,39 @@ impl fmt::Display for Priority {
     }
 }
 
-/// What a unit's cgroup is charged.
-struct Charged(u64);
+/// Why a row's waiting is marked as at least its figure: the processes
+/// under it whose waiting is not known.
+struct Unknown(Option<RowNow>);
+
+impl fmt::Display for Unknown {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Some(row) = self.0 else {
+            return Ok(());
+        };
+        let new = row.figures.waits_new;
+        let other = row.figures.waits_unknown.saturating_sub(new);
+        let plural = |n: u32| if n == 1 { "" } else { "es" };
+        if new > 0 {
+            write!(
+                f,
+                "{new} process{} started since the last sample; their waiting is not known yet",
+                plural(new)
+            )?;
+        }
+        if other > 0 {
+            if new > 0 {
+                f.write_str(". ")?;
+            }
+            write!(f, "{other} process{} not measured yet", plural(other))?;
+        }
+        Ok(())
+    }
+}
+
+/// What a unit's cgroup is charged (`memory.current`), and of that its
+/// page cache and kernel memory, when `memory.stat` was read:
+/// `1.2 GiB: 800.0 MiB cache, 52.0 MiB kernel`.
+struct Charged(u64, Option<u64>, Option<u64>);
 
 impl fmt::Display for Charged {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -196,12 +240,16 @@ impl fmt::Display for Charged {
             clippy::cast_precision_loss,
             reason = "bytes beyond 2^53 are past any machine's memory"
         )]
-        let bytes = self.0 as f64;
-        write!(
-            f,
-            "{}, its cache and kernel memory included",
-            Unit::Bytes.show(bytes)
-        )
+        let size = |bytes: u64| Unit::Bytes.show(bytes as f64);
+        size(self.0).fmt(f)?;
+        match (self.1, self.2) {
+            (Some(cache), Some(kernel)) => {
+                write!(f, ": {} cache, {} kernel", size(cache), size(kernel))
+            }
+            (Some(cache), None) => write!(f, ": {} cache", size(cache)),
+            (None, Some(kernel)) => write!(f, ": {} kernel", size(kernel)),
+            (None, None) => f.write_str(", its cache and kernel memory included"),
+        }
     }
 }
 
@@ -209,7 +257,42 @@ impl fmt::Display for Charged {
 mod tests {
     use std::time::{Duration, SystemTime};
 
-    use super::{Place, Priority, Started};
+    use super::{Charged, Place, Priority, Started, Unknown};
+    use crate::apptable::Row;
+    use crate::ui::apptree::row::RowNow;
+
+    #[test]
+    fn unknown_waiting_says_which_processes() {
+        let row = |unknown: u32, new: u32| {
+            let mut row = RowNow::of(&Row::default());
+            row.figures.waits_unknown = unknown;
+            row.figures.waits_new = new;
+            Unknown(Some(row)).to_string()
+        };
+        assert_eq!(
+            row(1, 1),
+            "1 process started since the last sample; their waiting is not known yet"
+        );
+        assert_eq!(
+            row(5, 2),
+            "2 processes started since the last sample; their waiting is not known yet. \
+             3 processes not measured yet"
+        );
+        assert_eq!(row(0, 0), "");
+    }
+
+    #[test]
+    fn a_charge_names_its_cache_and_kernel_memory() {
+        let mib = |n: u64| n << 20;
+        assert_eq!(
+            Charged(mib(1_200), Some(mib(800)), Some(mib(52))).to_string(),
+            "1.2 GiB: 800.0 MiB cache, 52.0 MiB kernel"
+        );
+        assert_eq!(
+            Charged(mib(1_200), None, None).to_string(),
+            "1.2 GiB, its cache and kernel memory included"
+        );
+    }
 
     #[test]
     fn a_card_opens_below_its_row_when_it_fits_there_else_above() {

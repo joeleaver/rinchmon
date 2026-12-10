@@ -114,6 +114,25 @@ fn io_waits_with_delay_accounting_on() {
 }
 
 #[test]
+fn delay_accounting_is_read_at_start_and_on_a_refresh() {
+    let (dir, source) = scratch();
+    write(&dir, "proc/sys/kernel/task_delayacct", "0\n");
+    let mut reader = ProcessReader::new(&source);
+    assert!(!reader.delay_accounting());
+    write(&dir, "proc/sys/kernel/task_delayacct", "1\n");
+    reader
+        .sample(Instant::now(), &Reads::default())
+        .expect("lists");
+    assert!(!reader.delay_accounting(), "not read on every sample");
+    let refresh = Reads {
+        refresh: true,
+        ..Reads::default()
+    };
+    reader.sample(Instant::now(), &refresh).expect("lists");
+    assert!(reader.delay_accounting(), "turned on, it is seen");
+}
+
+#[test]
 fn waiting_not_asked_for_is_forgotten() {
     let mut reader = ProcessReader::new(&desktop());
     let asked = Reads {

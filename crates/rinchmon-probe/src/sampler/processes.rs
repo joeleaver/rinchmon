@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-use crate::apps::{App, AppTracker, Node};
+use crate::apps::{App, AppTracker, CgroupReads, Node};
 use crate::error::Unavailable;
 use crate::process::{
     Ended, MemoryPlan, Part, Process, ProcessReader, Reads, Staleness, stale_memory,
@@ -206,7 +206,15 @@ impl ProcessCollector {
         );
         let every = |samples: u32| self.count.is_multiple_of(u64::from(samples.max(1)));
         let refresh = every(self.plan.refresh_every);
-        let read_cgroups = every(self.plan.cgroups_every);
+        // A unit's breakdown of its memory is read at the folders' slower
+        // pace, its use at the cgroups'.
+        let cgroups = if refresh {
+            CgroupReads::All
+        } else if every(self.plan.cgroups_every) {
+            CgroupReads::Usage
+        } else {
+            CgroupReads::New
+        };
         self.count += 1;
         let reads = Reads {
             waiting_of: &self.asked.waiting_of,
@@ -219,7 +227,7 @@ impl ProcessCollector {
             .sample(at, &reads)
             .map_err(|error| Unavailable::from(&error))?;
         let processes = self.reader.processes();
-        self.tracker.update(processes, at, read_cgroups);
+        self.tracker.update(processes, at, cgroups);
         Ok(Processes {
             processes,
             apps: self.tracker.apps(),

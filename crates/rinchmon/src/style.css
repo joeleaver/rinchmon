@@ -17,7 +17,7 @@
   --rinchmon-color-well:#e0e2e4;--rinchmon-panel-border:1px solid #d1d4d7;
   --rinchmon-color-graph:#f7f8f9;--rinchmon-graph-border:1px solid #e1e3e5;--rinchmon-color-grid:#e1e3e5;--rinchmon-color-grid-minor:transparent;
   --rinchmon-color-cpu-user:#1d99f3;--rinchmon-color-cpu-system:#f67400;--rinchmon-color-cpu-iowait:#da4453;--rinchmon-color-cpu-irq:#8e44ad;
-  --rinchmon-color-mem-used:#1d99f3;--rinchmon-color-mem-cache:#1abc9c;--rinchmon-color-mem-free:#bdc3c7;--rinchmon-color-swap:#8e44ad;--rinchmon-color-row-selected:#d4e9f6;--rinchmon-color-danger:#da4453;--rinchmon-color-danger-text:#ffffff;--rinchmon-color-swap-file:#c39bd3;--rinchmon-color-mem-zram:#3b6ea5;
+  --rinchmon-color-mem-used:#1d99f3;--rinchmon-color-mem-cache:#1abc9c;--rinchmon-color-mem-kernel:#fdbc4b;--rinchmon-color-mem-free:#bdc3c7;--rinchmon-color-swap:#8e44ad;--rinchmon-color-row-selected:#d4e9f6;--rinchmon-color-danger:#da4453;--rinchmon-color-danger-text:#ffffff;--rinchmon-color-swap-file:#c39bd3;--rinchmon-color-mem-zram:#3b6ea5;
   --rinchmon-color-psi-cpu:#1d99f3;--rinchmon-color-psi-memory:#f67400;--rinchmon-color-psi-io:#1abc9c;
   --rinchmon-color-io-read:#1d99f3;--rinchmon-color-io-write:#f67400;--rinchmon-color-gpu:#c0392b;--rinchmon-color-sensor:#27ae60;--rinchmon-color-hot:#da4453;
   --rinchmon-color-load-using:#1d99f3;--rinchmon-color-load-waiting:#f67400;--rinchmon-color-load-io:#8e44ad;--rinchmon-color-capacity:#232629;
@@ -27,7 +27,7 @@
   --rinchmon-color-well:#2c3034;--rinchmon-panel-border:1px solid #33373b;
   --rinchmon-color-graph:#1b1d20;--rinchmon-graph-border:1px solid #2c3034;--rinchmon-color-grid:#2c3034;--rinchmon-color-grid-minor:transparent;
   --rinchmon-color-cpu-user:#3daee9;--rinchmon-color-cpu-system:#f67400;--rinchmon-color-cpu-iowait:#ed5565;--rinchmon-color-cpu-irq:#b37fd1;
-  --rinchmon-color-mem-used:#3daee9;--rinchmon-color-mem-cache:#1abc9c;--rinchmon-color-mem-free:#4d5459;--rinchmon-color-swap:#b37fd1;--rinchmon-color-row-selected:#1e4b66;--rinchmon-color-danger:#c0392b;--rinchmon-color-danger-text:#ffffff;--rinchmon-color-swap-file:#6c4a80;--rinchmon-color-mem-zram:#7aa6d6;
+  --rinchmon-color-mem-used:#3daee9;--rinchmon-color-mem-cache:#1abc9c;--rinchmon-color-mem-kernel:#fdbc4b;--rinchmon-color-mem-free:#4d5459;--rinchmon-color-swap:#b37fd1;--rinchmon-color-row-selected:#1e4b66;--rinchmon-color-danger:#c0392b;--rinchmon-color-danger-text:#ffffff;--rinchmon-color-swap-file:#6c4a80;--rinchmon-color-mem-zram:#7aa6d6;
   --rinchmon-color-psi-cpu:#3daee9;--rinchmon-color-psi-memory:#f67400;--rinchmon-color-psi-io:#1abc9c;
   --rinchmon-color-io-read:#3daee9;--rinchmon-color-io-write:#f67400;--rinchmon-color-gpu:#ed5565;--rinchmon-color-sensor:#2ecc71;--rinchmon-color-hot:#ed5565;
   --rinchmon-color-load-using:#3daee9;--rinchmon-color-load-waiting:#f67400;--rinchmon-color-load-io:#b37fd1;--rinchmon-color-capacity:#fcfcfc;

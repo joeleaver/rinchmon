@@ -10,7 +10,7 @@
 
 use std::time::{Duration, Instant};
 
-use rinchmon_probe::apps::AppTracker;
+use rinchmon_probe::apps::{AppTracker, CgroupReads};
 use rinchmon_probe::process::{Part, Process, ProcessReader, Reads};
 use rinchmon_probe::sampler::{Collectors, ProcessPlan, SharedDemand};
 use rinchmon_probe::{ProbeError, Source};
@@ -42,20 +42,19 @@ fn main() -> Result<(), ProbeError> {
     each_read(&mut reader, samples, &every, &on_screen)?;
 
     let mut apps = AppTracker::new(&source, 600);
-    for read_cgroups in [false, true] {
+    for (reads, name) in [
+        (CgroupReads::New, "grouping into apps"),
+        (CgroupReads::Usage, "grouping, with cgroups' use"),
+        (CgroupReads::All, "grouping, with all cgroup files"),
+    ] {
         let mut grouping = Duration::ZERO;
         for _ in 0..samples {
             let at = Instant::now();
             let processes = reader.sample(at, &Reads::default())?;
             let start = Instant::now();
-            apps.update(processes, at, read_cgroups);
+            apps.update(processes, at, reads);
             grouping += start.elapsed();
         }
-        let name = if read_cgroups {
-            "grouping, with cgroups"
-        } else {
-            "grouping into apps"
-        };
         report(name, grouping / samples, None);
     }
     println!("  ({} apps)", apps.apps().len());

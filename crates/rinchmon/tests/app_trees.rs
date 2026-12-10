@@ -11,7 +11,10 @@ use rinch::testing::TestApp;
 use support::{DESKTOP, attributes, copy_tree, has_rates, mount, texts, wait_for};
 
 /// The 2-thread virtual machine's fixture.
-const SMALL_VM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/vm-2-threads");
+const SMALL_VM: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../rinchmon-probe/tests/fixtures/vm-2-threads"
+);
 
 /// The probe's fixture of an `OpenRC` machine: init, two kernel threads,
 /// sshd with a login under it, and crond.

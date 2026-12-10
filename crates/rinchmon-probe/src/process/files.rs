@@ -64,6 +64,7 @@ impl Files {
             process.reset(pid);
         }
         let is_new = !process.read;
+        process.new = is_new;
         process.read = true;
         let renamed = process.comm != comm;
         if renamed {

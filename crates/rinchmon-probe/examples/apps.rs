@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use rinchmon_probe::apps::{AppKind, AppTracker, Label, Node, Totals, label};
+use rinchmon_probe::apps::{AppKind, AppTracker, CgroupReads, Label, Node, Totals, label};
 use rinchmon_probe::process::{Part, Process, ProcessReader, Reads};
 use rinchmon_probe::{ProbeError, Source};
 
@@ -37,7 +37,7 @@ fn main() -> Result<(), ProbeError> {
     std::thread::sleep(Duration::from_secs(1));
     let at = Instant::now();
     let processes = reader.sample(at, &reads)?;
-    tracker.update(processes, at, true);
+    tracker.update(processes, at, CgroupReads::All);
 
     let mut order: Vec<usize> = (0..tracker.apps().len()).collect();
     order.sort_by_key(|&app| std::cmp::Reverse(tracker.apps()[app].totals().ram));
