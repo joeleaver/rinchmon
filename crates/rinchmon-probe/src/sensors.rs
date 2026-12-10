@@ -1,0 +1,197 @@
+//! Hardware sensors from `/sys/class/hwmon`: each chip's temperatures, fans,
+//! voltages, power and clocks, with the labels the driver gives them.
+
+use std::path::PathBuf;
+
+use crate::error::ProbeError;
+use crate::hwmon::HwmonInputs;
+use crate::source::Source;
+use crate::sysfs;
+
+/// What a sensor measures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SensorKind {
+    /// A temperature (`temp*`), in degrees Celsius.
+    Temperature,
+    /// A fan's speed (`fan*`), in revolutions a minute.
+    Fan,
+    /// A voltage (`in*`), in volts.
+    Voltage,
+    /// Power drawn (`power*`), in watts.
+    Power,
+    /// A clock (`freq*`), in hertz. GPUs report their core and memory
+    /// clocks this way.
+    Frequency,
+}
+
+impl SensorKind {
+    /// The kind whose attribute files start with `prefix`.
+    pub(crate) fn from_prefix(prefix: &str) -> Option<Self> {
+        Some(match prefix {
+            "temp" => Self::Temperature,
+            "fan" => Self::Fan,
+            "in" => Self::Voltage,
+            "power" => Self::Power,
+            "freq" => Self::Frequency,
+            _ => return None,
+        })
+    }
+
+    /// The start of this kind's attribute file names.
+    pub(crate) fn prefix(self) -> &'static str {
+        match self {
+            Self::Temperature => "temp",
+            Self::Fan => "fan",
+            Self::Voltage => "in",
+            Self::Power => "power",
+            Self::Frequency => "freq",
+        }
+    }
+
+    /// How many of the kernel's units make one of the unit this kind is
+    /// reported in: the kernel writes millidegrees, millivolts and
+    /// microwatts.
+    fn units_per_value(self) -> f64 {
+        match self {
+            Self::Temperature | Self::Voltage => 1_000.0,
+            Self::Power => 1_000_000.0,
+            Self::Fan | Self::Frequency => 1.0,
+        }
+    }
+}
+
+/// One sensor input of a chip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sensor {
+    /// What it measures.
+    pub kind: SensorKind,
+    /// The driver's number for it among those of its kind (the `2` of
+    /// `temp2_input`). Voltages count from 0, the rest from 1.
+    pub index: u32,
+    /// The driver's name for it (`edge`, `Tctl`, `Composite`), when it gives
+    /// one.
+    pub label: Option<String>,
+    /// The reading in the kernel's units (see [`value`](Self::value)), or
+    /// `None` when it could not be read: the input refused the read, or its
+    /// device was asleep and left alone.
+    pub raw: Option<i64>,
+}
+
+impl Sensor {
+    /// The reading in the unit its [`kind`](Self::kind) names: degrees
+    /// Celsius, revolutions a minute, volts, watts or hertz.
+    #[must_use]
+    pub fn value(&self) -> Option<f64> {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "sensor readings are far below f64's 2^53 exact range"
+        )]
+        let value = self.raw.map(|raw| raw as f64 / self.kind.units_per_value());
+        value
+    }
+}
+
+/// One hwmon chip: a driver's set of sensors.
+#[derive(Debug, Clone)]
+pub struct HwmonChip {
+    id: String,
+    name: Option<String>,
+    inputs: HwmonInputs,
+}
+
+impl HwmonChip {
+    /// The kernel's name for the chip's directory (`hwmon3`). Numbers are
+    /// handed out as drivers load, so they can differ from one boot to the
+    /// next.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// The driver's name for the chip (`k10temp`, `nvme`, `amdgpu`).
+    #[must_use]
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    /// Its sensors, temperatures first, then fans, voltages, power and
+    /// clocks, each kind in the driver's order.
+    #[must_use]
+    pub fn sensors(&self) -> &[Sensor] {
+        self.inputs.sensors()
+    }
+}
+
+/// Reads every hwmon chip's sensors on each [`sample`](Self::sample).
+///
+/// The chips and their inputs are found on the first sample and kept: a
+/// steady sample reads only the value files, into one reused buffer, and
+/// allocates nothing. Chips come and go only when drivers load or unload;
+/// call [`rescan`](Self::rescan) to find them again.
+///
+/// Some chips are slow to answer, though cheap in CPU: each NVMe
+/// temperature read sends the drive a command (2 to 3 ms here), and memory
+/// modules' `spd5118` sensors are read over SMBus (about 1.5 ms). A sample
+/// can block for tens of milliseconds, so take it off the UI thread.
+#[derive(Debug)]
+pub struct SensorsReader {
+    dir: PathBuf,
+    buf: String,
+    chips: Vec<HwmonChip>,
+    scanned: bool,
+}
+
+impl SensorsReader {
+    /// A reader of `source`'s `sys/class/hwmon`.
+    #[must_use]
+    pub fn new(source: &Source) -> Self {
+        Self {
+            dir: source.sys_path("class/hwmon"),
+            buf: String::new(),
+            chips: Vec::new(),
+            scanned: false,
+        }
+    }
+
+    /// Finds the chips and their inputs again; the next sample reads them.
+    ///
+    /// # Errors
+    ///
+    /// [`ProbeError::Read`] when the class directory or a chip's directory
+    /// exists but cannot be listed.
+    pub fn rescan(&mut self) -> Result<(), ProbeError> {
+        self.chips.clear();
+        for id in sysfs::list_dir(&self.dir)? {
+            let dir = self.dir.join(&id);
+            self.chips.push(HwmonChip {
+                name: sysfs::read_text(&dir.join("name")),
+                inputs: HwmonInputs::discover(&dir)?,
+                id,
+            });
+        }
+        self.scanned = true;
+        Ok(())
+    }
+
+    /// Reads every chip's sensors now. A chip whose device is runtime
+    /// suspended is left alone, and its sensors have no value.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`rescan`](Self::rescan) on the first sample, and
+    /// [`ProbeError::Parse`] when an input holds something other than a
+    /// number.
+    pub fn sample(&mut self) -> Result<&[HwmonChip], ProbeError> {
+        if !self.scanned {
+            self.rescan()?;
+        }
+        for chip in &mut self.chips {
+            chip.inputs.sample(&mut self.buf)?;
+        }
+        Ok(&self.chips)
+    }
+}
+
+#[cfg(test)]
+#[path = "sensors_tests.rs"]
+mod tests;

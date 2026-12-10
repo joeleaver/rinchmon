@@ -1,0 +1,335 @@
+//! Block devices from `/proc/diskstats`, told apart and described through
+//! `/sys/class/block`: I/O counters, and from two samples, rates and
+//! utilisation.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crate::error::{ParseError, ProbeError};
+use crate::rate::{per_second, share_of};
+use crate::source::Source;
+use crate::sysfs;
+
+/// The size of the sectors `/proc/diskstats` and a device's `size` count
+/// in, whatever the device's own block size.
+const SECTOR_BYTES: u64 = 512;
+
+/// A block device's I/O counters since it appeared.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DiskCounters {
+    /// Reads completed.
+    pub reads: u64,
+    /// Bytes read.
+    pub read_bytes: u64,
+    /// Milliseconds spent on reads, added up over every read.
+    pub read_ms: u64,
+    /// Writes completed.
+    pub writes: u64,
+    /// Bytes written.
+    pub written_bytes: u64,
+    /// Milliseconds spent on writes, added up over every write.
+    pub write_ms: u64,
+    /// Requests in flight now.
+    pub in_flight: u64,
+    /// Milliseconds during which at least one request was in flight.
+    pub io_ms: u64,
+    /// Milliseconds of I/O weighted by the requests in flight: its growth
+    /// over an interval, divided by the interval, is the average queue
+    /// depth.
+    pub weighted_io_ms: u64,
+}
+
+impl DiskCounters {
+    /// What the device did between `earlier` and `self`, taken `interval`
+    /// apart.
+    ///
+    /// A counter that went backwards (the device was removed and added
+    /// again) is read as no activity, and with no time between the two
+    /// everything is zero.
+    #[must_use]
+    pub fn rates_since(&self, earlier: &DiskCounters, interval: Duration) -> DiskRates {
+        let busy_ms = self.io_ms.saturating_sub(earlier.io_ms);
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a queue depth needs no more than f32's precision"
+        )]
+        let queue_depth =
+            (per_second(self.weighted_io_ms, earlier.weighted_io_ms, interval) / 1000.0) as f32;
+        DiskRates {
+            read_bytes_per_sec: per_second(self.read_bytes, earlier.read_bytes, interval),
+            written_bytes_per_sec: per_second(self.written_bytes, earlier.written_bytes, interval),
+            reads_per_sec: per_second(self.reads, earlier.reads, interval),
+            writes_per_sec: per_second(self.writes, earlier.writes, interval),
+            utilisation: share_of(busy_ms, interval),
+            queue_depth,
+        }
+    }
+}
+
+/// What a block device did over an interval.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct DiskRates {
+    /// Bytes read a second.
+    pub read_bytes_per_sec: f64,
+    /// Bytes written a second.
+    pub written_bytes_per_sec: f64,
+    /// Reads completed a second.
+    pub reads_per_sec: f64,
+    /// Writes completed a second.
+    pub writes_per_sec: f64,
+    /// The share of the interval the device had I/O in flight, from 0 to 1.
+    /// A device that serves many requests at once (an NVM Express drive) can be
+    /// at 1 well below its limits.
+    pub utilisation: f32,
+    /// The average number of requests in flight.
+    pub queue_depth: f32,
+}
+
+/// One line of `/proc/diskstats`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DiskStat {
+    /// The device's major number.
+    pub major: u32,
+    /// The device's minor number.
+    pub minor: u32,
+    /// The kernel's name for it (`nvme0n1`, `sda2`, `loop3`).
+    pub name: String,
+    /// Its counters.
+    pub counters: DiskCounters,
+}
+
+impl DiskStat {
+    /// Whether `other` is the same device: same name and numbers.
+    fn same_device(&self, other: &DiskStat) -> bool {
+        self.major == other.major && self.minor == other.minor && self.name == other.name
+    }
+}
+
+/// Parses `/proc/diskstats` into `into`, reusing its entries and their
+/// names.
+///
+/// Fields past the eleventh (discards and flushes, on newer kernels) are
+/// not used.
+///
+/// # Errors
+///
+/// A [`ParseError`] naming the line, when a line has fewer than the
+/// fourteen fields every kernel since 2.6.25 writes, or a field the probe
+/// uses is not a number.
+pub fn parse_diskstats(text: &str, into: &mut Vec<DiskStat>) -> Result<(), ParseError> {
+    let mut count = 0;
+    for (index, line) in text.lines().enumerate() {
+        let number = index + 1;
+        let mut fields = line.split_ascii_whitespace();
+        let Some(major) = fields.next() else { continue };
+        let major = parse_field(Some(major), number, "major")?;
+        let minor = parse_field(fields.next(), number, "minor")?;
+        let name = fields
+            .next()
+            .ok_or_else(|| ParseError::new(number, "the device name is missing"))?;
+        let counters = parse_counters(fields, number)?;
+        if let Some(entry) = into.get_mut(count) {
+            if entry.name != name {
+                entry.name.clear();
+                entry.name.push_str(name);
+            }
+            entry.major = major;
+            entry.minor = minor;
+            entry.counters = counters;
+        } else {
+            into.push(DiskStat {
+                major,
+                minor,
+                name: name.to_owned(),
+                counters,
+            });
+        }
+        count += 1;
+    }
+    into.truncate(count);
+    Ok(())
+}
+
+fn parse_counters<'a>(
+    mut fields: impl Iterator<Item = &'a str>,
+    line: usize,
+) -> Result<DiskCounters, ParseError> {
+    let mut next = |name| parse_field::<u64>(fields.next(), line, name);
+    let reads = next("reads")?;
+    next("reads merged")?;
+    let read_sectors = next("sectors read")?;
+    let read_ms = next("read time")?;
+    let writes = next("writes")?;
+    next("writes merged")?;
+    let written_sectors = next("sectors written")?;
+    let write_ms = next("write time")?;
+    let in_flight = next("in flight")?;
+    let io_ms = next("I/O time")?;
+    let weighted_io_ms = next("weighted I/O time")?;
+    Ok(DiskCounters {
+        reads,
+        read_bytes: read_sectors.saturating_mul(SECTOR_BYTES),
+        read_ms,
+        writes,
+        written_bytes: written_sectors.saturating_mul(SECTOR_BYTES),
+        write_ms,
+        in_flight,
+        io_ms,
+        weighted_io_ms,
+    })
+}
+
+fn parse_field<T: std::str::FromStr>(
+    field: Option<&str>,
+    line: usize,
+    name: &str,
+) -> Result<T, ParseError> {
+    let field = field.ok_or_else(|| ParseError::new(line, format!("`{name}` is missing")))?;
+    field
+        .parse()
+        .map_err(|_| ParseError::new(line, format!("`{name}` is not a number: {field:?}")))
+}
+
+/// What sort of block device a line of `/proc/diskstats` is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DiskKind {
+    /// A whole disk backed by hardware: an NVM Express namespace, a SATA or USB
+    /// disk, an SD card.
+    Disk,
+    /// A partition of a disk (or of a virtual device). Its I/O is counted
+    /// in its disk's as well.
+    Partition,
+    /// A device the kernel makes in software: loop, ram, zram, device
+    /// mapper (LVM, LUKS), md RAID. Its I/O usually reaches a real disk
+    /// too, where it is counted again.
+    Virtual,
+}
+
+/// A block device: what it is, and its counters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Disk {
+    /// Its line of `/proc/diskstats`.
+    pub stat: DiskStat,
+    /// What sort of device it is.
+    pub kind: DiskKind,
+    /// The model the hardware reports, for a [`DiskKind::Disk`] that
+    /// reports one.
+    pub model: Option<String>,
+    /// Its size in bytes now (an empty loop device is 0), or `None` when it
+    /// could not be read.
+    pub size_bytes: Option<u64>,
+}
+
+impl Disk {
+    /// What a device is and its model, from its `/sys/class/block` entry.
+    ///
+    /// A partition has a `partition` attribute. A whole device backed by
+    /// hardware links to that hardware as `device`; one the kernel makes in
+    /// software has no such link.
+    fn describe(block: &Path, stat: DiskStat) -> Self {
+        let (kind, model) = if block.join("partition").exists() {
+            (DiskKind::Partition, None)
+        } else if block.join("device").exists() {
+            let model = sysfs::read_text(&block.join("device/model"))
+                .or_else(|| sysfs::read_text(&block.join("device/name")));
+            (DiskKind::Disk, model)
+        } else {
+            (DiskKind::Virtual, None)
+        };
+        Self {
+            stat,
+            kind,
+            model,
+            size_bytes: None,
+        }
+    }
+}
+
+/// Reads `/proc/diskstats` again on each [`sample`](Self::sample), with each
+/// device's kind, model and size.
+///
+/// A device's kind and model are looked up once, when it first appears;
+/// its size is read on every sample, since a loop device's changes when a
+/// file is attached. While the set of devices stays the same, a sample
+/// reuses every buffer and allocates nothing.
+#[derive(Debug)]
+pub struct DiskReader {
+    path: PathBuf,
+    block_dir: PathBuf,
+    buf: String,
+    stats: Vec<DiskStat>,
+    disks: Vec<Disk>,
+    /// Each disk's `size` attribute, in the same order as `disks`.
+    size_paths: Vec<PathBuf>,
+}
+
+impl DiskReader {
+    /// A reader of `source`'s `proc/diskstats` and `sys/class/block`.
+    #[must_use]
+    pub fn new(source: &Source) -> Self {
+        Self {
+            path: source.proc_path("diskstats"),
+            block_dir: source.sys_path("class/block"),
+            buf: String::new(),
+            stats: Vec::new(),
+            disks: Vec::new(),
+            size_paths: Vec::new(),
+        }
+    }
+
+    /// Reads every block device now, in the order the kernel lists them.
+    ///
+    /// # Errors
+    ///
+    /// [`ProbeError::Read`] when `/proc/diskstats` cannot be read, and
+    /// [`ProbeError::Parse`] when it, or a device's size, is not what the
+    /// kernel writes.
+    pub fn sample(&mut self) -> Result<&[Disk], ProbeError> {
+        Source::read_into(&self.path, &mut self.buf)?;
+        parse_diskstats(&self.buf, &mut self.stats).map_err(|source| ProbeError::Parse {
+            path: self.path.clone(),
+            source,
+        })?;
+        let unchanged = self.disks.len() == self.stats.len()
+            && self
+                .disks
+                .iter()
+                .zip(&self.stats)
+                .all(|(disk, stat)| disk.stat.same_device(stat));
+        if unchanged {
+            for (disk, stat) in self.disks.iter_mut().zip(&self.stats) {
+                disk.stat.counters = stat.counters;
+            }
+        } else {
+            self.rebuild();
+        }
+        for (disk, path) in self.disks.iter_mut().zip(&self.size_paths) {
+            disk.size_bytes = sysfs::read_value::<u64>(path, &mut self.buf)?
+                .map(|sectors| sectors.saturating_mul(SECTOR_BYTES));
+        }
+        Ok(&self.disks)
+    }
+
+    /// Lines the disks up with the devices just parsed, keeping what is
+    /// known of devices still present and describing new ones.
+    fn rebuild(&mut self) {
+        let mut known = std::mem::take(&mut self.disks);
+        let mut known_paths = std::mem::take(&mut self.size_paths);
+        for stat in &self.stats {
+            if let Some(at) = known.iter().position(|disk| disk.stat.same_device(stat)) {
+                let mut disk = known.swap_remove(at);
+                disk.stat.counters = stat.counters;
+                self.disks.push(disk);
+                self.size_paths.push(known_paths.swap_remove(at));
+            } else {
+                let block = self.block_dir.join(&stat.name);
+                self.size_paths.push(block.join("size"));
+                self.disks.push(Disk::describe(&block, stat.clone()));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "disk_tests.rs"]
+mod tests;
