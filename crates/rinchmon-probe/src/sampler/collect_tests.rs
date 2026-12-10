@@ -342,3 +342,31 @@ fn a_gpus_hwmon_chip_is_left_to_the_gpu_reader() {
         );
     }
 }
+
+#[test]
+fn a_gpus_hwmon_chip_is_left_alone_when_the_gpu_reader_fails() {
+    // `/sys/class/drm` cannot be listed, so no GPU reader names the
+    // amdgpu chips; they are still on display controllers, and not read.
+    let (dir, source) = crate::test_support::copy_fixture("desktop-32-threads");
+    std::fs::remove_dir_all(dir.path().join("sys/class/drm")).unwrap();
+    write(&dir, "sys/class/drm", "not a directory\n");
+    let mut collectors = Collectors::new(&source);
+    let sample = collectors.take(Instant::now(), true);
+    assert!(sample.gpus.is_err());
+    let chips = sample.sensors.unwrap().unwrap();
+    let gpu_chips: Vec<_> = chips.iter().filter(|c| c.parent().is_display()).collect();
+    assert_eq!(gpu_chips.len(), 2, "the desktop's two amdgpu chips");
+    for chip in gpu_chips {
+        assert_eq!(chip.name(), Some(Ok("amdgpu")));
+        assert!(chip.sensors().unwrap().iter().all(|s| s.value().is_none()));
+    }
+    let k10temp = chips.iter().find(|c| c.name() == Some(Ok("k10temp")));
+    assert!(
+        k10temp
+            .unwrap()
+            .sensors()
+            .unwrap()
+            .iter()
+            .all(|s| s.value().is_some())
+    );
+}

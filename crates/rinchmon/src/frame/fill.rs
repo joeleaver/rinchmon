@@ -225,8 +225,9 @@ pub(super) fn gpus(into: &mut Items<GpuValues>, gpus: Result<&[Gpu], Unavailable
             // be held: nothing says how old they are.
             let read_at = gpu.read_at();
             values.read_every = read_at.and(gpu.read_every()).map(seconds);
-            values.busy_read_every = read_at.and(gpu.busy_read_every()).map(seconds);
+            values.busy_read_every = gpu.busy_read_at().and(gpu.busy_read_every()).map(seconds);
             values.age = read_at.map(|at| seconds(taken.saturating_duration_since(at)));
+            values.waiting = gpu.waits_for_another_gpu();
             values.power_limit = optional(gpu.power_limit());
             let mut changed = match gpu.sensors() {
                 Ok(sensors) => {
@@ -303,7 +304,11 @@ pub(super) fn chips(
 ) {
     let gpus = gpus.unwrap_or_default();
     let is_shown = move |chip: &&HwmonChip| {
-        has_temperatures(chip) && !gpus.iter().any(|gpu| gpu.hwmon_chip() == Some(chip.id()))
+        // A GPU's chip is the GPU card's, and is not read for this one
+        // (`SensorsReader::sample_leaving`).
+        has_temperatures(chip)
+            && !chip.parent().is_display()
+            && !gpus.iter().any(|gpu| gpu.hwmon_chip() == Some(chip.id()))
     };
     let chip_device = |chip: &HwmonChip| {
         Device::of_chip(

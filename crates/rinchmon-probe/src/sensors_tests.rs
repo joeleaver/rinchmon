@@ -2,16 +2,30 @@ use std::io::ErrorKind;
 
 use super::*;
 use crate::hwmon::{ValueFile, parse_input_name};
+use std::time::Instant;
+
+use crate::gpu::GpuReader;
 use crate::test_support::{desktop, intel_desktop, scratch, write};
 
 const A_DIRECTORY: Unavailable = Unavailable::Unreadable(ErrorKind::IsADirectory);
 
 fn sensor(chip: &HwmonChip, kind: SensorKind, index: u32) -> &Sensor {
-    chip.sensors()
-        .unwrap()
+    find(chip.sensors().unwrap(), kind, index)
+}
+
+fn find(sensors: &[Sensor], kind: SensorKind, index: u32) -> &Sensor {
+    sensors
         .iter()
         .find(|s| s.kind == kind && s.index == index)
         .unwrap()
+}
+
+/// The sensors of the desktop's GPU whose hwmon chip is `chip`, as the GPU
+/// reader reads them: a GPU's chip is left to it.
+fn gpu_sensors(reader: &mut GpuReader, chip: &str) -> Vec<Sensor> {
+    let gpus = reader.sample(Instant::now()).unwrap();
+    let gpu = gpus.iter().find(|gpu| gpu.hwmon_chip() == Some(chip));
+    gpu.unwrap().sensors().unwrap().to_vec()
 }
 
 fn value(sensor: &Sensor) -> f64 {
@@ -33,8 +47,12 @@ fn reads_real_hwmon_chips() {
     for chip in chips {
         assert_eq!(chip.is_suspended(), Ok(false), "{}", chip.id());
         assert!(matches!(chip.name(), Some(Ok(_))), "{}", chip.id());
+        // The amdgpu chips are on display controllers: left to the GPU
+        // reader, unread here.
+        let read = !chip.parent().is_display();
+        assert_eq!(read, !["hwmon6", "hwmon7"].contains(&chip.id()));
         for sensor in chip.sensors().unwrap() {
-            assert!(matches!(sensor.raw, Some(Ok(_))), "{sensor:?}");
+            assert_eq!(matches!(sensor.raw, Some(Ok(_))), read, "{sensor:?}");
             assert!(!matches!(sensor.label, Some(Err(_))), "{sensor:?}");
         }
     }
@@ -96,12 +114,14 @@ fn a_gpu_chip_has_every_kind_in_order() {
             (SensorKind::Frequency, 2),
         ]
     );
-    let power = sensor(gpu, SensorKind::Power, 1);
+    // Its values, as the GPU reader reads them.
+    let sensors = gpu_sensors(&mut GpuReader::new(&desktop()), "hwmon6");
+    let power = find(&sensors, SensorKind::Power, 1);
     assert_eq!(power.label, Some(Ok("PPT".to_owned())));
-    assert!((value(power) - 17.0).abs() < 1e-9, "from power1_average");
-    let voltage = sensor(gpu, SensorKind::Voltage, 0);
+    assert!((value(power) - 11.0).abs() < 1e-9, "from power1_average");
+    let voltage = find(&sensors, SensorKind::Voltage, 0);
     assert!((value(voltage) - 0.039).abs() < 1e-9);
-    let mclk = sensor(gpu, SensorKind::Frequency, 2);
+    let mclk = find(&sensors, SensorKind::Frequency, 2);
     assert_eq!(mclk.label, Some(Ok("mclk".to_owned())));
     assert!((value(mclk) - 96e6).abs() < 1e-3);
 }
@@ -271,9 +291,11 @@ fn a_reading_now_wins_over_an_average() {
 
 /// Each temperature's limit on chip `index` of the capture machine.
 fn temperature_limits(chips: &[HwmonChip], index: usize) -> Vec<Option<(LimitKind, f64)>> {
-    chips[index]
-        .sensors()
-        .unwrap()
+    limits_of(chips[index].sensors().unwrap())
+}
+
+fn limits_of(sensors: &[Sensor]) -> Vec<Option<(LimitKind, f64)>> {
+    sensors
         .iter()
         .filter(|s| s.kind == SensorKind::Temperature)
         .map(|s| Some((s.limit?.kind, s.limit_value()?.unwrap())))
@@ -303,14 +325,21 @@ fn real_chips_report_their_own_limits() {
         "spd5118: its critical limit, not its 55 °C maximum"
     );
     assert_eq!(temperature_limits(chips, 4), [critical(85.0)]);
+    // The GPUs' chips, as the GPU reader reads them.
+    let mut gpus = GpuReader::new(&desktop());
+    let discrete = gpu_sensors(&mut gpus, "hwmon6");
     assert_eq!(
-        temperature_limits(chips, 6),
+        limits_of(&discrete),
         [critical(110.0), critical(110.0), critical(108.0)],
         "amdgpu: edge, junction, mem"
     );
-    assert_eq!(temperature_limits(chips, 7), [None], "the integrated GPU");
+    assert_eq!(
+        limits_of(&gpu_sensors(&mut gpus, "hwmon7")),
+        [None],
+        "the integrated GPU"
+    );
 
-    let fan = sensor(&chips[6], SensorKind::Fan, 1);
+    let fan = find(&discrete, SensorKind::Fan, 1);
     assert_eq!(
         fan.limit,
         Some(SensorLimit {
@@ -320,7 +349,7 @@ fn real_chips_report_their_own_limits() {
         "a fan's top speed"
     );
     assert_eq!(fan.limit_value(), Some(Ok(6_000.0)));
-    assert_eq!(sensor(&chips[6], SensorKind::Power, 1).limit, None);
+    assert_eq!(find(&discrete, SensorKind::Power, 1).limit, None);
 }
 
 #[test]

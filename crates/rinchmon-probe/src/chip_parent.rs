@@ -42,7 +42,19 @@ pub enum ChipParent {
     Other(String),
 }
 
+/// The PCI base class of display controllers (`0x03`, in the PCI-SIG's
+/// *PCI Code and ID Assignment Specification*): GPUs, discrete and
+/// integrated alike.
+const PCI_DISPLAY: u32 = 0x03;
+
 impl ChipParent {
+    /// Whether the chip is on a display controller, a GPU: a PCI function
+    /// whose base class is `0x03`.
+    #[must_use]
+    pub fn is_display(&self) -> bool {
+        matches!(self, Self::Pci { class: Some(class) } if class >> 16 == PCI_DISPLAY)
+    }
+
     /// Reads the parent of the chip in `dir`.
     pub(crate) fn read(dir: &Path) -> Self {
         let device = dir.join("device");

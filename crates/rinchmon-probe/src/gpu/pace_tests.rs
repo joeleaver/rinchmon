@@ -316,5 +316,33 @@ fn a_busy_share_from_clients_is_held_between_their_reads() {
         assert_eq!(gpu.driver(), Ok(Some("nouveau")));
         let expected = (second >= 15).then_some(Ok(0.25));
         assert_eq!(gpu.busy(), expected, "at {second} s");
+        // Its own values are read every second, its share when its
+        // clients were.
+        let at = start + SECOND * second;
+        assert_eq!(gpu.read_at(), Some(at));
+        let read = if second >= 15 { 15 } else { 0 };
+        let busy_read_at = (second >= 15).then(|| start + SECOND * read);
+        assert_eq!(gpu.busy_read_at(), busy_read_at, "at {second} s");
     }
+}
+
+#[test]
+fn a_card_whose_sibling_sleeps_says_it_waits() {
+    let (dir, source) = copy_fixture("doc-nvidia-desktop");
+    under_runtime_pm(&dir, "card0", "auto\n");
+    second_nvidia_card(&dir, "auto\n", "10000\n");
+    let status = "sys/class/drm/card1/device/power/runtime_status";
+    write(&dir, status, "suspended\n");
+    let mut reader = GpuReader::with_opener(&source, counts_opens);
+    OPENED.set(0);
+    let start = Instant::now();
+    let gpus = reader.sample(start).unwrap();
+    assert!(gpus[0].waits_for_another_gpu());
+    assert!(!gpus[1].waits_for_another_gpu(), "it is the one asleep");
+    assert_eq!(OPENED.get(), 0);
+
+    write(&dir, status, "active\n");
+    let gpus = reader.sample(start + SECOND).unwrap();
+    assert!(!gpus[0].waits_for_another_gpu());
+    assert_eq!(OPENED.get(), 1, "read as soon as both are awake");
 }

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use super::clients::Want;
 use super::nvml::{LibraryState, Opener};
 use super::readings::Readings;
-use super::{BusySource, Gpu};
+use super::{BusySource, Gpu, LibraryPace};
 use crate::sysfs;
 
 impl Gpu {
@@ -24,9 +24,20 @@ impl Gpu {
     #[must_use]
     pub fn read_every(&self) -> Option<Duration> {
         if self.library.is_some() {
-            self.library_every
+            self.library_pace.every
         } else {
             self.pace.every().filter(|_| self.takes.device)
+        }
+    }
+
+    /// When its [`busy`](Self::busy) share was read: with its own values
+    /// ([`read_at`](Self::read_at)), or, for a share from its clients, when
+    /// they were. `None` while it sleeps, or before it has one.
+    #[must_use]
+    pub fn busy_read_at(&self) -> Option<Instant> {
+        match self.busy_source? {
+            BusySource::Device => self.read_at,
+            BusySource::Clients => self.clients_read_at,
         }
     }
 
@@ -38,6 +49,15 @@ impl Gpu {
             BusySource::Device => self.read_every(),
             BusySource::Clients => self.pace.every().filter(|_| self.takes.clients),
         }
+    }
+
+    /// Whether it is awake but its values are held because another GPU its
+    /// library (NVML) serves is asleep: opening the library attaches every
+    /// card it serves, so it would wake that one. Its values are read
+    /// again when that card wakes.
+    #[must_use]
+    pub fn waits_for_another_gpu(&self) -> bool {
+        self.library_pace.waits
     }
 
     /// Whether it was awake at this sample's check.
@@ -61,9 +81,13 @@ impl Gpu {
         self.pace.every()
     }
 
-    /// Sets how often NVML is opened for the cards it serves.
-    pub(super) fn set_library_every(&mut self, every: Option<Duration>) {
-        self.library_every = every;
+    /// Sets how often NVML is opened for the cards it serves, and whether
+    /// one of them is asleep, which keeps it closed.
+    pub(super) fn set_library_pace(&mut self, every: Option<Duration>, one_asleep: bool) {
+        self.library_pace = LibraryPace {
+            every,
+            waits: one_asleep && self.is_awake(),
+        };
     }
 
     /// Its `power/runtime_status` attribute.
@@ -106,6 +130,7 @@ impl Gpu {
             self.busy_source = None;
             self.device_busy = false;
             self.read_at = None;
+            self.clients_read_at = None;
             self.hwmon.sample_awake(self.suspended, buf);
             return;
         }
@@ -161,11 +186,14 @@ impl Gpu {
         self.busy_source = busy.is_some().then_some(BusySource::Clients);
     }
 
-    /// Ends the sample `at`: when a read that takes its runtime-PM
-    /// reference was made, the next waits out its pace.
-    pub(super) fn finish(&mut self, at: Instant, clients: Want) {
-        let paced = (self.takes.device && self.device_read)
-            || (self.takes.clients && clients == Want::Read);
+    /// Ends the sample `at`, in which its clients were read or not
+    /// (`clients_read`): when a read that takes its runtime-PM reference
+    /// was made, the next waits out its pace.
+    pub(super) fn finish(&mut self, at: Instant, clients_read: bool) {
+        if clients_read {
+            self.clients_read_at = Some(at);
+        }
+        let paced = (self.takes.device && self.device_read) || (self.takes.clients && clients_read);
         if paced {
             self.pace.made(at);
         }
