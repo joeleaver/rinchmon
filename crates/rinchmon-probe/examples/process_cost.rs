@@ -146,8 +146,13 @@ fn plan(source: &Source, seconds: u32, on_screen: &[u32]) {
         let _sample = system.take(taking, false);
         let took = taking.elapsed();
         let taking = Instant::now();
-        let _sample = with.take(taking, false);
+        let sample = with.take(taking, false);
         let took_both = taking.elapsed();
+        if second + 1 == seconds
+            && let Some(Ok(processes)) = sample.processes
+        {
+            staleness(processes.processes, taking);
+        }
         if second == 0 {
             first = took_both.saturating_sub(took);
         } else {
@@ -170,6 +175,32 @@ fn plan(source: &Source, seconds: u32, on_screen: &[u32]) {
     report("  the first sample", first, None);
     let busy = both.as_secs_f64() / f64::from(samples);
     println!("  everything: {:.2} % of one CPU", busy * 100.0);
+}
+
+/// How old the proportional memory of `processes` is at `at`: the median,
+/// the 90th percentile and the oldest, over the processes it could be read
+/// for, and how many show their resident memory because it has not been
+/// read yet.
+fn staleness(processes: &[Process], at: Instant) {
+    let mut ages: Vec<Duration> = Vec::with_capacity(processes.len());
+    let mut unread = 0;
+    for process in processes {
+        match process.memory() {
+            Some((read, Ok(_))) => ages.push(at.saturating_duration_since(read)),
+            Some((_, Err(_))) => {}
+            None => unread += 1,
+        }
+    }
+    ages.sort_unstable();
+    let at_share =
+        |share: usize| ages.get((ages.len() * share / 100).min(ages.len().saturating_sub(1)));
+    println!(
+        "  proportional memory of {} processes: median {:.0?} old, 90 % within {:.0?}, oldest {:.0?}; {unread} not read yet",
+        ages.len(),
+        at_share(50).copied().unwrap_or_default(),
+        at_share(90).copied().unwrap_or_default(),
+        ages.last().copied().unwrap_or_default(),
+    );
 }
 
 /// The mean and worst time of `samples` calls of `sample`.
