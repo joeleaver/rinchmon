@@ -119,7 +119,9 @@ pub(crate) fn fake_process(dir: &tempfile::TempDir, process: &FakeProcess<'_>) {
     write(dir, &format!("proc/{pid}/schedstat"), "1000 2000 3\n");
     if let Some(cwd) = process.cwd {
         relink(dir.path().join(format!("proc/{pid}/cwd")), Path::new(cwd));
-        // Its root is the scratch directory, which stands for `/`.
+        // Its root is the scratch directory, standing for `/`: a cwd given
+        // as a path from `/` does not start with the scratch directory's
+        // path, so it is looked up below that root as it is.
         relink(dir.path().join(format!("proc/{pid}/root")), dir.path());
     }
 }

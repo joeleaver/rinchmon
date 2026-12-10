@@ -152,21 +152,7 @@ fn a_chrooted_folder_is_looked_up_below_its_root() {
         "srv/jail/src/tool/.git/HEAD",
         "ref: refs/heads/main\n",
     );
-    let jail = dir.path().join("srv/jail");
-    let cwd = jail.join("src/tool");
-    fake_process(
-        &dir,
-        &FakeProcess {
-            pid: 85,
-            cwd: Some(cwd.to_str().expect("a UTF-8 scratch path")),
-            ..FakeProcess::default()
-        },
-    );
-    // Chrooted at `/srv/jail`: the kernel writes its folder as a path
-    // here, which starts with its root's.
-    let root = dir.path().join("proc/85/root");
-    std::fs::remove_file(&root).expect("removed");
-    std::os::unix::fs::symlink(&jail, root).expect("linked");
+    chrooted(&dir, 85, "srv/jail/src/tool");
     let mut reader = ProcessReader::new(&source);
     let processes = reader.sample(Instant::now(), &REFRESH).expect("lists");
     assert_eq!(
@@ -191,4 +177,46 @@ fn a_sample_that_fails_has_seen_nothing_end() {
     std::fs::remove_dir_all(dir.path().join("proc")).expect("removed");
     assert!(reader.sample(Instant::now(), &Reads::default()).is_err());
     assert_eq!(reader.ended(), [], "not the sample before's");
+}
+
+/// A process chrooted at `<scratch>/srv/jail`, working in `<scratch>/cwd`.
+fn chrooted(dir: &tempfile::TempDir, pid: u32, cwd: &str) {
+    let cwd = dir.path().join(cwd);
+    fake_process(
+        dir,
+        &FakeProcess {
+            pid,
+            cwd: Some(cwd.to_str().expect("a UTF-8 scratch path")),
+            ..FakeProcess::default()
+        },
+    );
+    let root = dir.path().join(format!("proc/{pid}/root"));
+    std::fs::remove_file(&root).expect("removed");
+    std::os::unix::fs::symlink(dir.path().join("srv/jail"), root).expect("linked");
+}
+
+#[test]
+fn a_chroot_working_in_its_own_root() {
+    let (dir, source) = scratch();
+    write(&dir, "srv/jail/.git/HEAD", "ref: refs/heads/main\n");
+    chrooted(&dir, 86, "srv/jail");
+    let mut reader = ProcessReader::new(&source);
+    let processes = reader.sample(Instant::now(), &REFRESH).expect("lists");
+    assert_eq!(
+        processes[0].project().map(|p| p.name.as_str()),
+        Some("jail")
+    );
+}
+
+#[test]
+fn a_chroot_root_only_matches_whole_folders() {
+    let (dir, source) = scratch();
+    // `/srv/jailx/src` is outside the root `/srv/jail`: taking `/srv/jail`
+    // off it would wrongly look in the root's `x/src`.
+    write(&dir, "srv/jail/x/src/.git/HEAD", "ref: refs/heads/main\n");
+    std::fs::create_dir_all(dir.path().join("srv/jailx/src")).expect("made");
+    chrooted(&dir, 87, "srv/jailx/src");
+    let mut reader = ProcessReader::new(&source);
+    let processes = reader.sample(Instant::now(), &REFRESH).expect("lists");
+    assert_eq!(processes[0].project(), None);
 }
