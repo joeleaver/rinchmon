@@ -75,8 +75,11 @@ pub(crate) fn has_rates(app: &TestApp) -> bool {
         .is_some_and(|figure| figure != "–")
 }
 
-/// Copies the directory tree `from` into `to`, which exists, keeping
-/// symbolic links as links.
+/// Copies the directory tree `from` into `to`, which exists.
+///
+/// Symbolic links are recreated as links, not followed: a fixture's links
+/// (a process's `cwd`, sysfs's `device`) may point at paths that exist only
+/// on the machine it was captured from.
 pub(crate) fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     for entry in std::fs::read_dir(from)? {
         let entry = entry?;
