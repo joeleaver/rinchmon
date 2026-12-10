@@ -8,7 +8,9 @@
 //! (`latest`) and the histories into its own, into buffers they already
 //! have: a steady sample allocates nothing on the window's side, a stalled
 //! window loses no sample from the histories, and never more than one ring
-//! waits for it. The cards read `latest` and the store.
+//! waits for it. The copy is of every history, so each ring costs in
+//! proportion to how much history is kept: about half a megabyte for an
+//! hour at one a second. The cards read `latest` and the store.
 //!
 //! Changing how often to sample or how much history to keep starts the
 //! overview afresh, with a new sampler and histories of the new size.
@@ -218,14 +220,16 @@ pub fn Overview(
         if tick.get() == 0 {
             return;
         }
-        if let Some(mailbox) = reader.take(&handoff) {
-            // The one place a sample is written: every card reads it
-            // through memos, and the two writes flush once, together.
-            batch(|| {
-                latest.update(|latest| latest.clone_from(mailbox.frame()));
-                store.update(|store| store.clone_from(mailbox.store()));
-            });
-        }
+        // The one place a sample is written: every card reads it through
+        // memos, and the two writes flush once, together, after the
+        // mailbox is let go, so the sampler never waits on the flush.
+        batch(|| {
+            let Some(mailbox) = reader.take(&handoff) else {
+                return;
+            };
+            latest.update(|latest| latest.clone_from(mailbox.frame()));
+            store.update(|store| store.clone_from(mailbox.store()));
+        });
     });
     // The GPU row is left out only when there is known to be no GPU.
     let gpus = Memo::new(move || latest.with(Frame::has_gpu));
