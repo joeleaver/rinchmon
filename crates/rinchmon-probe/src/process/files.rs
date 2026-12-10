@@ -91,10 +91,10 @@ impl Files {
             // A new program (a new name, or a new process under the pid) is
             // read whole; its user, cgroup and memory parts are also read
             // with its proportional memory, at that read's slower pace. A
-            // process whose proportional memory cannot be read (another
-            // user's) takes its swap from `status` alone, so it is read
-            // again on each refresh too: otherwise its swap would stand for
-            // as long as a failed read waits to be tried again.
+            // process whose proportional memory has not been read yet, or
+            // cannot be (another user's), takes its swap from `status`
+            // alone, so it is read again on each refresh too: otherwise its
+            // swap would stand until that read, or a failed read's retry.
             let exec = is_new || renamed;
             let measured = process
                 .memory
