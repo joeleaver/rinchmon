@@ -124,20 +124,41 @@ impl fmt::Display for KeyValue {
     }
 }
 
-/// A cell of one dial, `label`, of `value` in percent, with a temperature
-/// badge while `celsius` has one and `about` as its tooltip when given;
-/// left out while `shown` is false.
+/// A device's temperature, as a dial's badge shows it.
+#[derive(Debug, Clone, Copy)]
+struct Temperature {
+    /// Its hottest reading, in degrees Celsius.
+    celsius: Memo<Option<f64>>,
+    /// How near it runs to its sensors' own limits, as
+    /// [`Frame::nearest_limit`] gives it.
+    share: Memo<Option<f64>>,
+}
+
+impl Temperature {
+    /// The temperature of `device` in `latest`.
+    fn of(latest: Signal<Frame>, device: Device) -> Self {
+        let at = device.index();
+        Self {
+            celsius: reading_of(latest, move |frame| frame.hottest()[at]),
+            share: reading_of(latest, move |frame| frame.nearest_limit()[at]),
+        }
+    }
+}
+
+/// A cell of one dial, `label`, of `value` in percent, with a badge of
+/// `temperature` while it has a reading and `about` as its tooltip when
+/// given; left out while `shown` is false.
 #[component]
 fn dial_cell(
     target: &'static str,
     label: Memo<&'static str>,
     value: Memo<Option<f64>>,
-    celsius: Option<Memo<Option<f64>>>,
+    temperature: Option<Temperature>,
     shown: Memo<bool>,
     about: Option<Memo<String>>,
 ) -> NodeHandle {
-    let badge = celsius.map(|celsius| subdial(__scope, celsius));
-    let badged = Memo::new(move || celsius.is_some_and(|celsius| celsius.get().is_some()));
+    let badge = temperature.map(|it| subdial(__scope, it.celsius, it.share));
+    let badged = Memo::new(move || temperature.is_some_and(|it| it.celsius.get().is_some()));
     let main = dial(__scope, label, value, "%", badge);
     let main = match about {
         Some(about) => rsx! { div { title: {move || about.get()}, {main} } },
@@ -165,7 +186,7 @@ pub(super) fn strip(data: Data) -> NodeHandle {
     let cpu = reading_of(latest, |frame| {
         frame.cpu.as_ref().ok().and_then(|cpu| cpu.busy)
     });
-    let cpu_temp = reading_of(latest, |frame| frame.hottest()[Device::Cpu.index()]);
+    let cpu_temp = Temperature::of(latest, Device::Cpu);
     let memory = reading_of(latest, |frame| {
         let split = frame.memory_split()?;
         share(Some(bytes(split.used())), Some(bytes(split.total))).map(|share| share * 100.0)
@@ -175,7 +196,7 @@ pub(super) fn strip(data: Data) -> NodeHandle {
         share(Some(bytes(used)), Some(bytes(size))).map(|share| share * 100.0)
     });
     let gpu = reading_of(latest, Frame::busiest_gpu);
-    let gpu_temp = reading_of(latest, |frame| frame.hottest()[Device::Gpu.index()]);
+    let gpu_temp = Temperature::of(latest, Device::Gpu);
     let gpu_label = Memo::new(move || {
         if latest.with(|frame| frame.gpus.list.len()) > 1 {
             "GPUs"

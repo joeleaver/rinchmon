@@ -179,13 +179,16 @@
 .rinchmon-gauge-label{position:absolute;left:-8px;right:-8px;top:88.5%;transform:translateY(-50%);text-align:center;white-space:nowrap;
   font-size:12px;line-height:12px;color:var(--rinch-color-dimmed)}
 .rinchmon-glance-item[data-level=hot] .rinchmon-gauge-label{color:var(--rinchmon-color-gauge-hot);font-weight:var(--rinchmon-weight-strong)}
-/* a subdial set into the lower right of a main gauge */
-/* a temperature badge set into the lower right of a main gauge: a figure
-   only, since no limit is known to draw it against */
+/* a temperature badge set into the lower right of a main gauge; warm or hot
+   from the sensor nearest its own limit, and plain while none reports one */
 .rinchmon-subdial{position:absolute;right:-21px;bottom:-4px;width:36px;height:36px;border-radius:50%;
   background:var(--rinchmon-color-surface);border:2px solid var(--rinchmon-color-gauge-track);
   display:flex;align-items:center;justify-content:center}
 .rinchmon-subdial-value{font-family:var(--rinchmon-font-figure);font-size:11px;font-weight:var(--rinchmon-weight-strong);line-height:1}
+.rinchmon-subdial[data-level=warm]{border-color:var(--rinchmon-color-gauge-warm)}
+.rinchmon-subdial[data-level=warm] .rinchmon-subdial-value{color:var(--rinchmon-color-gauge-warm)}
+.rinchmon-subdial[data-level=hot]{border-color:var(--rinchmon-color-gauge-hot)}
+.rinchmon-subdial[data-level=hot] .rinchmon-subdial-value{color:var(--rinchmon-color-gauge-hot)}
 .rinchmon-glance-item[data-subdial=yes]{padding-right:34px}
 /* PSI key, and the in/out sparklines */
 .rinchmon-glance-item[data-target=psi] .rinchmon-glance-side{flex-direction:column;align-items:stretch;gap:3px}

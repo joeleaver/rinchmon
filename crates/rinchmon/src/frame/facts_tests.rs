@@ -126,3 +126,31 @@ fn joined_names_are_written_only_when_they_change() {
     assert!(set_joined::<&str>(&mut names, &[]));
     assert_eq!(names, "");
 }
+
+#[test]
+fn a_device_is_as_near_its_limit_as_its_nearest_sensor() {
+    let near = |frame: &Frame, device: Device| frame.nearest_limit()[device.index()];
+    let desktop = sampled(DESKTOP);
+    // k10temp reports no limit, so the CPU has no level at all.
+    assert_eq!(near(&desktop, Device::Cpu), None);
+    // The discrete GPU's junction, 30 of its 108 °C, is the nearest.
+    assert_eq!(near(&desktop, Device::Gpu), Some(30.0 / 108.0));
+    // coretemp's package, 45 of its critical 100 °C.
+    assert_eq!(near(&sampled(INTEL_DESKTOP), Device::Cpu), Some(0.45));
+
+    // The hottest reading is not what counts: 90 of 120 °C is further from
+    // its limit than 85 of 90, and a sensor with no limit counts for none.
+    let mut frame = sampled(DESKTOP);
+    let card = frame
+        .gpus
+        .list
+        .iter_mut()
+        .find(|gpu| gpu.head.key == "card1")
+        .expect("card1");
+    let sensors = &mut card.values.temperatures;
+    (sensors[0].value, sensors[0].limit) = (Ok(90.0), Ok(120.0));
+    (sensors[1].value, sensors[1].limit) = (Ok(85.0), Ok(90.0));
+    (sensors[2].value, sensors[2].limit) = (Ok(100.0), Err(None));
+    assert_eq!(near(&frame, Device::Gpu), Some(85.0 / 90.0));
+    assert_eq!(frame.hottest()[Device::Gpu.index()], Some(100.0));
+}

@@ -25,6 +25,20 @@ fn with_a_hot_disk() -> std::io::Result<tempfile::TempDir> {
     Ok(machine)
 }
 
+/// A copy of the desktop whose discrete GPU's edge sensor reads 100 °C, of
+/// its own critical limit of 110 °C.
+fn with_a_hot_gpu() -> std::io::Result<tempfile::TempDir> {
+    let machine = tempfile::tempdir()?;
+    copy_tree(Path::new(DESKTOP), machine.path())?;
+    for chip in [
+        "sys/class/drm/card1/device/hwmon/hwmon6",
+        "sys/class/hwmon/hwmon6",
+    ] {
+        std::fs::write(machine.path().join(chip).join("temp1_input"), "100000\n")?;
+    }
+    Ok(machine)
+}
+
 /// The window on `machine`, once it has drawn its temperature rows and its
 /// GPU cards' names.
 fn mounted(machine: &str) -> TestApp {
@@ -145,4 +159,21 @@ fn an_interface_shows_its_link_speed_when_its_driver_reports_one() {
         speeds.contains(&String::new()),
         "a link with none: {speeds:?}"
     );
+}
+
+#[test]
+fn a_temperature_badge_has_a_level_only_from_a_sensors_own_limit() {
+    let machine = with_a_hot_gpu().expect("the machine");
+    let app = mounted(&machine.path().to_string_lossy());
+    let badge = |target: &str| {
+        attributes(
+            &app,
+            &format!("[data-target={target}] .rinchmon-subdial"),
+            "data-level",
+        )
+    };
+    // 100 of 110 °C is above 90 %: hot.
+    assert_eq!(badge("gpu"), [Some("hot".to_owned())]);
+    // k10temp reports no limit: the CPU's badge stays plain.
+    assert_eq!(badge("cpu"), [Some("none".to_owned())]);
 }

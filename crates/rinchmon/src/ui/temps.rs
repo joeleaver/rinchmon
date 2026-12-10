@@ -65,9 +65,7 @@ impl Row {
     /// Its reading as a share of its own limit, in `frame`: `None` when it
     /// has no reading, or no limit above zero.
     fn share(&self, frame: &Frame) -> Option<f64> {
-        let sensor = self.sensor(frame)?;
-        let limit = sensor.limit.ok().filter(|limit| *limit > 0.0)?;
-        Some(sensor.value.ok()? / limit)
+        self.sensor(frame)?.share()
     }
 
     /// Whether it is the sensor the graph draws for `device`: the hottest

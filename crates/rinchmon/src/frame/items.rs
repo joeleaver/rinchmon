@@ -227,6 +227,16 @@ pub struct Labelled {
     pub limit: Reading,
 }
 
+impl Labelled {
+    /// Its reading as a share of its own limit: `None` when it has no
+    /// reading, or no limit above zero.
+    #[must_use]
+    pub fn share(&self) -> Option<f64> {
+        let limit = self.limit.ok().filter(|limit| *limit > 0.0)?;
+        Some(self.value.ok()? / limit)
+    }
+}
+
 impl Clone for Labelled {
     fn clone(&self) -> Self {
         Self {
