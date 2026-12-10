@@ -425,3 +425,35 @@ fn chips_of_another_machine_report_their_own_limits() {
     assert_eq!(i915.len(), 1, "in0 only: energy1 is not a reading");
     assert_eq!(i915[0].limit, None);
 }
+
+#[test]
+fn an_unset_limit_gives_way_to_the_next_or_to_none() {
+    let (_root, mut reader) = hwmon_tree(&[
+        ("hwmon0/temp1_input", "40000\n"),
+        ("hwmon0/temp1_crit", "65261850\n"),
+        ("hwmon0/temp1_max", "70000\n"),
+        ("hwmon0/temp2_input", "40000\n"),
+        ("hwmon0/temp2_max", "0\n"),
+        ("hwmon0/fan1_input", "900\n"),
+        ("hwmon0/fan1_max", "0\n"),
+    ]);
+    let chip = &reader.sample().unwrap()[0];
+    let one = sensor(chip, SensorKind::Temperature, 1).limit.unwrap();
+    assert_eq!(
+        (one.kind, one.raw),
+        (LimitKind::Max, Some(Ok(70_000))),
+        "NVM Express's unset critical limit: its maximum"
+    );
+    assert_eq!(
+        sensor(chip, SensorKind::Temperature, 2).limit,
+        None,
+        "a Super I/O chip's unset 0 °C maximum"
+    );
+    assert_eq!(
+        sensor(chip, SensorKind::Fan, 1).limit_value(),
+        Some(Ok(0.0)),
+        "only temperatures have an unset value"
+    );
+    let chip = &reader.sample().unwrap()[0];
+    assert_eq!(sensor(chip, SensorKind::Temperature, 2).limit, None);
+}

@@ -11,6 +11,9 @@ use crate::sysfs;
 
 /// Where distributions install the PCI ID database (the `hwdata` or
 /// `pciutils` package), under `usr/share/`, in the order they are tried.
+/// A system with the database elsewhere or only compressed (`pci.ids.gz`),
+/// or none at all (some minimal systems, NixOS, a Flatpak sandbox), names
+/// its cards only when they name themselves.
 const PCI_IDS_PATHS: [&str; 3] = ["hwdata/pci.ids", "misc/pci.ids", "pci.ids"];
 
 /// Where a GPU's [`GpuName`] came from.
@@ -21,8 +24,8 @@ pub enum NameSource {
     /// carry one.
     Driver,
     /// The PCI ID database's name for the card's vendor, device and board
-    /// maker's subsystem ids: the board's own name (`Sapphire Pulse Radeon
-    /// RX 9070 XT`).
+    /// maker's subsystem ids: the board's own name, as the database writes
+    /// it (`Navi 48 XTX [Sapphire Pulse Radeon RX 9070 XT]`).
     PciSubsystem,
     /// The PCI ID database's name for the chip's vendor and device ids,
     /// shared by every board built on it: AMD's are the chip's code name

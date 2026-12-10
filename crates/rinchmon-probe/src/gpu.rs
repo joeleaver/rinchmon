@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use crate::error::{ProbeError, Unavailable};
 use crate::gpu_name::{self, PciIds};
 pub use crate::gpu_name::{GpuName, NameSource};
+use crate::gpu_readings::{GpuPaths, Readings};
 use crate::hwmon::HwmonInputs;
 use crate::sensors::{Sensor, SensorKind};
 use crate::source::Source;
@@ -34,48 +35,6 @@ fn uevent_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
         let (name, value) = line.split_once('=')?;
         (name == key).then_some(value)
     })
-}
-
-/// Where a card's attributes are.
-#[derive(Debug, Clone)]
-struct GpuPaths {
-    runtime_status: PathBuf,
-    busy_percent: PathBuf,
-    vram_used: PathBuf,
-    vram_total: PathBuf,
-    gtt_used: PathBuf,
-    gtt_total: PathBuf,
-    /// The hwmon chip's power limit, and when it has one, the most it can
-    /// be raised to; `None` when the card has no chip, or its chip neither.
-    power_limit: Option<(PathBuf, Option<PathBuf>)>,
-}
-
-/// Which of a hwmon chip's attributes in `dir` hold its power limit, by the
-/// hwmon ABI: `power1_cap` with its `power1_cap_max` (amdgpu, and nouveau
-/// on some boards), or else `power1_max` (i915 and xe: the sustained limit,
-/// PL1). A chip that cannot say whether it has a cap is read for it, so the
-/// failure shows.
-fn power_limit_files(dir: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
-    let cap = dir.join("power1_cap");
-    if sysfs::exists(&cap).unwrap_or(true) {
-        return Some((cap, Some(dir.join("power1_cap_max"))));
-    }
-    let max = dir.join("power1_max");
-    sysfs::exists(&max).unwrap_or(true).then_some((max, None))
-}
-
-impl GpuPaths {
-    fn new(device: &Path, hwmon_dir: Option<&Path>) -> Self {
-        Self {
-            power_limit: hwmon_dir.and_then(power_limit_files),
-            runtime_status: device.join("power/runtime_status"),
-            busy_percent: device.join("gpu_busy_percent"),
-            vram_used: device.join("mem_info_vram_used"),
-            vram_total: device.join("mem_info_vram_total"),
-            gtt_used: device.join("mem_info_gtt_used"),
-            gtt_total: device.join("mem_info_gtt_total"),
-        }
-    }
 }
 
 /// What a card's `device/uevent` says of it.
@@ -100,11 +59,7 @@ pub struct Gpu {
     identity: Result<Identity, Unavailable>,
     name: Option<Result<GpuName, Unavailable>>,
     suspended: Result<bool, Unavailable>,
-    busy: Option<Result<f32, Unavailable>>,
-    vram: Option<Result<MemoryUse, Unavailable>>,
-    gtt: Option<Result<MemoryUse, Unavailable>>,
-    power_limit: Option<Result<f64, Unavailable>>,
-    power_limit_max: Option<Result<f64, Unavailable>>,
+    readings: Readings,
     hwmon_chip: Option<String>,
     hwmon: HwmonInputs,
     paths: GpuPaths,
@@ -206,7 +161,7 @@ impl Gpu {
     /// driver measures it.
     #[must_use]
     pub fn busy(&self) -> Option<Result<f32, Unavailable>> {
-        self.busy
+        self.readings.busy
     }
 
     /// Its own memory (VRAM). An integrated GPU has a small carve-out of
@@ -214,13 +169,13 @@ impl Gpu {
     /// why.
     #[must_use]
     pub fn vram(&self) -> Option<Result<MemoryUse, Unavailable>> {
-        self.vram
+        self.readings.vram
     }
 
     /// System memory mapped for it (GTT), read as [`vram`](Self::vram) is.
     #[must_use]
     pub fn gtt(&self) -> Option<Result<MemoryUse, Unavailable>> {
-        self.gtt
+        self.readings.gtt
     }
 
     /// Every sensor of its hwmon chip, in the order
@@ -261,7 +216,7 @@ impl Gpu {
     /// chip), or the card was not read.
     #[must_use]
     pub fn power_limit(&self) -> Option<Result<f64, Unavailable>> {
-        self.power_limit
+        self.readings.power_limit
     }
 
     /// The most its [`power_limit`](Self::power_limit) can be raised to, in
@@ -269,7 +224,7 @@ impl Gpu {
     /// limit is not a `power1_cap`, or the driver gives no maximum for it.
     #[must_use]
     pub fn power_limit_max(&self) -> Option<Result<f64, Unavailable>> {
-        self.power_limit_max
+        self.readings.power_limit_max
     }
 
     /// Its fan: the first fan sensor. A card that stops its fan when cool
@@ -330,11 +285,7 @@ impl Gpu {
             identity,
             name,
             suspended: Ok(false),
-            busy: None,
-            vram: None,
-            gtt: None,
-            power_limit: None,
-            power_limit_max: None,
+            readings: Readings::default(),
             paths: GpuPaths::new(&device, chip_dir.as_deref()),
             hwmon_chip,
             hwmon,
@@ -346,63 +297,13 @@ impl Gpu {
     /// is told the card's state rather than reading it again.
     fn sample(&mut self, buf: &mut String) {
         self.suspended = sysfs::is_suspended(&self.paths.runtime_status, buf);
-        if self.suspended == Ok(false) {
-            #[expect(clippy::cast_precision_loss, reason = "a percentage is exact in f32")]
-            let busy = sysfs::read_optional::<u32>(&self.paths.busy_percent, buf)
-                .map(|busy| busy.map(|percent| percent.min(100) as f32 / 100.0));
-            self.busy = busy;
-            self.vram = read_memory(&self.paths.vram_used, &self.paths.vram_total, buf);
-            self.gtt = read_memory(&self.paths.gtt_used, &self.paths.gtt_total, buf);
-            (self.power_limit, self.power_limit_max) = match &self.paths.power_limit {
-                Some((limit, max)) => (
-                    read_watts(limit, buf),
-                    max.as_ref().and_then(|max| read_watts(max, buf)),
-                ),
-                None => (None, None),
-            };
+        self.readings = if self.suspended == Ok(false) {
+            self.paths.read(buf)
         } else {
-            self.busy = None;
-            self.vram = None;
-            self.gtt = None;
-            self.power_limit = None;
-            self.power_limit_max = None;
-        }
+            Readings::default()
+        };
         self.hwmon.sample_awake(self.suspended, buf);
     }
-}
-
-/// A power attribute in watts: the kernel writes microwatts. `None` when
-/// the driver does not write it.
-fn read_watts(path: &Path, buf: &mut String) -> Option<Result<f64, Unavailable>> {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a GPU's power in microwatts is far below f64's 2^53 exact range"
-    )]
-    let watts = sysfs::read_optional::<u64>(path, buf)
-        .map(|microwatts| microwatts.map(|microwatts| microwatts as f64 / 1_000_000.0));
-    watts
-}
-
-/// A memory pool's use from its two attributes: `None` when the driver
-/// writes neither, and the first failure when one cannot be read or parsed
-/// (one written without the other is missing, so unavailable).
-fn read_memory(
-    used: &Path,
-    total: &Path,
-    buf: &mut String,
-) -> Option<Result<MemoryUse, Unavailable>> {
-    let used = sysfs::read_optional(used, buf);
-    let total = sysfs::read_optional(total, buf);
-    if used.is_none() && total.is_none() {
-        return None;
-    }
-    let missing = Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound));
-    Some(used.unwrap_or(missing).and_then(|used| {
-        Ok(MemoryUse {
-            used,
-            total: total.unwrap_or(missing)?,
-        })
-    }))
 }
 
 /// Whether a `/sys/class/drm` entry is a card (`card1`), rather than one of

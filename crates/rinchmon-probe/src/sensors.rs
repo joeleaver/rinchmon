@@ -103,9 +103,10 @@ pub struct Sensor {
     /// or for a GPU's sensors [`Gpu::is_suspended`](crate::gpu::Gpu::is_suspended)).
     pub raw: Option<Result<i64, Unavailable>>,
     /// The sensor's own limit: its critical limit (`_crit`), or else its
-    /// maximum (`_max`). `None` when the driver reports neither, or
-    /// reports a temperature threshold the device leaves unset (an NVM
-    /// Express drive's 65 261.85 °C): nothing is guessed in its place.
+    /// maximum (`_max`), when the critical limit is missing or unset.
+    /// `None` when the driver reports neither, or only temperature limits
+    /// the device leaves unset (an NVM Express drive's 65 261.85 °C, or a
+    /// Super I/O chip's 0 °C): nothing is guessed in its place.
     pub limit: Option<SensorLimit>,
 }
 

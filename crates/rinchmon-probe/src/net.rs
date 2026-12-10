@@ -248,9 +248,10 @@ pub struct Interface {
     /// Its link speed at the last sample, in megabits a second, from
     /// `/sys/class/net/<if>/speed`. `None` when the driver reports none:
     /// the interface is not [up](Self::is_up) (it is not read then), its
-    /// driver does not say (loopback, wireless), or the link is down. A
-    /// virtual interface's driver may report a nominal speed (veth and
-    /// bridges say 10 000).
+    /// driver does not say (loopback, wireless), or the link is down or its
+    /// speed unknown. A virtual interface's driver may report a nominal
+    /// speed: veth says 10 000, and a bridge its fastest port's speed, or
+    /// -1 with no ports.
     pub link_speed: Option<Result<u32, Unavailable>>,
     /// The index its kind was found under, once one has been read.
     described_as: Option<u32>,
@@ -328,8 +329,11 @@ impl Interface {
         self.ifindex = ifindex;
         self.state = sysfs::read_attr(&paths.operstate, buf)
             .and_then(|()| OperState::parse(buf).ok_or(Unavailable::Malformed { line: 1 }));
-        // The kernel takes the networking lock and asks the driver for each
-        // read of `speed`, and a link that is not up has none to give.
+        // A link that is not up has no speed to give, so it is not asked.
+        // Each read takes the networking lock (trying, never waiting) and
+        // asks the driver; that is accepted once a second per interface,
+        // since a speed can change without the state changing (a bridge
+        // gaining a faster port, or a link renegotiating between samples).
         self.link_speed = if self.is_up() {
             link_speed(sysfs::read_attr(&paths.speed, buf).map(|()| buf.as_str()))
         } else {
