@@ -244,11 +244,18 @@ fn what_is_unavailable_is_a_dash_with_the_reason() {
 }
 
 /// Copies the directory tree `from` into `to`, which exists.
+///
+/// Symbolic links are recreated as links, not followed: a fixture's links
+/// (a process's `cwd`, sysfs's `device`) may point at paths that exist only
+/// on the machine it was captured from.
 fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     for entry in std::fs::read_dir(from)? {
         let entry = entry?;
         let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            std::os::unix::fs::symlink(std::fs::read_link(entry.path())?, &target)?;
+        } else if kind.is_dir() {
             std::fs::create_dir(&target)?;
             copy_tree(&entry.path(), &target)?;
         } else {
