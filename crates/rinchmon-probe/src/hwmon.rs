@@ -4,15 +4,19 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::error::ProbeError;
+use crate::error::Unavailable;
 use crate::sensors::{Sensor, SensorKind};
 use crate::sysfs;
 
 /// A chip's inputs and where to read them.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub(crate) struct HwmonInputs {
     /// The device's `power/runtime_status`.
     runtime_status: PathBuf,
+    /// Whether the device was runtime suspended at the last sample.
+    suspended: Result<bool, Unavailable>,
+    /// Whether the chip's directory could be listed when it was found.
+    listed: Result<(), Unavailable>,
     sensors: Vec<Sensor>,
     /// Each sensor's value file, in the same order as `sensors`.
     paths: Vec<PathBuf>,
@@ -48,13 +52,13 @@ impl HwmonInputs {
     /// Finds the inputs of the chip in `dir`, with their labels.
     ///
     /// When an input has both an `_input` and an `_average` file, the
-    /// reading now is used.
-    ///
-    /// # Errors
-    ///
-    /// [`ProbeError::Read`] when `dir` exists but cannot be listed.
-    pub(crate) fn discover(dir: &Path) -> Result<Self, ProbeError> {
-        let mut found: Vec<(SensorKind, u32, ValueFile, String)> = sysfs::list_dir(dir)?
+    /// reading now is used. A directory that cannot be listed gives a chip
+    /// with no inputs, whose sensors are unavailable.
+    pub(crate) fn discover(dir: &Path) -> Self {
+        let listing = sysfs::list_dir(dir).map_err(|error| Unavailable::from(&error));
+        let listed = listing.as_ref().map(drop).map_err(|error| *error);
+        let names = listing.unwrap_or_default();
+        let mut found: Vec<(SensorKind, u32, ValueFile, String)> = names
             .into_iter()
             .filter_map(|name| {
                 let (kind, index, file) = parse_input_name(&name)?;
@@ -65,6 +69,8 @@ impl HwmonInputs {
         found.dedup_by_key(|input| (input.0, input.1));
         let mut inputs = Self {
             runtime_status: dir.join("device/power/runtime_status"),
+            suspended: Ok(false),
+            listed,
             sensors: Vec::with_capacity(found.len()),
             paths: Vec::with_capacity(found.len()),
         };
@@ -78,39 +84,53 @@ impl HwmonInputs {
             });
             inputs.paths.push(dir.join(name));
         }
-        Ok(inputs)
+        inputs
     }
 
-    /// The inputs, with the values the last [`sample`](Self::sample) read.
-    pub(crate) fn sensors(&self) -> &[Sensor] {
-        &self.sensors
-    }
-
-    /// Reads every input's value now, into the sensors.
-    ///
-    /// A chip whose device is runtime suspended is not read (that would wake
-    /// it): its inputs have no value. So does an input whose file cannot be
-    /// read now.
-    ///
-    /// # Errors
-    ///
-    /// [`ProbeError::Parse`] when an input holds something other than a
-    /// number.
-    pub(crate) fn sample(&mut self, buf: &mut String) -> Result<(), ProbeError> {
-        if sysfs::is_suspended(&self.runtime_status, buf) {
-            self.clear();
-            return Ok(());
+    /// A chip with no inputs, for a device that has no hwmon chip, or whose
+    /// chips could not be listed (`listed`).
+    pub(crate) fn empty(listed: Result<(), Unavailable>) -> Self {
+        Self {
+            runtime_status: PathBuf::new(),
+            suspended: Ok(false),
+            listed,
+            sensors: Vec::new(),
+            paths: Vec::new(),
         }
+    }
+
+    /// Whether the chip's device was runtime suspended at the last sample,
+    /// or why that could not be read.
+    pub(crate) fn is_suspended(&self) -> Result<bool, Unavailable> {
+        self.suspended
+    }
+
+    /// The inputs, with the values the last [`sample`](Self::sample) read,
+    /// or why the chip's directory could not be listed.
+    pub(crate) fn sensors(&self) -> Result<&[Sensor], Unavailable> {
+        self.listed.map(|()| self.sensors.as_slice())
+    }
+
+    /// Reads whether the chip's device is suspended, then its inputs as
+    /// [`sample_awake`](Self::sample_awake) does.
+    pub(crate) fn sample(&mut self, buf: &mut String) {
+        let suspended = sysfs::is_suspended(&self.runtime_status, buf);
+        self.sample_awake(suspended, buf);
+    }
+
+    /// Reads every input's value now, given whether the chip's device is
+    /// `suspended`, as read by whoever owns the device (a GPU reads its own
+    /// power state, which is its chip's too).
+    ///
+    /// A chip whose device is runtime suspended, or cannot say whether it
+    /// is, is not read (that would wake it): its inputs have no value. An
+    /// input whose file cannot be read or parsed is unavailable; the other
+    /// inputs are read as usual.
+    pub(crate) fn sample_awake(&mut self, suspended: Result<bool, Unavailable>, buf: &mut String) {
+        self.suspended = suspended;
+        let awake = suspended == Ok(false);
         for (sensor, path) in self.sensors.iter_mut().zip(&self.paths) {
-            sensor.raw = sysfs::read_value(path, buf)?;
-        }
-        Ok(())
-    }
-
-    /// Forgets every value, for a device left alone while it sleeps.
-    pub(crate) fn clear(&mut self) {
-        for sensor in &mut self.sensors {
-            sensor.raw = None;
+            sensor.raw = awake.then(|| sysfs::read_value(path, buf));
         }
     }
 }

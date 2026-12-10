@@ -1,22 +1,28 @@
-use std::path::Path;
+use std::io::ErrorKind;
 
 use super::*;
+use crate::test_support::{desktop, scratch, write};
 
-fn fixture(name: &str) -> Source {
-    Source::at(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures")
-            .join(name),
-    )
-}
+const A_DIRECTORY: Unavailable = Unavailable::Unreadable(ErrorKind::IsADirectory);
+const MISSING: Unavailable = Unavailable::Unreadable(ErrorKind::NotFound);
 
 fn labels<'a>(sensors: impl Iterator<Item = &'a Sensor>) -> Vec<Option<&'a str>> {
-    sensors.map(|s| s.label.as_deref()).collect()
+    sensors
+        .map(|s| s.label.as_ref().map(|label| label.as_deref().unwrap()))
+        .collect()
+}
+
+fn value(sensor: Option<&Sensor>) -> f64 {
+    sensor.unwrap().value().unwrap().unwrap()
+}
+
+fn busy(gpu: &Gpu) -> f32 {
+    gpu.busy().unwrap().unwrap()
 }
 
 #[test]
 fn reads_a_real_discrete_gpu() {
-    let mut reader = GpuReader::new(&fixture("desktop-32-threads"));
+    let mut reader = GpuReader::new(&desktop());
     let gpus = reader.sample().unwrap();
     let cards: Vec<_> = gpus.iter().map(Gpu::card).collect();
     assert_eq!(
@@ -24,83 +30,89 @@ fn reads_a_real_discrete_gpu() {
         ["card0", "card1"],
         "connectors and render nodes skipped"
     );
+    for gpu in gpus {
+        for sensor in gpu.sensors().unwrap() {
+            assert!(matches!(sensor.raw, Some(Ok(_))), "{sensor:?}");
+        }
+    }
 
     let gpu = &gpus[1];
-    assert_eq!(gpu.driver(), Some("amdgpu"));
-    assert_eq!(gpu.pci_id(), Some("1002:7550"));
-    assert_eq!(gpu.pci_slot(), Some("0000:03:00.0"));
-    assert!(!gpu.is_suspended());
-    assert!((gpu.busy().unwrap() - 0.04).abs() < 1e-6);
+    assert_eq!(gpu.driver(), Ok(Some("amdgpu")));
+    assert_eq!(gpu.pci_id(), Ok(Some("1002:7550")));
+    assert_eq!(gpu.pci_slot(), Ok(Some("0000:03:00.0")));
+    assert_eq!(gpu.is_suspended(), Ok(false));
+    assert!((busy(gpu) - 0.04).abs() < 1e-6);
     assert_eq!(
         gpu.vram(),
-        Some(MemoryUse {
+        Some(Ok(MemoryUse {
             used: 2_706_001_920,
             total: 17_095_983_104
-        })
+        }))
     );
     assert_eq!(
         gpu.gtt(),
-        Some(MemoryUse {
+        Some(Ok(MemoryUse {
             used: 210_944_000,
             total: 16_373_211_136
-        })
+        }))
     );
     assert_eq!(
         labels(gpu.temperatures()),
         [Some("edge"), Some("junction"), Some("mem")]
     );
-    assert!((gpu.temperatures().next().unwrap().value().unwrap() - 29.0).abs() < 1e-9);
+    assert!((value(gpu.temperatures().next()) - 29.0).abs() < 1e-9);
     assert_eq!(labels(gpu.clocks()), [Some("sclk"), Some("mclk")]);
-    assert!((gpu.power().unwrap().value().unwrap() - 11.0).abs() < 1e-9);
-    assert_eq!(gpu.fan().unwrap().raw, Some(0), "the fan stops when cool");
+    assert!((value(gpu.power()) - 11.0).abs() < 1e-9);
+    assert_eq!(
+        gpu.fan().unwrap().raw,
+        Some(Ok(0)),
+        "the fan stops when cool"
+    );
 }
 
 #[test]
 fn an_integrated_gpu_lacks_a_fan() {
-    let mut reader = GpuReader::new(&fixture("desktop-32-threads"));
+    let mut reader = GpuReader::new(&desktop());
     let gpu = &reader.sample().unwrap()[0];
-    assert_eq!(gpu.pci_id(), Some("1002:13C0"));
-    assert_eq!(gpu.busy(), Some(0.0));
-    assert_eq!(gpu.vram().unwrap().total, 536_870_912);
+    assert_eq!(gpu.pci_id(), Ok(Some("1002:13C0")));
+    assert_eq!(gpu.busy(), Some(Ok(0.0)));
+    assert_eq!(gpu.vram().unwrap().unwrap().total, 536_870_912);
     assert!(gpu.fan().is_none());
     assert_eq!(labels(gpu.clocks()), [Some("sclk")]);
-    assert!((gpu.power().unwrap().value().unwrap() - 0.152).abs() < 1e-9);
+    assert!((value(gpu.power()) - 0.152).abs() < 1e-9);
 }
 
-/// Writes `files` under a fresh `sys/class/drm`.
-fn drm_tree(files: &[(&str, &str)]) -> tempfile::TempDir {
-    let root = tempfile::tempdir().unwrap();
+/// Writes `files` under a fresh `sys/class/drm`, and a reader of it.
+fn drm_tree(files: &[(&str, &str)]) -> (tempfile::TempDir, GpuReader) {
+    let (root, source) = scratch();
     for (path, contents) in files {
-        let path = root.path().join("sys/class/drm").join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, contents).unwrap();
+        write(&root, &format!("sys/class/drm/{path}"), contents);
     }
-    root
+    (root, GpuReader::new(&source))
 }
 
 #[test]
-fn another_driver_is_listed_with_nothing_available() {
-    let root = drm_tree(&[
+fn another_driver_is_listed_with_nothing_reported() {
+    let (_root, mut reader) = drm_tree(&[
         ("card0/device/uevent", "DRIVER=i915\nPCI_ID=8086:A780\n"),
         ("card0-eDP-1/status", "connected\n"),
         ("version", "drm 1.1.0 20060810\n"),
     ]);
-    let mut reader = GpuReader::new(&Source::at(root.path()));
     let gpus = reader.sample().unwrap();
     assert_eq!(gpus.len(), 1);
     let gpu = &gpus[0];
-    assert_eq!(gpu.driver(), Some("i915"));
-    assert_eq!(gpu.pci_slot(), None);
+    assert_eq!(gpu.driver(), Ok(Some("i915")));
+    assert_eq!(gpu.pci_slot(), Ok(None));
     assert_eq!(gpu.busy(), None);
     assert_eq!(gpu.vram(), None);
     assert_eq!(gpu.gtt(), None);
-    assert_eq!(gpu.sensors(), []);
+    assert_eq!(gpu.sensors(), Ok(&[][..]));
     assert!(gpu.power().is_none());
 }
 
 #[test]
 fn a_sleeping_card_is_left_alone() {
-    let root = drm_tree(&[
+    let (root, mut reader) = drm_tree(&[
         ("card1/device/uevent", "DRIVER=amdgpu\n"),
         ("card1/device/power/runtime_status", "suspended\n"),
         ("card1/device/gpu_busy_percent", "7\n"),
@@ -108,53 +120,116 @@ fn a_sleeping_card_is_left_alone() {
         ("card1/device/mem_info_vram_total", "20\n"),
         ("card1/device/hwmon/hwmon4/temp1_input", "31000\n"),
     ]);
-    let mut reader = GpuReader::new(&Source::at(root.path()));
     let gpu = &reader.sample().unwrap()[0];
-    assert!(gpu.is_suspended());
+    assert_eq!(gpu.is_suspended(), Ok(true));
     assert_eq!(gpu.busy(), None);
     assert_eq!(gpu.vram(), None);
     assert_eq!(gpu.temperatures().next().unwrap().raw, None);
 
-    std::fs::write(
-        root.path()
-            .join("sys/class/drm/card1/device/power/runtime_status"),
+    write(
+        &root,
+        "sys/class/drm/card1/device/power/runtime_status",
         "active\n",
-    )
-    .unwrap();
+    );
     let gpu = &reader.sample().unwrap()[0];
-    assert!(!gpu.is_suspended());
-    assert!((gpu.busy().unwrap() - 0.07).abs() < 1e-6);
+    assert_eq!(gpu.is_suspended(), Ok(false));
+    assert!((busy(gpu) - 0.07).abs() < 1e-6);
     assert_eq!(
         gpu.vram(),
-        Some(MemoryUse {
+        Some(Ok(MemoryUse {
             used: 10,
             total: 20
-        })
+        }))
     );
-    assert_eq!(gpu.temperatures().next().unwrap().raw, Some(31_000));
+    assert_eq!(gpu.temperatures().next().unwrap().raw, Some(Ok(31_000)));
 }
 
 #[test]
-fn memory_needs_both_used_and_total() {
-    let root = drm_tree(&[("card0/device/mem_info_gtt_used", "5\n")]);
-    let mut reader = GpuReader::new(&Source::at(root.path()));
-    assert_eq!(reader.sample().unwrap()[0].gtt(), None);
+fn memory_with_one_of_its_two_files_is_unavailable() {
+    let (_root, mut reader) = drm_tree(&[("card0/device/mem_info_gtt_used", "5\n")]);
+    assert_eq!(reader.sample().unwrap()[0].gtt(), Some(Err(MISSING)));
 }
 
 #[test]
-fn a_garbled_attribute_is_an_error() {
-    let root = drm_tree(&[("card0/device/gpu_busy_percent", "busy\n")]);
-    let mut reader = GpuReader::new(&Source::at(root.path()));
-    assert!(matches!(reader.sample(), Err(ProbeError::Parse { .. })));
+fn a_garbled_reading_is_unavailable_and_the_rest_are_read() {
+    let (root, mut reader) = drm_tree(&[
+        ("card0/device/gpu_busy_percent", "busy\n"),
+        ("card0/device/mem_info_vram_used", "10\n"),
+        ("card0/device/mem_info_vram_total", "20\n"),
+        ("card1/device/gpu_busy_percent", "30\n"),
+    ]);
+    let gpus = reader.sample().unwrap();
+    assert_eq!(
+        gpus[0].busy(),
+        Some(Err(Unavailable::Malformed { line: 1 }))
+    );
+    assert_eq!(
+        gpus[0].vram(),
+        Some(Ok(MemoryUse {
+            used: 10,
+            total: 20
+        })),
+        "its other readings are read"
+    );
+    assert!(
+        (busy(&gpus[1]) - 0.3).abs() < 1e-6,
+        "the other card is read"
+    );
+
+    write(&root, "sys/class/drm/card0/device/gpu_busy_percent", "5\n");
+    let gpu = &reader.sample().unwrap()[0];
+    assert!((busy(gpu) - 0.05).abs() < 1e-6, "mended, it reads again");
+}
+
+#[test]
+fn an_unreadable_reading_is_unavailable_and_a_missing_one_not_reported() {
+    let (_root, mut reader) = drm_tree(&[
+        ("card0/device/uevent", "DRIVER=amdgpu\n"),
+        ("card0/device/mem_info_gtt_used/x", ""),
+        ("card0/device/mem_info_gtt_total", "20\n"),
+    ]);
+    let gpu = &reader.sample().unwrap()[0];
+    assert_eq!(gpu.busy(), None, "not written by this driver");
+    assert_eq!(gpu.gtt(), Some(Err(A_DIRECTORY)));
+}
+
+#[test]
+fn a_card_that_cannot_say_whether_it_sleeps_is_left_alone() {
+    let (_root, mut reader) = drm_tree(&[
+        ("card0/device/gpu_busy_percent", "5\n"),
+        ("card0/device/power/runtime_status/x", ""),
+        ("card0/device/hwmon/hwmon4/temp1_input", "31000\n"),
+    ]);
+    let gpu = &reader.sample().unwrap()[0];
+    assert_eq!(gpu.is_suspended(), Err(A_DIRECTORY));
+    assert_eq!(gpu.busy(), None, "not read");
+    assert_eq!(gpu.temperatures().next().unwrap().raw, None, "not read");
+}
+
+#[test]
+fn an_unreadable_uevent_or_hwmon_is_unavailable_and_the_rest_are_read() {
+    let (_root, mut reader) = drm_tree(&[
+        ("card0/device/gpu_busy_percent", "5\n"),
+        ("card0/device/hwmon", "not a directory\n"),
+        ("card0/device/uevent/x", ""),
+    ]);
+    let gpu = &reader.sample().unwrap()[0];
+    assert!((busy(gpu) - 0.05).abs() < 1e-6);
+    assert_eq!(
+        gpu.sensors(),
+        Err(Unavailable::Unreadable(ErrorKind::NotADirectory))
+    );
+    assert!(gpu.power().is_none());
+    assert_eq!(gpu.driver(), Err(A_DIRECTORY));
+    assert_eq!(gpu.pci_id(), Err(A_DIRECTORY));
 }
 
 #[test]
 fn rescan_finds_a_new_card() {
-    let root = drm_tree(&[("card0/device/uevent", "DRIVER=amdgpu\n")]);
-    let mut reader = GpuReader::new(&Source::at(root.path()));
+    let (root, mut reader) = drm_tree(&[("card0/device/uevent", "DRIVER=amdgpu\n")]);
     assert_eq!(reader.sample().unwrap().len(), 1);
-    std::fs::create_dir_all(root.path().join("sys/class/drm/card10/device")).unwrap();
-    std::fs::create_dir_all(root.path().join("sys/class/drm/card2/device")).unwrap();
+    write(&root, "sys/class/drm/card10/device/uevent", "");
+    write(&root, "sys/class/drm/card2/device/uevent", "");
     reader.rescan().unwrap();
     let cards: Vec<_> = reader.sample().unwrap().iter().map(Gpu::card).collect();
     assert_eq!(cards, ["card0", "card2", "card10"]);

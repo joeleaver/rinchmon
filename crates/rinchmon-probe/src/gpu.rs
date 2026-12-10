@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::error::ProbeError;
+use crate::error::{ProbeError, Unavailable};
 use crate::hwmon::HwmonInputs;
 use crate::sensors::{Sensor, SensorKind};
 use crate::source::Source;
@@ -55,18 +55,29 @@ impl GpuPaths {
     }
 }
 
-/// One GPU, and what the last sample read of it. Each reading is `None`
-/// when the card's driver does not provide it, or the card was asleep.
-#[derive(Debug, Clone)]
-pub struct Gpu {
-    card: String,
+/// What a card's `device/uevent` says of it.
+#[derive(Debug, Clone, Default)]
+struct Identity {
     driver: Option<String>,
     pci_id: Option<String>,
     pci_slot: Option<String>,
-    suspended: bool,
-    busy: Option<f32>,
-    vram: Option<MemoryUse>,
-    gtt: Option<MemoryUse>,
+}
+
+/// One GPU, and what the last sample read of it.
+///
+/// Each reading is `None` when the card's driver does not provide it, or
+/// when the card was not read because it was asleep or could not say
+/// whether it was (see [`is_suspended`](Gpu::is_suspended)); and an
+/// [`Unavailable`] when its files could not be read or parsed. One reading
+/// failing leaves the others.
+#[derive(Debug, Clone)]
+pub struct Gpu {
+    card: String,
+    identity: Result<Identity, Unavailable>,
+    suspended: Result<bool, Unavailable>,
+    busy: Option<Result<f32, Unavailable>>,
+    vram: Option<Result<MemoryUse, Unavailable>>,
+    gtt: Option<Result<MemoryUse, Unavailable>>,
     hwmon: HwmonInputs,
     paths: GpuPaths,
 }
@@ -79,58 +90,88 @@ impl Gpu {
         &self.card
     }
 
+    /// One field of its `device/uevent`, read when the card was found.
+    fn identity(
+        &self,
+        field: impl FnOnce(&Identity) -> &Option<String>,
+    ) -> Result<Option<&str>, Unavailable> {
+        match &self.identity {
+            Ok(identity) => Ok(field(identity).as_deref()),
+            Err(error) => Err(*error),
+        }
+    }
+
     /// The kernel driver bound to it (`amdgpu`, `i915`).
-    #[must_use]
-    pub fn driver(&self) -> Option<&str> {
-        self.driver.as_deref()
+    ///
+    /// # Errors
+    ///
+    /// Why its `device/uevent` could not be read, as for the other fields
+    /// read from it.
+    pub fn driver(&self) -> Result<Option<&str>, Unavailable> {
+        self.identity(|identity| &identity.driver)
     }
 
     /// Its PCI vendor and device ids (`1002:7550`), for looking up its
     /// marketing name.
-    #[must_use]
-    pub fn pci_id(&self) -> Option<&str> {
-        self.pci_id.as_deref()
+    ///
+    /// # Errors
+    ///
+    /// As for [`driver`](Self::driver).
+    pub fn pci_id(&self) -> Result<Option<&str>, Unavailable> {
+        self.identity(|identity| &identity.pci_id)
     }
 
     /// Its PCI address (`0000:03:00.0`), which stays the same across boots
     /// while the card stays in its slot.
-    #[must_use]
-    pub fn pci_slot(&self) -> Option<&str> {
-        self.pci_slot.as_deref()
+    ///
+    /// # Errors
+    ///
+    /// As for [`driver`](Self::driver).
+    pub fn pci_slot(&self) -> Result<Option<&str>, Unavailable> {
+        self.identity(|identity| &identity.pci_slot)
     }
 
     /// Whether the card was runtime suspended at the last sample. A
     /// sleeping card is not read, since reading it would wake it: every
     /// reading is `None` until it wakes.
-    #[must_use]
-    pub fn is_suspended(&self) -> bool {
+    ///
+    /// # Errors
+    ///
+    /// Why its `power/runtime_status` could not be read. A card that cannot
+    /// say is left alone too.
+    pub fn is_suspended(&self) -> Result<bool, Unavailable> {
         self.suspended
     }
 
     /// The share of the last moment the GPU was busy, from 0 to 1, as the
     /// driver measures it.
     #[must_use]
-    pub fn busy(&self) -> Option<f32> {
+    pub fn busy(&self) -> Option<Result<f32, Unavailable>> {
         self.busy
     }
 
     /// Its own memory (VRAM). An integrated GPU has a small carve-out of
-    /// system memory here.
+    /// system memory here. Read from two files; the first that fails says
+    /// why.
     #[must_use]
-    pub fn vram(&self) -> Option<MemoryUse> {
+    pub fn vram(&self) -> Option<Result<MemoryUse, Unavailable>> {
         self.vram
     }
 
-    /// System memory mapped for it (GTT).
+    /// System memory mapped for it (GTT), read as [`vram`](Self::vram) is.
     #[must_use]
-    pub fn gtt(&self) -> Option<MemoryUse> {
+    pub fn gtt(&self) -> Option<Result<MemoryUse, Unavailable>> {
         self.gtt
     }
 
     /// Every sensor of its hwmon chip, in the order
     /// [`HwmonChip::sensors`](crate::sensors::HwmonChip::sensors) gives.
-    #[must_use]
-    pub fn sensors(&self) -> &[Sensor] {
+    /// A card without a hwmon chip has none.
+    ///
+    /// # Errors
+    ///
+    /// Why its hwmon chip could not be listed when the card was found.
+    pub fn sensors(&self) -> Result<&[Sensor], Unavailable> {
         self.hwmon.sensors()
     }
 
@@ -161,68 +202,88 @@ impl Gpu {
 
     fn of_kind(&self, kind: SensorKind) -> impl Iterator<Item = &Sensor> {
         self.sensors()
+            .unwrap_or_default()
             .iter()
             .filter(move |sensor| sensor.kind == kind)
     }
 
     /// Finds the card in `card_dir`: its driver from `device/uevent`, and
     /// its hwmon chip.
-    fn discover(card: String, card_dir: &Path) -> Result<Self, ProbeError> {
+    fn discover(card: String, card_dir: &Path) -> Self {
         let device = card_dir.join("device");
-        let uevent = sysfs::read_text(&device.join("uevent")).unwrap_or_default();
-        let field = |key| uevent_value(&uevent, key).map(str::to_owned);
-        let hwmon_dir = device.join("hwmon");
-        let hwmon = match sysfs::list_dir(&hwmon_dir)?
-            .iter()
-            .find(|name| name.starts_with("hwmon"))
-        {
-            Some(chip) => HwmonInputs::discover(&hwmon_dir.join(chip))?,
-            None => HwmonInputs::default(),
+        let identity = match sysfs::read_text(&device.join("uevent")) {
+            None => Ok(Identity::default()),
+            Some(Err(error)) => Err(error),
+            Some(Ok(uevent)) => {
+                let field = |key| uevent_value(&uevent, key).map(str::to_owned);
+                Ok(Identity {
+                    driver: field("DRIVER"),
+                    pci_id: field("PCI_ID"),
+                    pci_slot: field("PCI_SLOT_NAME"),
+                })
+            }
         };
-        Ok(Self {
-            driver: field("DRIVER"),
-            pci_id: field("PCI_ID"),
-            pci_slot: field("PCI_SLOT_NAME"),
+        let hwmon_dir = device.join("hwmon");
+        let hwmon = match sysfs::list_dir(&hwmon_dir) {
+            Ok(chips) => match chips.iter().find(|name| name.starts_with("hwmon")) {
+                Some(chip) => HwmonInputs::discover(&hwmon_dir.join(chip)),
+                None => HwmonInputs::empty(Ok(())),
+            },
+            Err(error) => HwmonInputs::empty(Err(Unavailable::from(&error))),
+        };
+        Self {
             card,
-            suspended: false,
+            identity,
+            suspended: Ok(false),
             busy: None,
             vram: None,
             gtt: None,
             hwmon,
             paths: GpuPaths::new(&device),
-        })
+        }
     }
 
-    /// Reads the card's attributes now, unless it sleeps.
-    fn sample(&mut self, buf: &mut String) -> Result<(), ProbeError> {
+    /// Reads the card's attributes now, unless it sleeps or cannot say
+    /// whether it does. Its hwmon chip's device is the card, so the chip
+    /// is told the card's state rather than reading it again.
+    fn sample(&mut self, buf: &mut String) {
         self.suspended = sysfs::is_suspended(&self.paths.runtime_status, buf);
-        if self.suspended {
+        if self.suspended == Ok(false) {
+            #[expect(clippy::cast_precision_loss, reason = "a percentage is exact in f32")]
+            let busy = sysfs::read_optional::<u32>(&self.paths.busy_percent, buf)
+                .map(|busy| busy.map(|percent| percent.min(100) as f32 / 100.0));
+            self.busy = busy;
+            self.vram = read_memory(&self.paths.vram_used, &self.paths.vram_total, buf);
+            self.gtt = read_memory(&self.paths.gtt_used, &self.paths.gtt_total, buf);
+        } else {
             self.busy = None;
             self.vram = None;
             self.gtt = None;
-            self.hwmon.clear();
-            return Ok(());
         }
-        #[expect(clippy::cast_precision_loss, reason = "a percentage is exact in f32")]
-        let busy = sysfs::read_value::<u32>(&self.paths.busy_percent, buf)?
-            .map(|percent| percent.min(100) as f32 / 100.0);
-        self.busy = busy;
-        self.vram = read_memory(&self.paths.vram_used, &self.paths.vram_total, buf)?;
-        self.gtt = read_memory(&self.paths.gtt_used, &self.paths.gtt_total, buf)?;
-        self.hwmon.sample(buf)
+        self.hwmon.sample_awake(self.suspended, buf);
     }
 }
 
-/// A memory pool's use, when both its attributes can be read.
+/// A memory pool's use from its two attributes: `None` when the driver
+/// writes neither, and the first failure when one cannot be read or parsed
+/// (one written without the other is missing, so unavailable).
 fn read_memory(
     used: &Path,
     total: &Path,
     buf: &mut String,
-) -> Result<Option<MemoryUse>, ProbeError> {
-    let Some(used) = sysfs::read_value(used, buf)? else {
-        return Ok(None);
-    };
-    Ok(sysfs::read_value(total, buf)?.map(|total| MemoryUse { used, total }))
+) -> Option<Result<MemoryUse, Unavailable>> {
+    let used = sysfs::read_optional(used, buf);
+    let total = sysfs::read_optional(total, buf);
+    if used.is_none() && total.is_none() {
+        return None;
+    }
+    let missing = Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound));
+    Some(used.unwrap_or(missing).and_then(|used| {
+        Ok(MemoryUse {
+            used,
+            total: total.unwrap_or(missing)?,
+        })
+    }))
 }
 
 /// Whether a `/sys/class/drm` entry is a card (`card1`), rather than one of
@@ -260,16 +321,19 @@ impl GpuReader {
 
     /// Finds the cards again; the next sample reads them.
     ///
+    /// A card whose files cannot be read is kept, those of its readings
+    /// [`Unavailable`].
+    ///
     /// # Errors
     ///
-    /// [`ProbeError::Read`] when the class directory, or a card's hwmon
-    /// directory, exists but cannot be listed.
+    /// [`ProbeError::Read`] when the class directory exists but cannot be
+    /// listed.
     pub fn rescan(&mut self) -> Result<(), ProbeError> {
         self.gpus.clear();
         for name in sysfs::list_dir(&self.dir)? {
             if is_card(&name) {
                 let card_dir = self.dir.join(&name);
-                self.gpus.push(Gpu::discover(name, &card_dir)?);
+                self.gpus.push(Gpu::discover(name, &card_dir));
             }
         }
         self.scanned = true;
@@ -280,15 +344,15 @@ impl GpuReader {
     ///
     /// # Errors
     ///
-    /// The errors of [`rescan`](Self::rescan) on the first sample, and
-    /// [`ProbeError::Parse`] when an attribute holds something other than a
-    /// number.
+    /// The errors of [`rescan`](Self::rescan) on the first sample. A card
+    /// attribute or sensor that cannot be read or parsed is
+    /// [`Unavailable`]; the rest are read as usual.
     pub fn sample(&mut self) -> Result<&[Gpu], ProbeError> {
         if !self.scanned {
             self.rescan()?;
         }
         for gpu in &mut self.gpus {
-            gpu.sample(&mut self.buf)?;
+            gpu.sample(&mut self.buf);
         }
         Ok(&self.gpus)
     }

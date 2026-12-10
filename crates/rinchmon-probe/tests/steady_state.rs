@@ -8,7 +8,9 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use rinchmon_probe::{Source, cpu, load, memory, pressure, swap, vmstat, zram};
+use rinchmon_probe::{
+    Source, cpu, disk, gpu, load, memory, net, pressure, sensors, swap, vmstat, zram,
+};
 
 /// The system allocator, counting every allocation and reallocation.
 struct Counting;
@@ -80,6 +82,10 @@ fn every_reader_on_the_fixture() -> impl FnMut() {
     let mut uptime = load::UptimeReader::new(&source);
     let mut swaps = swap::SwapsReader::new(&source);
     let mut zram = zram::ZramReader::new(&source);
+    let mut disks = disk::DiskReader::new(&source);
+    let mut interfaces = net::NetReader::new(&source);
+    let mut gpus = gpu::GpuReader::new(&source);
+    let mut chips = sensors::SensorsReader::new(&source);
     move || {
         stat.sample().unwrap();
         meminfo.sample().unwrap();
@@ -89,23 +95,84 @@ fn every_reader_on_the_fixture() -> impl FnMut() {
         uptime.sample().unwrap();
         assert_eq!(swaps.sample().unwrap().len(), 2);
         assert_eq!(zram.sample().unwrap().len(), 1);
+        assert_eq!(disks.sample().unwrap().len(), 28);
+        assert_eq!(interfaces.sample().unwrap().len(), 7);
+        assert!(gpus.sample().unwrap()[1].busy().is_some());
+        assert_eq!(chips.sample().unwrap().len(), 8);
     }
 }
 
 /// Samples readers whose every item fails: a root with no pressure files,
-/// and a zram device without `mm_stat` (as on kernels before 4.1).
+/// a zram device without `mm_stat` (as on kernels before 4.1), and a disk,
+/// an interface, a GPU and a sensor each with one file that cannot be read
+/// (a directory in its place) and one that is garbled.
 #[cfg(test)]
 fn items_that_keep_failing() -> impl FnMut() {
     let root = tempfile::tempdir().unwrap();
+    let write = |path: &str, contents: &str| {
+        let path = root.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    };
+    let unreadable = |path: &str| std::fs::create_dir_all(root.path().join(path)).unwrap();
+    let counters = "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16";
     std::fs::create_dir_all(root.path().join("sys/block/zram0")).unwrap();
+    write(
+        "proc/diskstats",
+        "8 0 sda 1 2 3 4 5 6 7 8 9 10 11\n8 16 sdb 1 2 3 4 5 6 7 8 9 10 11\n",
+    );
+    unreadable("sys/class/block/sda/size");
+    write("sys/class/block/sdb/size", "big\n");
+    write(
+        "proc/net/dev",
+        &format!("header\nheader\neth0: {counters}\neth1: {counters}\n"),
+    );
+    for name in ["eth0", "eth1"] {
+        write(&format!("sys/class/net/{name}/type"), "1\n");
+        write(&format!("sys/class/net/{name}/ifindex"), "2\n");
+    }
+    unreadable("sys/class/net/eth0/operstate");
+    write("sys/class/net/eth1/operstate", "sideways\n");
+    unreadable("sys/class/drm/card0/device/gpu_busy_percent");
+    write("sys/class/drm/card0/device/mem_info_vram_used", "lots\n");
+    unreadable("sys/class/hwmon/hwmon0/temp1_input");
+    write("sys/class/hwmon/hwmon0/temp2_input", "hot\n");
     let source = Source::at(root.path());
     let mut pressure = pressure::PressureReader::new(&source);
     let mut zram = zram::ZramReader::new(&source);
+    let mut disks = disk::DiskReader::new(&source);
+    let mut interfaces = net::NetReader::new(&source);
+    let mut gpus = gpu::GpuReader::new(&source);
+    let mut chips = sensors::SensorsReader::new(&source);
     move || {
         let _root = &root;
         assert!(pressure.sample().memory.is_err());
         let devices = zram.sample().unwrap();
         assert_eq!(devices.len(), 1);
         assert!(devices[0].stats.is_err());
+        assert!(
+            disks
+                .sample()
+                .unwrap()
+                .iter()
+                .all(|d| d.size_bytes.is_err())
+        );
+        assert!(
+            interfaces
+                .sample()
+                .unwrap()
+                .iter()
+                .all(|i| i.state.is_err())
+        );
+        let gpu = &gpus.sample().unwrap()[0];
+        assert!(matches!(gpu.busy(), Some(Err(_))));
+        assert!(matches!(gpu.vram(), Some(Err(_))));
+        let chip = &chips.sample().unwrap()[0];
+        assert!(
+            chip.sensors()
+                .unwrap()
+                .iter()
+                .all(|s| matches!(s.raw, Some(Err(_))))
+        );
     }
 }

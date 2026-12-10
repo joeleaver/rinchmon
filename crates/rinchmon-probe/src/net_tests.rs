@@ -1,46 +1,42 @@
-use std::path::Path;
+use std::io::ErrorKind;
 
 use super::*;
+use crate::test_support::{desktop, scratch, write};
 
 /// The two header lines the kernel writes first.
 const HEADER: &str = "Inter-|   Receive                                                |  Transmit
  face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
 ";
 
-fn fixture(name: &str) -> Source {
-    Source::at(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures")
-            .join(name),
-    )
-}
-
 #[test]
 fn reads_real_interfaces() {
-    let mut reader = NetReader::new(&fixture("desktop-32-threads"));
+    let mut reader = NetReader::new(&desktop());
     let interfaces = reader.sample().unwrap();
     let described: Vec<_> = interfaces
         .iter()
-        .map(|i| (i.stat.name.as_str(), i.kind, i.state, i.is_up()))
+        .map(|i| {
+            (
+                i.stat.name.as_str(),
+                i.kind.unwrap(),
+                i.state.unwrap(),
+                i.is_up(),
+            )
+        })
         .collect();
     assert_eq!(
         described,
         [
-            ("lo", NetKind::Loopback, Some(OperState::Unknown), true),
-            ("eno1", NetKind::Physical, Some(OperState::Up), true),
-            ("wlp10s0", NetKind::Physical, Some(OperState::Up), true),
-            ("lxcbr0", NetKind::Virtual, Some(OperState::Down), false),
-            (
-                "br-0f9292ae80af",
-                NetKind::Virtual,
-                Some(OperState::Down),
-                false
-            ),
-            ("docker0", NetKind::Virtual, Some(OperState::Up), true),
-            ("veth8f36db8", NetKind::Virtual, Some(OperState::Up), true),
+            ("lo", NetKind::Loopback, OperState::Unknown, true),
+            ("eno1", NetKind::Physical, OperState::Up, true),
+            ("wlp10s0", NetKind::Physical, OperState::Up, true),
+            ("lxcbr0", NetKind::Virtual, OperState::Down, false),
+            ("br-0f9292ae80af", NetKind::Virtual, OperState::Down, false),
+            ("docker0", NetKind::Virtual, OperState::Up, true),
+            ("veth8f36db8", NetKind::Virtual, OperState::Up, true),
         ]
     );
-    assert_eq!(interfaces[0].ifindex, Some(1), "loopback is always 1");
+    assert_eq!(interfaces[0].ifindex, Ok(1), "loopback is always 1");
+    assert!(interfaces.iter().all(|i| i.ifindex.is_ok()));
     let wireless = &interfaces[2].stat.counters;
     assert_eq!(wireless.rx_bytes, 25_560_304_980);
     assert_eq!(wireless.rx_packets, 19_721_040);
@@ -139,89 +135,145 @@ fn a_name_may_hold_a_bar() {
     assert_eq!(stats[0].name, "a|b");
 }
 
-/// A tree with the given `/proc/net/dev` and sysfs files.
-fn tree(net_dev: &str, files: &[(&str, &str)]) -> tempfile::TempDir {
-    let root = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(root.path().join("proc/net")).unwrap();
-    std::fs::write(
-        root.path().join("proc/net/dev"),
-        format!("{HEADER}{net_dev}"),
-    )
-    .unwrap();
-    for (path, contents) in files {
-        let path = root.path().join("sys/class/net").join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, contents).unwrap();
+/// A tree with the given `/proc/net/dev`, a healthy Ethernet-like entry in
+/// `/sys/class/net` for each interface in it, then `files` over those; and
+/// a reader of it.
+fn tree(net_dev: &str, files: &[(&str, &str)]) -> (tempfile::TempDir, NetReader) {
+    let (root, source) = scratch();
+    write(&root, "proc/net/dev", &format!("{HEADER}{net_dev}"));
+    for (index, line) in net_dev.lines().enumerate() {
+        let name = line.split_once(':').unwrap().0.trim();
+        let dir = format!("sys/class/net/{name}");
+        write(&root, &format!("{dir}/type"), "1\n");
+        write(
+            &root,
+            &format!("{dir}/ifindex"),
+            &format!("{}\n", index + 2),
+        );
+        write(&root, &format!("{dir}/operstate"), "up\n");
     }
-    root
+    for (path, contents) in files {
+        write(&root, &format!("sys/class/net/{path}"), contents);
+    }
+    (root, NetReader::new(&source))
 }
 
 const ONE: &str = "wg0: 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16\n";
+const TWO: &str = "eth0: 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16\n";
+const MALFORMED: Unavailable = Unavailable::Malformed { line: 1 };
 
 #[test]
 fn state_is_read_every_sample() {
-    let root = tree(
+    let (root, mut reader) = tree(
         ONE,
         &[("wg0/type", "65534\n"), ("wg0/operstate", "dormant\n")],
     );
-    let mut reader = NetReader::new(&Source::at(root.path()));
     let wg = &reader.sample().unwrap()[0];
-    assert_eq!(wg.kind, NetKind::Virtual);
-    assert_eq!(wg.state, Some(OperState::Dormant));
+    assert_eq!(wg.kind, Ok(NetKind::Virtual));
+    assert_eq!(wg.state, Ok(OperState::Dormant));
     assert!(!wg.is_up());
 
-    let state = root.path().join("sys/class/net/wg0/operstate");
-    std::fs::write(&state, "lowerlayerdown\n").unwrap();
+    let state = "sys/class/net/wg0/operstate";
+    write(&root, state, "lowerlayerdown\n");
     assert_eq!(
         reader.sample().unwrap()[0].state,
-        Some(OperState::LowerLayerDown)
+        Ok(OperState::LowerLayerDown)
     );
-    std::fs::remove_file(&state).unwrap();
-    assert_eq!(reader.sample().unwrap()[0].state, None, "gone since");
-    std::fs::write(&state, "sideways\n").unwrap();
-    assert!(matches!(reader.sample(), Err(ProbeError::Parse { .. })));
+    std::fs::remove_file(root.path().join(state)).unwrap();
+    let wg = &reader.sample().unwrap()[0];
+    assert_eq!(
+        wg.state,
+        Err(Unavailable::Unreadable(ErrorKind::NotFound)),
+        "gone since"
+    );
+    assert!(!wg.is_up());
+    write(&root, state, "up\n");
+    assert_eq!(reader.sample().unwrap()[0].state, Ok(OperState::Up));
+}
+
+#[test]
+fn a_garbled_interface_is_unavailable_and_the_rest_are_read() {
+    let (_root, mut reader) = tree(
+        &format!("{ONE}{TWO}"),
+        &[("wg0/operstate", "sideways\n"), ("eth0/ifindex", "two\n")],
+    );
+    let interfaces = reader.sample().unwrap();
+    let wg = &interfaces[0];
+    assert_eq!((wg.state, wg.ifindex), (Err(MALFORMED), Ok(2)));
+    assert_eq!(wg.stat.counters.rx_bytes, 1, "its counters are read");
+    let eth = &interfaces[1];
+    assert_eq!(
+        (eth.state, eth.ifindex),
+        (Ok(OperState::Up), Err(MALFORMED))
+    );
+}
+
+#[test]
+fn an_unreadable_type_is_unavailable_and_the_rest_are_read() {
+    let (_root, mut reader) = tree(&format!("{ONE}{TWO}"), &[("wg0/type", "loop\n")]);
+    let interfaces = reader.sample().unwrap();
+    assert_eq!(interfaces[0].kind, Err(MALFORMED));
+    assert_eq!(interfaces[0].state, Ok(OperState::Up));
+    assert_eq!(interfaces[1].kind, Ok(NetKind::Virtual));
 }
 
 #[test]
 fn a_new_interface_is_described_and_the_rest_kept() {
-    let root = tree(ONE, &[("wg0/device/uevent", "\n")]);
-    let mut reader = NetReader::new(&Source::at(root.path()));
-    assert_eq!(reader.sample().unwrap()[0].kind, NetKind::Physical);
+    let (root, mut reader) = tree(ONE, &[("wg0/device/uevent", "\n")]);
+    assert_eq!(reader.sample().unwrap()[0].kind, Ok(NetKind::Physical));
     std::fs::remove_dir_all(root.path().join("sys/class/net/wg0/device")).unwrap();
-    std::fs::write(
-        root.path().join("proc/net/dev"),
-        format!("{HEADER}tun0: 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16\n{ONE}"),
-    )
-    .unwrap();
+    write(
+        &root,
+        "proc/net/dev",
+        &format!("{HEADER}tun0: 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16\n{ONE}"),
+    );
+    write(&root, "sys/class/net/tun0/type", "65534\n");
     let interfaces = reader.sample().unwrap();
     assert_eq!(interfaces[0].stat.name, "tun0");
-    assert_eq!(interfaces[0].kind, NetKind::Virtual);
-    assert_eq!(interfaces[1].kind, NetKind::Physical, "looked up once");
+    assert_eq!(interfaces[0].kind, Ok(NetKind::Virtual));
+    assert_eq!(interfaces[1].kind, Ok(NetKind::Physical), "looked up once");
 }
 
 #[test]
 fn a_missing_net_dev_is_a_read_error() {
-    let root = tempfile::tempdir().unwrap();
-    let mut reader = NetReader::new(&Source::at(root.path()));
+    let (_root, source) = scratch();
+    let mut reader = NetReader::new(&source);
     assert!(matches!(reader.sample(), Err(ProbeError::Read { .. })));
 }
 
 #[test]
 fn an_interface_made_again_is_described_again() {
-    let root = tree(ONE, &[("wg0/ifindex", "7\n"), ("wg0/device/uevent", "\n")]);
-    let mut reader = NetReader::new(&Source::at(root.path()));
+    let (root, mut reader) = tree(ONE, &[("wg0/ifindex", "7\n"), ("wg0/device/uevent", "\n")]);
     let wg = &reader.sample().unwrap()[0];
-    assert_eq!((wg.ifindex, wg.kind), (Some(7), NetKind::Physical));
+    assert_eq!((wg.ifindex, wg.kind), (Ok(7), Ok(NetKind::Physical)));
 
-    let dir = root.path().join("sys/class/net/wg0");
-    std::fs::remove_dir_all(dir.join("device")).unwrap();
+    std::fs::remove_dir_all(root.path().join("sys/class/net/wg0/device")).unwrap();
     assert_eq!(
         reader.sample().unwrap()[0].kind,
-        NetKind::Physical,
+        Ok(NetKind::Physical),
         "same index"
     );
-    std::fs::write(dir.join("ifindex"), "9\n").unwrap();
+    write(&root, "sys/class/net/wg0/ifindex", "9\n");
     let wg = &reader.sample().unwrap()[0];
-    assert_eq!((wg.ifindex, wg.kind), (Some(9), NetKind::Virtual));
+    assert_eq!((wg.ifindex, wg.kind), (Ok(9), Ok(NetKind::Virtual)));
     assert_eq!(wg.stat.counters.rx_bytes, 1, "counters kept");
+}
+
+#[test]
+fn an_unreadable_index_is_unavailable_and_a_change_across_it_still_seen() {
+    let (root, mut reader) = tree(ONE, &[("wg0/ifindex", "7\n"), ("wg0/device/uevent", "\n")]);
+    reader.sample().unwrap();
+    let index = "sys/class/net/wg0/ifindex";
+    std::fs::remove_file(root.path().join(index)).unwrap();
+    let wg = &reader.sample().unwrap()[0];
+    assert_eq!(
+        wg.ifindex,
+        Err(Unavailable::Unreadable(ErrorKind::NotFound)),
+        "not the last one read"
+    );
+
+    std::fs::remove_dir_all(root.path().join("sys/class/net/wg0/device")).unwrap();
+    write(&root, index, "9\n");
+    let wg = &reader.sample().unwrap()[0];
+    assert_eq!((wg.ifindex, wg.kind), (Ok(9), Ok(NetKind::Virtual)));
 }

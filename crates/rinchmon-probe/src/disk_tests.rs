@@ -1,13 +1,12 @@
-use std::path::Path;
+use std::io::ErrorKind;
 
 use super::*;
+use crate::test_support::{desktop, scratch, write};
 
-fn fixture(name: &str) -> Source {
-    Source::at(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures")
-            .join(name),
-    )
+const A_DIRECTORY: Unavailable = Unavailable::Unreadable(ErrorKind::IsADirectory);
+
+fn model(disk: &Disk) -> Option<&str> {
+    disk.model.as_ref().map(|model| model.as_deref().unwrap())
 }
 
 fn find<'a>(disks: &'a [Disk], name: &str) -> &'a Disk {
@@ -16,18 +15,22 @@ fn find<'a>(disks: &'a [Disk], name: &str) -> &'a Disk {
 
 #[test]
 fn reads_real_block_devices() {
-    let mut reader = DiskReader::new(&fixture("desktop-32-threads"));
+    let mut reader = DiskReader::new(&desktop());
     let disks = reader.sample().unwrap();
     assert_eq!(disks.len(), 28);
+    for disk in disks {
+        assert!(disk.kind.is_ok() && disk.size_bytes.is_ok(), "{disk:?}");
+        assert!(!matches!(disk.model, Some(Err(_))), "{disk:?}");
+    }
 
     let nvme = find(disks, "nvme1n1");
-    assert_eq!(nvme.kind, DiskKind::Disk);
+    assert_eq!(nvme.kind, Ok(DiskKind::Disk));
     assert_eq!(
-        nvme.model.as_deref(),
+        model(nvme),
         Some("Micron MTFDKBA1T0TFH"),
         "trailing padding trimmed"
     );
-    assert_eq!(nvme.size_bytes, Some(2_000_409_264 * 512));
+    assert_eq!(nvme.size_bytes, Ok(2_000_409_264 * 512));
     assert_eq!((nvme.stat.major, nvme.stat.minor), (259, 1));
     assert_eq!(
         nvme.stat.counters,
@@ -45,18 +48,18 @@ fn reads_real_block_devices() {
     );
 
     let partition = find(disks, "nvme0n1p2");
-    assert_eq!(partition.kind, DiskKind::Partition);
+    assert_eq!(partition.kind, Ok(DiskKind::Partition));
     assert_eq!(partition.model, None);
     assert_eq!(partition.stat.counters.in_flight, 3);
 
     let zram = find(disks, "zram0");
-    assert_eq!(zram.kind, DiskKind::Virtual);
+    assert_eq!(zram.kind, Ok(DiskKind::Virtual));
     assert_eq!(zram.stat.counters.in_flight, 20);
-    assert_eq!(find(disks, "loop21").kind, DiskKind::Virtual);
+    assert_eq!(find(disks, "loop21").kind, Ok(DiskKind::Virtual));
 
     let whole: Vec<_> = disks
         .iter()
-        .filter(|d| d.kind == DiskKind::Disk)
+        .filter(|d| d.kind == Ok(DiskKind::Disk))
         .map(|d| d.stat.name.as_str())
         .collect();
     assert_eq!(whole, ["nvme0n1", "nvme1n1"]);
@@ -136,22 +139,19 @@ fn a_short_line_is_an_error() {
     assert!(parse_diskstats("x 0 sda 1 2 3 4 5 6 7 8 9 10 11\n", &mut stats).is_err());
 }
 
-/// A tree with one line of diskstats and the given sysfs files.
-fn tree(diskstats: &str, files: &[(&str, &str)]) -> tempfile::TempDir {
-    let root = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(root.path().join("proc")).unwrap();
-    std::fs::write(root.path().join("proc/diskstats"), diskstats).unwrap();
+/// A tree with the given diskstats and sysfs files, and a reader of it.
+fn tree(diskstats: &str, files: &[(&str, &str)]) -> (tempfile::TempDir, DiskReader) {
+    let (root, source) = scratch();
+    write(&root, "proc/diskstats", diskstats);
     for (path, contents) in files {
-        let path = root.path().join("sys/class/block").join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, contents).unwrap();
+        write(&root, &format!("sys/class/block/{path}"), contents);
     }
-    root
+    (root, DiskReader::new(&source))
 }
 
 #[test]
 fn devices_are_described_once_and_sized_every_sample() {
-    let root = tree(
+    let (root, mut reader) = tree(
         " 179 0 mmcblk0 1 2 3 4 5 6 7 8 9 10 11\n 7 0 loop0 1 2 3 4 5 6 7 8 9 10 11\n",
         &[
             ("mmcblk0/size", "100\n"),
@@ -159,32 +159,30 @@ fn devices_are_described_once_and_sized_every_sample() {
             ("loop0/size", "0\n"),
         ],
     );
-    let mut reader = DiskReader::new(&Source::at(root.path()));
     let disks = reader.sample().unwrap();
-    assert_eq!(disks[0].kind, DiskKind::Disk);
-    assert_eq!(
-        disks[0].model.as_deref(),
-        Some("SD32G"),
-        "mmc names its card"
-    );
-    assert_eq!(disks[1].size_bytes, Some(0));
+    assert_eq!(disks[0].kind, Ok(DiskKind::Disk));
+    assert_eq!(model(&disks[0]), Some("SD32G"), "mmc names its card");
+    assert_eq!(disks[1].size_bytes, Ok(0));
 
     let block = root.path().join("sys/class/block");
     std::fs::write(block.join("loop0/size"), "8\n").unwrap();
     std::fs::remove_file(block.join("mmcblk0/device/name")).unwrap();
     let disks = reader.sample().unwrap();
-    assert_eq!(disks[1].size_bytes, Some(4_096), "a file was attached");
-    assert_eq!(disks[0].model.as_deref(), Some("SD32G"), "looked up once");
+    assert_eq!(disks[1].size_bytes, Ok(4_096), "a file was attached");
+    assert_eq!(model(&disks[0]), Some("SD32G"), "looked up once");
 }
 
 #[test]
 fn a_device_that_appears_is_described_and_the_rest_kept() {
-    let root = tree(
+    let (root, mut reader) = tree(
         "8 0 sda 1 2 3 4 5 6 7 8 9 10 11\n",
         &[("sda/device/model", "Disk A\n")],
     );
-    let mut reader = DiskReader::new(&Source::at(root.path()));
-    assert_eq!(reader.sample().unwrap()[0].size_bytes, None, "no size file");
+    assert_eq!(
+        reader.sample().unwrap()[0].size_bytes,
+        Err(Unavailable::Unreadable(ErrorKind::NotFound)),
+        "no size file"
+    );
 
     std::fs::remove_file(root.path().join("sys/class/block/sda/device/model")).unwrap();
     std::fs::write(
@@ -194,47 +192,82 @@ fn a_device_that_appears_is_described_and_the_rest_kept() {
     .unwrap();
     let disks = reader.sample().unwrap();
     assert_eq!(disks[0].stat.name, "sdb");
-    assert_eq!(disks[0].kind, DiskKind::Virtual, "no device link");
-    assert_eq!(disks[1].model.as_deref(), Some("Disk A"), "kept");
+    assert_eq!(disks[0].kind, Ok(DiskKind::Virtual), "no device link");
+    assert_eq!(model(&disks[1]), Some("Disk A"), "kept");
     assert_eq!(disks[1].stat.counters.reads, 9, "with new counters");
 }
 
 #[test]
 fn a_new_device_under_an_old_name_is_described_again() {
-    let root = tree(
+    let (root, mut reader) = tree(
         "7 0 loop0 1 2 3 4 5 6 7 8 9 10 11\n",
         &[("loop0/size", "0\n")],
     );
-    let mut reader = DiskReader::new(&Source::at(root.path()));
-    assert_eq!(reader.sample().unwrap()[0].kind, DiskKind::Virtual);
+    assert_eq!(reader.sample().unwrap()[0].kind, Ok(DiskKind::Virtual));
     std::fs::write(
         root.path().join("proc/diskstats"),
         "8 0 loop0 1 2 3 4 5 6 7 8 9 10 11\n",
     )
     .unwrap();
     std::fs::write(root.path().join("sys/class/block/loop0/partition"), "1\n").unwrap();
-    assert_eq!(reader.sample().unwrap()[0].kind, DiskKind::Partition);
+    assert_eq!(reader.sample().unwrap()[0].kind, Ok(DiskKind::Partition));
 }
 
 #[test]
 fn a_missing_diskstats_is_a_read_error() {
-    let root = tempfile::tempdir().unwrap();
-    let mut reader = DiskReader::new(&Source::at(root.path()));
+    let (_root, source) = scratch();
+    let mut reader = DiskReader::new(&source);
     assert!(matches!(reader.sample(), Err(ProbeError::Read { .. })));
 }
 
 #[test]
 fn a_slash_in_a_name_is_a_bang_in_sysfs() {
-    let root = tree(
+    let (_root, mut reader) = tree(
         "104 0 cciss/c0d0 1 2 3 4 5 6 7 8 9 10 11\n",
         &[
             ("cciss!c0d0/size", "16\n"),
             ("cciss!c0d0/device/model", "LOGICAL VOLUME\n"),
         ],
     );
-    let mut reader = DiskReader::new(&Source::at(root.path()));
     let disk = &reader.sample().unwrap()[0];
     assert_eq!(disk.stat.name, "cciss/c0d0");
-    assert_eq!(disk.kind, DiskKind::Disk);
-    assert_eq!(disk.size_bytes, Some(8_192));
+    assert_eq!(disk.kind, Ok(DiskKind::Disk));
+    assert_eq!(disk.size_bytes, Ok(8_192));
+}
+
+#[test]
+fn a_garbled_size_is_unavailable_and_the_rest_are_read() {
+    let (root, mut reader) = tree(
+        "8 0 sda 1 2 3 4 5 6 7 8 9 10 11\n8 16 sdb 1 2 3 4 5 6 7 8 9 10 11\n",
+        &[("sda/size", "big\n"), ("sdb/size", "8\n")],
+    );
+    let disks = reader.sample().unwrap();
+    assert_eq!(disks[0].size_bytes, Err(Unavailable::Malformed { line: 1 }));
+    assert_eq!(disks[0].stat.counters.reads, 1, "its counters are read");
+    assert_eq!(disks[1].size_bytes, Ok(4_096));
+
+    write(&root, "sys/class/block/sda/size", "2\n");
+    let disks = reader.sample().unwrap();
+    assert_eq!(disks[0].size_bytes, Ok(1_024), "mended, it reads again");
+}
+
+#[test]
+fn an_unreadable_model_or_kind_is_unavailable_and_the_rest_are_read() {
+    let (_root, mut reader) = tree(
+        "8 0 sda 1 2 3 4 5 6 7 8 9 10 11\n8 16 sdb 1 2 3 4 5 6 7 8 9 10 11\n",
+        &[
+            ("sda/size", "8\n"),
+            ("sda/device/model/x", ""),
+            ("sdb", "not a directory\n"),
+        ],
+    );
+    let disks = reader.sample().unwrap();
+    assert_eq!(disks[0].kind, Ok(DiskKind::Disk));
+    assert_eq!(disks[0].model, Some(Err(A_DIRECTORY)));
+    assert_eq!(disks[0].size_bytes, Ok(4_096));
+    let not_a_directory = Unavailable::Unreadable(ErrorKind::NotADirectory);
+    assert_eq!(disks[1].kind, Err(not_a_directory));
+    assert_eq!(disks[1].model, None);
+    assert_eq!(disks[1].size_bytes, Err(not_a_directory));
+    assert_eq!(disks[1].stat.counters.reads, 1, "its counters are read");
 }
