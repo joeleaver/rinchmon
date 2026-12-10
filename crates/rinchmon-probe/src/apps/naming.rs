@@ -64,15 +64,24 @@ pub fn label<'a>(process: &'a Process, parent: Option<&Process>) -> Label<'a> {
 /// The interpreters that are shells, whose `-c` is a shell command.
 const SHELLS: &[&str] = &["sh", "bash", "dash", "zsh", "fish"];
 
-/// An interpreter's options whose argument is code to run, not a script:
-/// `python3 -c`, `node -e` and `--eval`, `node -p` and `--print`, `perl
-/// -e`, `ruby -e`. A shell's `-e` is a flag; only its `-c` takes code.
-const CODE_OPTIONS: &[&str] = &["-c", "-e", "-p", "--eval", "--print"];
-
-/// An interpreter's options whose argument comes apart from them, and is
-/// not the script: `python3 -X dev`, `python3 -W error`, `node -r` and
-/// `--require`, `node --import`, `perl -I` and `ruby -I`.
-const VALUE_OPTIONS: &[&str] = &["-X", "-W", "-r", "--require", "--import", "-I"];
+/// An interpreter's options, from its manual: those whose argument is
+/// code to run rather than a script, and those whose argument comes apart
+/// from them and is not the script. An option an interpreter does not
+/// have here is taken as a flag.
+fn options(stem: &str) -> (&'static [&'static str], &'static [&'static str]) {
+    match stem {
+        // A shell's `-e` is a flag; only its `-c` takes code.
+        "sh" | "bash" | "dash" | "zsh" | "fish" => (&["-c"], &[]),
+        "python" | "python2" | "python3" => (&["-c"], &["-X", "-W", "--check-hash-based-pycs"]),
+        "node" | "nodejs" | "bun" => (
+            &["-e", "-p", "--eval", "--print"],
+            &["-r", "--require", "--import", "--loader"],
+        ),
+        "perl" => (&["-e", "-E"], &[]),
+        "ruby" => (&["-e"], &["-I", "-r"]),
+        _ => (&[], &[]),
+    }
+}
 
 /// Programs that run a script named in their arguments: the script names
 /// the process better than they do.
@@ -136,6 +145,7 @@ pub fn program<'a>(
     let mut takes_command = false;
     let mut takes_value = false;
     let shell = SHELLS.contains(&interpreter_stem(own));
+    let (code_options, value_options) = options(interpreter_stem(own));
     // `Some(true)` once a `--` has followed nothing but options.
     let mut wrapped = Some(false);
     let mut command = None;
@@ -166,12 +176,14 @@ pub fn program<'a>(
             });
         } else if takes_module {
             script = Some(arg);
-        } else if arg == "-c" || (!shell && CODE_OPTIONS.contains(&arg)) {
+        } else if code_options.contains(&arg) {
             takes_command = true;
-        } else if arg == "-m" {
+        } else if arg == "-m" && matches!(interpreter_stem(own), "python" | "python2" | "python3") {
             takes_module = true;
-        } else if !shell && VALUE_OPTIONS.contains(&arg) {
+        } else if value_options.contains(&arg) {
             takes_value = true;
+        } else if arg == "run" && matches!(interpreter_stem(own), "deno" | "bun") {
+            // `deno run main.ts`: the subcommand comes before the script.
         } else if !arg.starts_with('-') {
             script = Some(base_name(arg));
         }

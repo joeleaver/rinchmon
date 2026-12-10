@@ -90,7 +90,8 @@ fn last_component(path: &str) -> Option<&str> {
 /// A repository at the process's home folder or above it (`HOME` in the
 /// environment it started with, `/proc/<pid>/environ`), or at `/`, is
 /// none: a home folder kept in git would otherwise make everything under
-/// it a project.
+/// it a project. Another user's environment cannot be read without
+/// privilege, so for their processes only the rule for `/` applies.
 pub(super) fn find_repo(source: &Source, pid: u32, cwd: &[u8]) -> Option<(String, Option<String>)> {
     if cwd.ends_with(b" (deleted)") {
         return None;
@@ -116,7 +117,8 @@ pub(super) fn find_repo(source: &Source, pid: u32, cwd: &[u8]) -> Option<(String
             // repository: no project, rather than a wrong one above it.
             Err(_) => return None,
         };
-        if at_or_above_home(name, home(source, pid).as_deref()) {
+        // `HOME` is a path inside the process's root, as `dir` is.
+        if at_or_above_home(dir, home(source, pid).as_deref()) {
             return None;
         }
         return Some((name.to_string_lossy().into_owned(), git_file));

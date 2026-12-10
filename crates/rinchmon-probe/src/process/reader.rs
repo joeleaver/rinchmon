@@ -29,6 +29,9 @@ pub struct Reads<'a> {
     /// much as `stat` and `status` of every process when it covers them
     /// all; an app's waiting is its cgroup's
     /// [`cpu_pressure`](crate::apps::CgroupStats::cpu_pressure) instead.
+    /// A process left out has no waiting until it has been asked for on
+    /// two samples running. The list is searched for each process: it is
+    /// meant for the rows on screen, not every pid.
     pub waiting_of: &'a [u32],
     /// Read the proportional memory (`smaps_rollup`) of this part of the
     /// processes: [`Part::ALL`] for every one, or a part of them on each
@@ -294,6 +297,10 @@ impl Files {
                 ),
                 Err(_) => process.load.forget_waits(&mut process.counters),
             }
+        } else {
+            // Not asked for: an old figure would stand as a current one, and
+            // the next read would be taken against a stale one.
+            process.load.forget_waits(&mut process.counters);
         }
         Ok(replaced)
     }

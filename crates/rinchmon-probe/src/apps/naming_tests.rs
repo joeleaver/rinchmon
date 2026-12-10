@@ -65,6 +65,22 @@ fn an_interpreter_is_named_by_its_script() {
         ("build.sh", None),
         "a shell's -e is a flag"
     );
+    for (args, name) in [
+        (&["python3", "-I", "tool.py"][..], "tool.py"),
+        (&["perl", "-W", "x.pl"][..], "x.pl"),
+        (&["perl", "-X", "x.pl"][..], "x.pl"),
+        (&["perl", "-c", "x.pl"][..], "x.pl"),
+        (&["ruby", "-I", "lib", "app.rb"][..], "app.rb"),
+        (&["deno", "run", "--allow-net", "main.ts"][..], "main.ts"),
+        (&["bun", "run", "dev.ts"][..], "dev.ts"),
+        (&["bun", "dev.ts"][..], "dev.ts"),
+    ] {
+        assert_eq!(
+            named(args).0,
+            name,
+            "{args:?}: each interpreter's own options"
+        );
+    }
     assert_eq!(named(&["/bin/bash"]), ("bash", None));
 }
 

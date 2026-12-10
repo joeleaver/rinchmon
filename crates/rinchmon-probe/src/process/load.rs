@@ -80,8 +80,8 @@ impl ProcessLoad {
         counters.waits = Some((at, waits));
     }
 
-    /// Forgets the waits: they could not be read, so the next read has
-    /// nothing to be taken against.
+    /// Forgets the waits: they could not be read, or were not asked for, so
+    /// the next read has nothing to be taken against.
     pub(super) fn forget_waits(&mut self, counters: &mut Counters) {
         self.waiting = None;
         self.io = None;

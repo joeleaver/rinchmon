@@ -455,3 +455,31 @@ fn the_project_of_a_session_in_a_worktree() {
     assert_eq!(processes[0].cwd(), Ok("/home/user"));
     assert_eq!(processes[0].project(), None);
 }
+
+#[test]
+fn waiting_not_asked_for_is_forgotten() {
+    let mut reader = ProcessReader::new(&desktop());
+    let asked = Reads {
+        waiting_of: &[DESKTOP_APP],
+        ..Reads::default()
+    };
+    let at = Instant::now();
+    for (second, reads) in [(0, asked), (1, asked), (2, Reads::default())] {
+        reader
+            .sample(at + Duration::from_secs(second), &reads)
+            .expect("lists");
+    }
+    assert_eq!(
+        find(reader.processes(), DESKTOP_APP).load().waiting,
+        None,
+        "not left standing"
+    );
+    reader
+        .sample(at + Duration::from_secs(3), &asked)
+        .expect("lists");
+    assert_eq!(
+        find(reader.processes(), DESKTOP_APP).load().waiting,
+        None,
+        "nothing current to take the next read against"
+    );
+}

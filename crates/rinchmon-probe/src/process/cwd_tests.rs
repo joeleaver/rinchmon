@@ -196,19 +196,6 @@ fn chrooted(dir: &tempfile::TempDir, pid: u32, cwd: &str) {
 }
 
 #[test]
-fn a_chroot_working_in_its_own_root() {
-    let (dir, source) = scratch();
-    write(&dir, "srv/jail/.git/HEAD", "ref: refs/heads/main\n");
-    chrooted(&dir, 86, "srv/jail");
-    let mut reader = ProcessReader::new(&source);
-    let processes = reader.sample(Instant::now(), &REFRESH).expect("lists");
-    assert_eq!(
-        processes[0].project().map(|p| p.name.as_str()),
-        Some("jail")
-    );
-}
-
-#[test]
 fn a_chroot_root_only_matches_whole_folders() {
     let (dir, source) = scratch();
     // `/srv/jailx/src` is outside the root `/srv/jail`: taking `/srv/jail`
@@ -295,4 +282,31 @@ fn a_repository_holding_home_or_at_the_root_is_no_project() {
         None,
         "the root, even without a home below it"
     );
+}
+
+#[test]
+fn a_chroot_home_is_its_own() {
+    let (dir, source) = scratch();
+    write(
+        &dir,
+        "srv/jail/home/kim/.git/HEAD",
+        "ref: refs/heads/main\n",
+    );
+    write(&dir, "srv/jail/.git/HEAD", "ref: refs/heads/main\n");
+    std::fs::create_dir_all(dir.path().join("srv/jail/opt")).expect("made");
+    let mut reader = ProcessReader::new(&source);
+    for (pid, cwd, why) in [
+        (
+            91,
+            "srv/jail/home/kim",
+            "its home, as seen inside the chroot",
+        ),
+        (92, "srv/jail/opt", "the chroot's own root"),
+    ] {
+        chrooted(&dir, pid, cwd);
+        write(&dir, &format!("proc/{pid}/environ"), "HOME=/home/kim\0");
+        let processes = reader.sample(Instant::now(), &REFRESH).expect("lists");
+        let process = processes.iter().find(|p| p.pid() == pid).expect("listed");
+        assert_eq!(process.project(), None, "{why}");
+    }
 }
