@@ -1,6 +1,6 @@
 //! What one sample shows, as plain owned values the window can read.
 //!
-//! The sampler lends each [`Sample`](rinchmon_probe::sampler::Sample) to its
+//! The sampler lends each [`Sample`] to its
 //! callback on its own thread. The callback copies what the window shows
 //! into one [`Frame`], in place ([`Frame::fill`]), and tells the window a new
 //! one is there. The frame keeps its buffers from one sample to the next,
