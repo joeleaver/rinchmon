@@ -15,8 +15,10 @@ use crate::source::Source;
 /// sample is cheap (`stat`); the rest is read by this plan.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProcessPlan {
-    /// Every this many samples, each process's `status`, working folder and
-    /// cgroup are read again (they are read when it appears in any case).
+    /// Every this many samples, each process's working folder is read again
+    /// (it is read when the process appears in any case). Its `status` and
+    /// cgroup are read again with its proportional memory, by
+    /// [`memory`](Self::memory).
     pub refresh_every: u32,
     /// Every this many samples, each app's cgroup files are read again
     /// (they are read when it appears in any case).

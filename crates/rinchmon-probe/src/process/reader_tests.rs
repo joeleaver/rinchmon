@@ -1,6 +1,8 @@
+use std::io::ErrorKind;
 use std::time::Duration;
 
 use super::*;
+use crate::error::Unavailable;
 use crate::test_support::{FakeProcess, desktop, fake_process, scratch, write};
 
 const SESSION: u32 = 2_537_086;
@@ -89,11 +91,10 @@ fn what_a_kernel_thread_reads() {
     );
     assert_eq!(
         kthreadd.cgroup(),
-        Ok(Some(super::super::CgroupPath {
-            path: "/",
-            hierarchy: super::super::CgroupHierarchy::Unified,
-        }))
+        Err(Unavailable::Unreadable(ErrorKind::NotFound)),
+        "a kernel thread's cgroup is not read: it stays where it started"
     );
+    assert!(kthreadd.status().is_ok_and(|status| status.uid == 0));
     let memory = kthreadd.memory().expect("asked for").1;
     assert_eq!(memory, Ok(&super::super::MemoryDetail::default()));
     assert_eq!((kthreadd.ram(), kthreadd.swap()), (0, 0));
@@ -222,7 +223,7 @@ fn a_reused_pid_is_a_new_process() {
 }
 
 #[test]
-fn resident_memory_every_sample_and_status_on_refresh() {
+fn resident_memory_every_sample_and_status_with_proportional_memory() {
     let (dir, source) = scratch();
     let shell = FakeProcess {
         pid: 50,
@@ -249,18 +250,32 @@ fn resident_memory_every_sample_and_status_on_refresh() {
     assert_eq!(
         processes[0].status().map(|status| status.rss),
         Ok(4 << 20),
-        "`status` is not read again until a refresh"
+        "`status` is not read again on every sample"
     );
     let refresh = Reads {
         refresh: true,
         ..Reads::default()
     };
     let processes = reader.sample(Instant::now(), &refresh).expect("lists");
-    assert_eq!(processes[0].status().map(|status| status.rss), Ok(8 << 20));
+    assert_eq!(
+        processes[0].status().map(|status| status.rss),
+        Ok(4 << 20),
+        "nor when the folders are"
+    );
+    let memory = Reads {
+        memory_of: &[50],
+        ..Reads::default()
+    };
+    let processes = reader.sample(Instant::now(), &memory).expect("lists");
+    assert_eq!(
+        processes[0].status().map(|status| status.rss),
+        Ok(8 << 20),
+        "but with its proportional memory"
+    );
 }
 
 #[test]
-fn a_new_program_reads_its_command_line_again() {
+fn a_new_program_reads_its_command_line_and_status_again() {
     let (dir, source) = scratch();
     let shell = FakeProcess {
         pid: 50,
@@ -273,12 +288,14 @@ fn a_new_program_reads_its_command_line_again() {
     reader
         .sample(Instant::now(), &Reads::default())
         .expect("lists");
-    // It ran `exec cargo build`: the same pid and start, a new name.
+    // It ran `exec cargo build`: the same pid and start, a new name, and
+    // more memory.
     fake_process(
         &dir,
         &FakeProcess {
             comm: "cargo",
             args: &["cargo", "build"],
+            rss_kib: 8_192,
             ..shell
         },
     );
@@ -286,6 +303,11 @@ fn a_new_program_reads_its_command_line_again() {
         .sample(Instant::now(), &Reads::default())
         .expect("lists");
     assert_eq!(processes[0].args().collect::<Vec<_>>(), ["cargo", "build"]);
+    assert_eq!(
+        processes[0].status().map(|status| status.rss),
+        Ok(8 << 20),
+        "its `status` is read again too"
+    );
     assert_eq!(reader.ended(), []);
 }
 
