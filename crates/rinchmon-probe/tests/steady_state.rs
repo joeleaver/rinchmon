@@ -9,6 +9,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use rinchmon_probe::apps::AppTracker;
+use rinchmon_probe::process::{Part, ProcessReader, Reads};
 use rinchmon_probe::{
     Source, cpu, cpu_online, disk, gpu, host, load, memory, mounts, net, pressure, sampler,
     schedstat, sensors, swap, vmstat, zram,
@@ -68,6 +70,11 @@ fn steady_samples_allocate_nothing() {
         allocations_in_second(every_collector_with_rates()),
         0,
         "a steady sample of the sampler's collectors, with rates, allocated"
+    );
+    assert_eq!(
+        allocations_in_second(processes_and_apps_on_the_fixture()),
+        0,
+        "a steady sample of every process, read in full, and its apps allocated"
     );
     assert_eq!(
         allocations_in_second(mounts_on_this_machine()),
@@ -159,6 +166,33 @@ fn mounts_on_this_machine() -> impl FnMut() {
         assert!(points.eq(["/", "/gone", "/home", "/missing"]));
         assert!(mounts[0].usage.is_ok() && mounts[2].usage.is_ok());
         assert!(mounts[1].usage.is_err() && mounts[3].usage.is_err());
+    }
+}
+
+/// Reads every captured process with everything a sample can read (each
+/// thread's waiting, every process's `smaps_rollup`, working folders and
+/// cgroups again), and groups them into apps with their trees, cgroups and
+/// histories.
+#[cfg(test)]
+fn processes_and_apps_on_the_fixture() -> impl FnMut() {
+    let source =
+        Source::at(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/desktop-32-threads"));
+    let mut reader = ProcessReader::new(&source);
+    let mut tracker = AppTracker::new(&source, 600)
+        .with_desktop_dirs(vec![source.host_path("/usr/share/applications")]);
+    let mut at = Instant::now();
+    move || {
+        let reads = Reads {
+            waiting_of: &[2_537_086, 2_537_082, 1_507_891],
+            memory: Some(Part::ALL),
+            memory_of: &[2_537_086],
+            refresh: true,
+        };
+        at += Duration::from_secs(1);
+        let processes = reader.sample(at, &reads).unwrap();
+        assert_eq!(processes.len(), 19);
+        tracker.update(processes, at);
+        assert_eq!(tracker.apps().len(), 5);
     }
 }
 

@@ -1,6 +1,6 @@
 //! Helpers the collectors' tests share.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::source::Source;
 
@@ -31,4 +31,108 @@ pub(crate) fn write(dir: &tempfile::TempDir, relative: &str, contents: &str) {
     let path = dir.path().join(relative);
     std::fs::create_dir_all(path.parent().expect("a parent")).expect("directories");
     std::fs::write(path, contents).expect("a written file");
+}
+
+/// A process whose files [`fake_process`] writes, for the tests of the
+/// process reader and of the apps built from it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FakeProcess<'a> {
+    pub(crate) pid: u32,
+    pub(crate) ppid: u32,
+    pub(crate) comm: &'a str,
+    /// Its command line, one argument each.
+    pub(crate) args: &'a [&'a str],
+    /// The target of its `cwd` link; `None` writes no link.
+    pub(crate) cwd: Option<&'a str>,
+    /// Its cgroup v2 path.
+    pub(crate) cgroup: &'a str,
+    pub(crate) start_ticks: u64,
+    /// CPU time, all of it in user mode.
+    pub(crate) cpu_ticks: u64,
+    pub(crate) threads: u32,
+    pub(crate) rss_kib: u64,
+    pub(crate) kernel_thread: bool,
+}
+
+impl Default for FakeProcess<'_> {
+    fn default() -> Self {
+        Self {
+            pid: 100,
+            ppid: 1,
+            comm: "sh",
+            args: &[],
+            cwd: None,
+            cgroup: "/",
+            start_ticks: 1_000,
+            cpu_ticks: 0,
+            threads: 1,
+            rss_kib: 1_024,
+            kernel_thread: false,
+        }
+    }
+}
+
+/// Writes `process`'s `stat`, `status`, `cmdline`, `cgroup` and `cwd`
+/// under `dir`'s `proc/<pid>/`, as the kernel writes them.
+pub(crate) fn fake_process(dir: &tempfile::TempDir, process: &FakeProcess<'_>) {
+    let FakeProcess {
+        pid, ppid, comm, ..
+    } = *process;
+    // Fields 3 to 52 of `proc(5)`.
+    let mut fields = vec![String::from("0"); 50];
+    let mut set = |number: usize, value: String| fields[number - 3] = value;
+    set(3, "S".into());
+    set(4, ppid.to_string());
+    set(8, "-1".into());
+    let flags: u64 = if process.kernel_thread {
+        0x0020_8040
+    } else {
+        0x0040_0000
+    };
+    set(9, flags.to_string());
+    set(14, process.cpu_ticks.to_string());
+    set(18, "20".into());
+    set(20, process.threads.to_string());
+    set(22, process.start_ticks.to_string());
+    write(
+        dir,
+        &format!("proc/{pid}/stat"),
+        &format!("{pid} ({comm}) {}\n", fields.join(" ")),
+    );
+    let memory = if process.kernel_thread {
+        String::new()
+    } else {
+        format!("VmRSS:\t{} kB\nVmSwap:\t0 kB\n", process.rss_kib)
+    };
+    write(
+        dir,
+        &format!("proc/{pid}/status"),
+        &format!("Name:\t{comm}\nUid:\t1000\t1000\t1000\t1000\n{memory}"),
+    );
+    let cmdline: String = process.args.iter().flat_map(|arg| [*arg, "\0"]).collect();
+    write(dir, &format!("proc/{pid}/cmdline"), &cmdline);
+    write(
+        dir,
+        &format!("proc/{pid}/cgroup"),
+        &format!("0::{}\n", process.cgroup),
+    );
+    write(dir, &format!("proc/{pid}/schedstat"), "1000 2000 3\n");
+    if let Some(cwd) = process.cwd {
+        relink(dir.path().join(format!("proc/{pid}/cwd")), Path::new(cwd));
+        // Its root is the scratch directory, standing for `/`: a cwd given
+        // as a path from `/` does not start with the scratch directory's
+        // path, so it is looked up below that root as it is.
+        relink(dir.path().join(format!("proc/{pid}/root")), dir.path());
+    }
+}
+
+/// Makes `link` a symbolic link to `target`, replacing one already there.
+fn relink(link: PathBuf, target: &Path) {
+    match std::fs::remove_file(&link) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            panic!("the old link could not be removed: {error}")
+        }
+        _ => {}
+    }
+    std::os::unix::fs::symlink(target, link).expect("a link");
 }
