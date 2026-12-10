@@ -1,0 +1,270 @@
+//! What one sample shows, as plain owned values the window can read.
+//!
+//! The sampler lends each [`Sample`] to its
+//! callback on its own thread. The callback copies what the window shows
+//! into one [`Frame`], in place ([`Frame::fill`]), and tells the window a new
+//! one is there. The frame keeps its buffers from one sample to the next,
+//! and an item's names are copied only when they change, so a steady sample
+//! allocates nothing. The mapping is pure and decides which values the window
+//! gets, in which units, and which disks, interfaces and sensor chips it
+//! shows at all.
+
+mod device;
+mod fill;
+mod items;
+#[cfg(test)]
+mod tests;
+mod totals;
+
+use rinchmon_probe::Unavailable;
+use rinchmon_probe::sampler::Sample;
+
+pub use device::{DRIVERS, Device};
+pub use fill::bytes;
+pub use items::{Head, Item, Items, Labelled, Reading, fill_vec, set, set_str};
+pub use totals::MemorySplit;
+
+/// The CPUs at one sample.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct CpuNow {
+    /// How busy all CPUs together were since the sample before, in percent;
+    /// `None` on the first sample, which has no rate yet.
+    pub busy: Option<f64>,
+    /// How many CPUs (hardware threads) are online.
+    pub cores: u32,
+    /// Tasks runnable now, the running ones included (`procs_running`).
+    pub runnable: u64,
+    /// Tasks blocked on I/O now (`procs_blocked`).
+    pub blocked: u64,
+}
+
+/// Memory at one sample, in bytes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MemoryNow {
+    /// The RAM there is.
+    pub total: u64,
+    /// RAM nothing uses.
+    pub free: u64,
+    /// What could be handed out without swapping.
+    pub available: u64,
+    /// Buffers, the page cache and reclaimable slab: what `free` calls
+    /// buff/cache.
+    pub cache: u64,
+}
+
+/// One swap area at one sample, in bytes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SwapValues {
+    /// Its size.
+    pub size: u64,
+    /// How much of it is in use.
+    pub used: u64,
+    /// Whether it is a zram device, whose pages stay in RAM compressed.
+    pub zram: bool,
+}
+
+/// What every zram device together holds, in bytes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ZramNow {
+    /// The data stored, before compression.
+    pub data: u64,
+    /// The RAM it takes, compressed.
+    pub ram: u64,
+    /// How many zram devices there are.
+    pub devices: usize,
+}
+
+/// A disk's transfer rates since the sample before.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct DiskRatesNow {
+    /// Bytes read a second.
+    pub read: f64,
+    /// Bytes written a second.
+    pub write: f64,
+    /// The share of the time it was busy, in percent.
+    pub busy: f64,
+}
+
+/// A disk at one sample.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct DiskValues {
+    /// Its rates; `None` when there is no earlier reading to take them from.
+    pub rates: Option<DiskRatesNow>,
+}
+
+/// A network interface at one sample.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct NetValues {
+    /// Bytes received and sent a second; `None` when there is no earlier
+    /// reading to take them from.
+    pub rates: Option<(f64, f64)>,
+    /// Whether its link is up.
+    pub up: bool,
+}
+
+/// A GPU at one sample.
+#[derive(Debug, PartialEq)]
+pub struct GpuValues {
+    /// How busy it is, in percent.
+    pub busy: Reading,
+    /// Its VRAM in use and its size, in bytes.
+    pub vram: Result<(u64, u64), Option<Unavailable>>,
+    /// The power it draws, in watts.
+    pub power: Reading,
+    /// Its temperatures, in degrees Celsius.
+    pub temperatures: Vec<Labelled>,
+    /// Why its sensors could not be listed; `None` when they could.
+    pub sensors_why: Option<Unavailable>,
+    /// Whether it was runtime suspended, and so not read.
+    pub asleep: bool,
+}
+
+impl Clone for GpuValues {
+    fn clone(&self) -> Self {
+        let mut values = Self::default();
+        values.clone_from(self);
+        values
+    }
+
+    /// Copies into the buffers `self` already has.
+    fn clone_from(&mut self, source: &Self) {
+        self.busy = source.busy;
+        self.vram = source.vram;
+        self.power = source.power;
+        self.temperatures.clone_from(&source.temperatures);
+        self.sensors_why = source.sensors_why;
+        self.asleep = source.asleep;
+    }
+}
+
+impl Default for GpuValues {
+    fn default() -> Self {
+        Self {
+            busy: Err(None),
+            vram: Err(None),
+            power: Err(None),
+            temperatures: Vec::new(),
+            sensors_why: None,
+            asleep: false,
+        }
+    }
+}
+
+/// A sensor chip's temperatures at one sample.
+#[derive(Debug, Default, PartialEq)]
+pub struct ChipValues {
+    /// What kind of device it measures.
+    pub device: Device,
+    /// Its temperatures, in degrees Celsius.
+    pub temperatures: Vec<Labelled>,
+    /// Why its sensors could not be listed; `None` when they could.
+    pub sensors_why: Option<Unavailable>,
+}
+
+impl Clone for ChipValues {
+    fn clone(&self) -> Self {
+        let mut values = Self::default();
+        values.clone_from(self);
+        values
+    }
+
+    /// Copies into the buffers `self` already has.
+    fn clone_from(&mut self, source: &Self) {
+        self.device = source.device;
+        self.temperatures.clone_from(&source.temperatures);
+        self.sensors_why = source.sensors_why;
+    }
+}
+
+/// Everything the window shows of one sample.
+#[derive(Debug, PartialEq)]
+pub struct Frame {
+    /// The CPUs.
+    pub cpu: Result<CpuNow, Unavailable>,
+    /// Memory.
+    pub memory: Result<MemoryNow, Unavailable>,
+    /// Each swap area, keyed by its path.
+    pub swaps: Items<SwapValues>,
+    /// What zram holds.
+    pub zram: Result<ZramNow, Unavailable>,
+    /// The share of the last ten seconds some task stalled on CPU, memory
+    /// and I/O, in percent.
+    pub pressure: [Reading; 3],
+    /// The whole disks, and the block devices whose type is unknown.
+    pub disks: Items<DiskValues>,
+    /// The physical interfaces, and those whose type is unknown.
+    pub interfaces: Items<NetValues>,
+    /// The GPUs.
+    pub gpus: Items<GpuValues>,
+    /// The sensor chips with temperatures, but the GPUs' own.
+    pub chips: Items<ChipValues>,
+    /// Whether this sample read the sensor chips: they have a slower
+    /// cadence of their own, and `chips` is from the last read.
+    pub chips_read: bool,
+}
+
+impl Clone for Frame {
+    fn clone(&self) -> Self {
+        let mut frame = Self::default();
+        frame.clone_from(self);
+        frame
+    }
+
+    /// Copies into the buffers `self` already has: a steady copy allocates
+    /// nothing.
+    fn clone_from(&mut self, source: &Self) {
+        self.cpu = source.cpu;
+        self.memory = source.memory;
+        self.swaps.clone_from(&source.swaps);
+        self.zram = source.zram;
+        self.pressure = source.pressure;
+        self.disks.clone_from(&source.disks);
+        self.interfaces.clone_from(&source.interfaces);
+        self.gpus.clone_from(&source.gpus);
+        self.chips.clone_from(&source.chips);
+        self.chips_read = source.chips_read;
+    }
+}
+
+impl Default for Frame {
+    fn default() -> Self {
+        Self {
+            cpu: Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound)),
+            memory: Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound)),
+            swaps: Items::default(),
+            zram: Ok(ZramNow::default()),
+            pressure: [Err(None); 3],
+            disks: Items::default(),
+            interfaces: Items::default(),
+            gpus: Items::default(),
+            chips: Items::default(),
+            chips_read: false,
+        }
+    }
+}
+
+impl Frame {
+    /// Brings the frame up to `sample`, reusing its buffers.
+    pub fn fill(&mut self, sample: &Sample<'_>) {
+        fill::cpu(&mut self.cpu, sample);
+        self.memory = sample.memory.map(fill::memory);
+        fill::swaps(&mut self.swaps, sample.swaps);
+        self.zram = fill::zram(sample.zram);
+        self.pressure = fill::pressure(sample.pressure);
+        fill::disks(&mut self.disks, sample);
+        fill::interfaces(&mut self.interfaces, sample);
+        fill::gpus(&mut self.gpus, sample.gpus);
+        self.chips_read = sample.sensors.is_some();
+        if let Some(chips) = sample.sensors {
+            fill::chips(&mut self.chips, chips, sample.gpus);
+        }
+    }
+
+    /// A frame of `sample`.
+    #[must_use]
+    pub fn of(sample: &Sample<'_>) -> Self {
+        let mut frame = Self::default();
+        frame.fill(sample);
+        frame
+    }
+}

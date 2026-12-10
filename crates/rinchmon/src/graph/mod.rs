@@ -1,345 +1,178 @@
-//! A graph of a few series over time, drawn as inline SVG.
+//! Graphs of a few series over time, drawn as inline SVG.
 //!
-//! [`Graph`] builds its elements once: an `<svg>` with its gridlines and one
-//! shape per series, a title, the scale's top, and each series' current
-//! value. A new sample changes only reactive attributes and text — the
-//! series' `d`, and the values written — never the elements, so
-//! rinch restyles and repaints just those nodes.
+//! [`plot`] builds its elements once: an `<svg>` with its gridlines and
+//! one shape per series, the scale marks, and the hover readout. A new
+//! sample changes only reactive attributes and text (the shapes' `d`, the
+//! marks), never the elements, so rinch restyles and repaints just those
+//! nodes. Long histories are drawn in buckets ([`stride`]), so a path never
+//! has more than [`MAX_POINTS`] points however much history is kept.
 
 mod geometry;
+mod plot;
+mod readout;
 mod samples;
 mod scale;
 
-use std::fmt;
-
-use rinch::prelude::*;
-use rinchmon_probe::Unavailable;
+use std::rc::Rc;
 
 use crate::history::History;
+use crate::store::Store;
 
 pub use geometry::{
-    VIEW_HEIGHT, line_peak, stack_band, stacked_peak, view_box, view_width, write_line_path,
+    Buckets, MAX_POINTS, SPARK_HEIGHT, VIEW_HEIGHT, line_peak, spark_peak, stack_band,
+    stacked_peak, stride, view_box, view_width, write_line_path, write_spark_half,
     write_stacked_area_path, write_stacked_top_path, x_of, y_of,
 };
+pub use plot::{PlotKind, PlotSeries, PlotSpec, plot};
+pub use readout::write_readout;
 pub use samples::{Samples, WidthMismatch};
-pub use scale::{Scale, Shown, Unit, nice_ceiling};
+pub use scale::{Mark, Scale, Shown, Unit, nice_ceiling};
 
-/// How a graph draws its series.
+/// A colour of the stylesheet, which follows the colour scheme.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum GraphKind {
-    /// Each series is a line of its own.
+#[expect(
+    missing_docs,
+    reason = "each variant is the stylesheet colour it names"
+)]
+pub enum Colour {
     #[default]
-    Line,
-    /// The series are bands stacked on each other, the first at the bottom,
-    /// so the top edge is their total.
-    StackedArea,
+    LoadUsing,
+    LoadIo,
+    MemUsed,
+    MemZram,
+    MemCache,
+    MemFree,
+    Swap,
+    SwapFile,
+    PsiCpu,
+    PsiMemory,
+    PsiIo,
+    IoRead,
+    IoWrite,
+    Gpu,
+    TempCpu,
+    TempGpu,
+    TempDrive,
+    TempMem,
+    TempOther,
+    GaugeTrack,
+    GaugeOk,
+    GaugeWarm,
+    GaugeHot,
 }
 
-/// A colour of the theme's palette, which follows its light or dark scheme.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-#[expect(missing_docs, reason = "each variant is the palette colour it names")]
-pub enum Palette {
-    #[default]
-    Blue,
-    Cyan,
-    Teal,
-    Green,
-    Lime,
-    Yellow,
-    Orange,
-    Red,
-    Pink,
-    Grape,
-    Violet,
-    Indigo,
-}
-
-impl Palette {
-    /// The stylesheet's custom property for this colour, as a `var()` to put
-    /// in an attribute or a style. Each defaults to the rinch theme's
-    /// colour of the same name.
+impl Colour {
+    /// The stylesheet's custom property for this colour, as a `var()` to
+    /// put in a style.
     #[must_use]
     pub fn css(self) -> &'static str {
         match self {
-            Self::Blue => "var(--rinchmon-palette-blue)",
-            Self::Cyan => "var(--rinchmon-palette-cyan)",
-            Self::Teal => "var(--rinchmon-palette-teal)",
-            Self::Green => "var(--rinchmon-palette-green)",
-            Self::Lime => "var(--rinchmon-palette-lime)",
-            Self::Yellow => "var(--rinchmon-palette-yellow)",
-            Self::Orange => "var(--rinchmon-palette-orange)",
-            Self::Red => "var(--rinchmon-palette-red)",
-            Self::Pink => "var(--rinchmon-palette-pink)",
-            Self::Grape => "var(--rinchmon-palette-grape)",
-            Self::Violet => "var(--rinchmon-palette-violet)",
-            Self::Indigo => "var(--rinchmon-palette-indigo)",
+            Self::LoadUsing => "var(--rinchmon-color-load-using)",
+            Self::LoadIo => "var(--rinchmon-color-load-io)",
+            Self::MemUsed => "var(--rinchmon-color-mem-used)",
+            Self::MemZram => "var(--rinchmon-color-mem-zram)",
+            Self::MemCache => "var(--rinchmon-color-mem-cache)",
+            Self::MemFree => "var(--rinchmon-color-mem-free)",
+            Self::Swap => "var(--rinchmon-color-swap)",
+            Self::SwapFile => "var(--rinchmon-color-swap-file)",
+            Self::PsiCpu => "var(--rinchmon-color-psi-cpu)",
+            Self::PsiMemory => "var(--rinchmon-color-psi-memory)",
+            Self::PsiIo => "var(--rinchmon-color-psi-io)",
+            Self::IoRead => "var(--rinchmon-color-io-read)",
+            Self::IoWrite => "var(--rinchmon-color-io-write)",
+            Self::Gpu => "var(--rinchmon-color-gpu)",
+            Self::TempCpu => "var(--rinchmon-color-temp-cpu)",
+            Self::TempGpu => "var(--rinchmon-color-temp-gpu)",
+            Self::TempDrive => "var(--rinchmon-color-temp-drive)",
+            Self::TempMem => "var(--rinchmon-color-temp-mem)",
+            Self::TempOther => "var(--rinchmon-color-temp-other)",
+            Self::GaugeTrack => "var(--rinchmon-color-gauge-track)",
+            Self::GaugeOk => "var(--rinchmon-color-gauge-ok)",
+            Self::GaugeWarm => "var(--rinchmon-color-gauge-warm)",
+            Self::GaugeHot => "var(--rinchmon-color-gauge-hot)",
+        }
+    }
+
+    /// A `background` style of this colour, for a swatch or a bar.
+    #[must_use]
+    pub fn background(self) -> &'static str {
+        match self {
+            Self::LoadUsing => "background: var(--rinchmon-color-load-using)",
+            Self::LoadIo => "background: var(--rinchmon-color-load-io)",
+            Self::MemUsed => "background: var(--rinchmon-color-mem-used)",
+            Self::MemZram => "background: var(--rinchmon-color-mem-zram)",
+            Self::MemCache => "background: var(--rinchmon-color-mem-cache)",
+            Self::MemFree => "background: var(--rinchmon-color-mem-free)",
+            Self::Swap => "background: var(--rinchmon-color-swap)",
+            Self::SwapFile => "background: var(--rinchmon-color-swap-file)",
+            Self::PsiCpu => "background: var(--rinchmon-color-psi-cpu)",
+            Self::PsiMemory => "background: var(--rinchmon-color-psi-memory)",
+            Self::PsiIo => "background: var(--rinchmon-color-psi-io)",
+            Self::IoRead => "background: var(--rinchmon-color-io-read)",
+            Self::IoWrite => "background: var(--rinchmon-color-io-write)",
+            Self::Gpu => "background: var(--rinchmon-color-gpu)",
+            Self::TempCpu => "background: var(--rinchmon-color-temp-cpu)",
+            Self::TempGpu => "background: var(--rinchmon-color-temp-gpu)",
+            Self::TempDrive => "background: var(--rinchmon-color-temp-drive)",
+            Self::TempMem => "background: var(--rinchmon-color-temp-mem)",
+            Self::TempOther => "background: var(--rinchmon-color-temp-other)",
+            Self::GaugeTrack => "background: var(--rinchmon-color-gauge-track)",
+            Self::GaugeOk => "background: var(--rinchmon-color-gauge-ok)",
+            Self::GaugeWarm => "background: var(--rinchmon-color-gauge-warm)",
+            Self::GaugeHot => "background: var(--rinchmon-color-gauge-hot)",
         }
     }
 }
 
-/// One series of a graph.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct SeriesSpec {
-    /// Its name in the legend.
-    pub label: String,
-    /// Its colour.
-    pub colour: Palette,
+/// Which of the [`Store`]'s histories a graph draws.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Graphed {
+    /// Load, in threads.
+    #[default]
+    Load,
+    /// Memory, in bytes.
+    Memory,
+    /// Pressure, in percent.
+    Pressure,
+    /// All disks' rates.
+    Disks,
+    /// All interfaces' rates.
+    Net,
+    /// The hottest temperature of each kind of device.
+    Temperatures,
+    /// How busy the GPU of this card is. Shared, so a reactive closure can
+    /// hand it on without copying the name.
+    Gpu(Rc<str>),
 }
 
-/// What a graph shows and how. Its samples come separately, as a signal.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct GraphSpec {
-    /// The heading above the graph.
-    pub title: String,
-    /// Lines or stacked bands.
-    pub kind: GraphKind,
-    /// What the top of the graph stands for.
-    pub scale: Scale,
-    /// How values are written.
-    pub unit: Unit,
-    /// The series, in the order of the samples' values. A stacked graph
-    /// stacks the first at the bottom.
-    pub series: Vec<SeriesSpec>,
-}
-
-/// Why each series of a graph has no value now, in the graph's series
-/// order: `None` for a series that has one, or that simply is not reported.
-/// A series past its end has nothing to say.
-pub type Reasons = Vec<Option<Unavailable>>;
-
-/// The gridlines, in percent of the height from the top.
-const GRIDLINES: [u8; 3] = [25, 50, 75];
-
-/// A graph of `samples`, drawn as `spec` says.
-///
-/// `samples` must hold one series per entry of `spec.series`; a series it
-/// lacks is drawn empty. Its capacity is read once, for the `viewBox`: a
-/// graph's samples keep the capacity they were made with. A series whose
-/// value is missing shows a dash, and when `unavailable` says why, the dash
-/// has the reason as its tooltip.
-#[component]
-pub fn Graph(
-    #[doc = "What the graph shows and how."] spec: GraphSpec,
-    #[doc = "The samples, one series per entry of `spec.series`."] samples: Signal<Samples>,
-    #[doc = "Why each series has no value now, if it is unavailable."] unavailable: Signal<Reasons>,
-) -> NodeHandle {
-    let kind = spec.kind;
-    let scale = spec.scale;
-    let unit = spec.unit;
-    let top = Memo::new(move || {
-        samples.with(|samples| {
-            let series = samples.series();
-            let peak = match kind {
-                GraphKind::Line => line_peak(series),
-                GraphKind::StackedArea => stacked_peak(series),
-            };
-            scale.top(peak, unit)
-        })
-    });
-    let capacity = samples.with(Samples::capacity);
-    let width = view_width(capacity);
-    let edges: Vec<SeriesItem> = spec
-        .series
-        .iter()
-        .enumerate()
-        .map(|(which, series)| SeriesItem {
-            which,
-            colour: series.colour,
-        })
-        .collect();
-    let bands: Vec<SeriesItem> = match kind {
-        GraphKind::Line => Vec::new(),
-        GraphKind::StackedArea => edges.clone(),
-    };
-
-    let legend: Vec<NodeHandle> = spec
-        .series
-        .iter()
-        .enumerate()
-        .map(|(which, series)| {
-            let swatch = format!("background: {}", series.colour.css());
-            rsx! {
-                span { class: "rinchmon-graph-value",
-                    span { class: "rinchmon-graph-swatch", style: {swatch.clone()} }
-                    {series.label.clone()} " "
-                    span {
-                        class: "rinchmon-graph-reading",
-                        title: {move || Reason { unavailable, which }},
-                        {move || Latest { samples, which, unit }}
-                    }
-                }
-            }
-        })
-        .collect();
-
-    // The shapes are `for` loops over lists fixed here, never changed: rsx
-    // inserts a loop's elements straight into the `<svg>`, where an embedded
-    // `Vec<NodeHandle>` would come wrapped in an HTML `<div>` that SVG paint
-    // does not enter. The bands go under every line; only `d` is reactive.
-    // The lines are paths, not polylines, so a missing sample can break one.
-    rsx! {
-        div {
-            class: "rinchmon-graph",
-            div { class: "rinchmon-graph-head",
-                span { class: "rinchmon-graph-title", {spec.title.clone()} }
-                span {
-                    class: "rinchmon-graph-top",
-                    {move || unit.show(top.get())}
-                }
-            }
-            svg {
-                viewBox: {view_box(capacity)},
-                preserveAspectRatio: "none",
-                class: "rinchmon-graph-plot",
-                for percent in GRIDLINES {
-                    line {
-                        key: percent,
-                        class: "rinchmon-gridline",
-                        x1: "0", x2: {width.to_string()},
-                        y1: {gridline_y(percent).to_string()}, y2: {gridline_y(percent).to_string()},
-                        stroke: "var(--rinchmon-gridline)",
-                        stroke-width: "1",
-                        vector-effect: "non-scaling-stroke",
-                    }
-                }
-                for band in bands.clone() {
-                    path {
-                        key: band.which,
-                        class: "rinchmon-band",
-                        fill: {band.colour.css()},
-                        fill-opacity: "var(--rinchmon-band-opacity)",
-                        stroke: "none",
-                        d: {move || Band { samples, which: band.which, top }},
-                    }
-                }
-                for edge in edges.clone() {
-                    path {
-                        key: edge.which,
-                        class: "rinchmon-series",
-                        fill: "none",
-                        stroke: {edge.colour.css()},
-                        stroke-width: "var(--rinchmon-line-width)",
-                        stroke-linejoin: "round",
-                        stroke-linecap: "round",
-                        vector-effect: "non-scaling-stroke",
-                        d: {move || Edge { samples, which: edge.which, top, kind }},
-                    }
-                }
-            }
-            div { class: "rinchmon-graph-legend", {legend} }
+impl Graphed {
+    /// Calls `f` with the histories this graph draws in `store`: none for
+    /// a GPU that has gone.
+    pub fn with<R>(&self, store: &Store, f: impl FnOnce(&[History<f64>]) -> R) -> R {
+        match self {
+            Self::Load => f(store.load.series()),
+            Self::Memory => f(store.memory.series()),
+            Self::Pressure => f(store.pressure.series()),
+            Self::Disks => f(store.disks.series()),
+            Self::Net => f(store.net.series()),
+            Self::Temperatures => f(store.temperatures.series()),
+            Self::Gpu(key) => match store.gpu(key) {
+                Some(busy) => f(std::slice::from_ref(busy)),
+                None => f(&[]),
+            },
         }
     }
-}
 
-/// One series of a graph, as its shapes need it.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct SeriesItem {
-    /// The series' index.
-    which: usize,
-    /// Its colour.
-    colour: Palette,
-}
-
-/// The y of a gridline `percent` of the way down from the top.
-fn gridline_y(percent: u8) -> f64 {
-    f64::from(percent) / 100.0 * VIEW_HEIGHT
-}
-
-/// A series' line as a path `d`, written when rinch reads the reactive
-/// attribute, so the samples are tracked and formatted in one pass.
-#[derive(Clone, Copy)]
-struct Edge {
-    /// The graph's samples.
-    samples: Signal<Samples>,
-    /// The series.
-    which: usize,
-    /// The scale's top.
-    top: Memo<f64>,
-    /// A line, or the top of a stacked band.
-    kind: GraphKind,
-}
-
-impl fmt::Display for Edge {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let top = self.top.get();
-        self.samples.with(|samples| {
-            let series = samples.series();
-            if self.which >= series.len() {
-                return Ok(());
-            }
-            match self.kind {
-                GraphKind::Line => write_line_path(f, &series[self.which], top),
-                GraphKind::StackedArea => write_stacked_top_path(f, series, self.which, top),
-            }
-        })
-    }
-}
-
-/// A series' stacked band as a path `d`.
-#[derive(Clone, Copy)]
-struct Band {
-    /// The graph's samples.
-    samples: Signal<Samples>,
-    /// The series.
-    which: usize,
-    /// The scale's top.
-    top: Memo<f64>,
-}
-
-impl fmt::Display for Band {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let top = self.top.get();
-        self.samples.with(|samples| {
-            let series = samples.series();
-            if self.which >= series.len() {
-                return Ok(());
-            }
-            write_stacked_area_path(f, series, self.which, top)
-        })
-    }
-}
-
-/// Why a series has no value now, for its tooltip; nothing when it has one
-/// or no reason is known.
-#[derive(Clone, Copy)]
-struct Reason {
-    /// Why each series of the graph has no value.
-    unavailable: Signal<Reasons>,
-    /// The series.
-    which: usize,
-}
-
-impl fmt::Display for Reason {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let reason = self
-            .unavailable
-            .with(|reasons| reasons.get(self.which).copied().flatten());
-        match reason {
-            Some(reason) => write!(f, "Not available: {reason}"),
-            None => Ok(()),
-        }
-    }
-}
-
-/// A series' latest value in its unit, or a dash before the first sample.
-#[derive(Clone, Copy)]
-struct Latest {
-    /// The graph's samples.
-    samples: Signal<Samples>,
-    /// The series.
-    which: usize,
-    /// The unit to write it in.
-    unit: Unit,
-}
-
-impl fmt::Display for Latest {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let latest = self
-            .samples
-            .with(|samples| samples.series().get(self.which).and_then(History::latest));
-        match latest {
-            Some(value) => self.unit.show(value).fmt(f),
-            None => f.write_str("–"),
+    /// Which of its series the machine had at each sample, as bits in
+    /// series order, for a graph whose series come and go: not a zram store
+    /// without zram, nor a kind of device without a temperature sensor.
+    /// `None` for a graph that always has all of them.
+    #[must_use]
+    pub fn had<'a>(&self, store: &'a Store) -> Option<&'a History<u8>> {
+        match self {
+            Self::Memory => Some(&store.memory_had),
+            Self::Temperatures => Some(&store.temperatures_had),
+            _ => None,
         }
     }
 }

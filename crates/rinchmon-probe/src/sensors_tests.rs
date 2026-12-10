@@ -108,7 +108,7 @@ fn a_gpu_chip_has_every_kind_in_order() {
 
 /// Writes `files` (path, contents) under a fresh `sys/class/hwmon`, and a
 /// reader of it.
-fn hwmon_tree(files: &[(&str, &str)]) -> (tempfile::TempDir, SensorsReader) {
+pub(super) fn hwmon_tree(files: &[(&str, &str)]) -> (tempfile::TempDir, SensorsReader) {
     let (root, source) = scratch();
     for (path, contents) in files {
         write(&root, &format!("sys/class/hwmon/{path}"), contents);
@@ -457,3 +457,7 @@ fn an_unset_limit_gives_way_to_the_next_or_to_none() {
     let chip = &reader.sample().unwrap()[0];
     assert_eq!(sensor(chip, SensorKind::Temperature, 2).limit, None);
 }
+
+/// Which device each chip is on.
+#[path = "sensors_parent_tests.rs"]
+mod parent;

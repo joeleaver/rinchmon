@@ -10,7 +10,7 @@
 /// writes in place, and iterating borrows.
 ///
 /// [`push`]: History::push
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct History<T> {
     /// The ring's storage. Its length is the capacity.
     slots: Box<[T]>,
@@ -18,6 +18,8 @@ pub struct History<T> {
     next: usize,
     /// How many slots hold a sample, up to the capacity.
     len: usize,
+    /// How many samples were ever pushed.
+    pushed: u64,
 }
 
 impl<T: Copy + Default> History<T> {
@@ -31,7 +33,28 @@ impl<T: Copy + Default> History<T> {
             slots: vec![T::default(); capacity.max(1)].into_boxed_slice(),
             next: 0,
             len: 0,
+            pushed: 0,
         }
+    }
+}
+
+impl<T: Copy> Clone for History<T> {
+    fn clone(&self) -> Self {
+        Self {
+            slots: self.slots.clone(),
+            next: self.next,
+            len: self.len,
+            pushed: self.pushed,
+        }
+    }
+
+    /// Copies `source` into this history's ring when the two are the same
+    /// size, allocating nothing.
+    fn clone_from(&mut self, source: &Self) {
+        self.slots.clone_from(&source.slots);
+        self.next = source.next;
+        self.len = source.len;
+        self.pushed = source.pushed;
     }
 }
 
@@ -41,6 +64,14 @@ impl<T: Copy> History<T> {
         self.slots[self.next] = sample;
         self.next = (self.next + 1) % self.slots.len();
         self.len = (self.len + 1).min(self.slots.len());
+        self.pushed += 1;
+    }
+
+    /// How many samples were ever pushed, the dropped ones included: the
+    /// oldest sample held is the `pushed - len`th.
+    #[must_use]
+    pub fn pushed(&self) -> u64 {
+        self.pushed
     }
 
     /// How many samples it can hold.

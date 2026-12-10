@@ -1,7 +1,8 @@
 //! Hardware sensors from `/sys/class/hwmon`: each chip's temperatures, fans,
 //! voltages, power and clocks, with the labels the driver gives them.
 
-use std::path::PathBuf;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 
 use crate::error::{ProbeError, Unavailable};
 use crate::hwmon::HwmonInputs;
@@ -142,11 +143,79 @@ impl Sensor {
     }
 }
 
+/// The device a chip's sensors are on, as its `device` link shows it: the
+/// bus or class the kernel puts that device in, and what the bus says it
+/// is. Read when the chip is found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChipParent {
+    /// The chip has no `device` link: it is not on a device.
+    None,
+    /// The link, or the device's `subsystem` link, could not be read.
+    Unavailable(Unavailable),
+    /// A PCI function, with its class code (`0x030000` for a VGA display
+    /// controller) when it could be read.
+    Pci {
+        /// The function's `class`: base class, subclass and interface.
+        class: Option<u32>,
+    },
+    /// An NVM Express controller.
+    Nvme,
+    /// A SCSI device, which includes ATA disks, with its peripheral device
+    /// type when it could be read: `0` is a disk.
+    Scsi {
+        /// The device's `type`.
+        kind: Option<u8>,
+    },
+    /// A device on another bus or class, named as sysfs names it (`i2c`,
+    /// `platform`, `acpi`).
+    Other(String),
+}
+
+impl ChipParent {
+    /// Reads the parent of the chip in `dir`.
+    fn read(dir: &Path) -> Self {
+        let device = dir.join("device");
+        let subsystem = match std::fs::read_link(device.join("subsystem")) {
+            Ok(link) => link,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return match sysfs::exists(&device) {
+                    Ok(false) => Self::None,
+                    Ok(true) => Self::Unavailable(Unavailable::Unreadable(ErrorKind::NotFound)),
+                    Err(why) => Self::Unavailable(why),
+                };
+            }
+            Err(error) => return Self::Unavailable(Unavailable::Unreadable(error.kind())),
+        };
+        let Some(subsystem) = subsystem.file_name().and_then(|name| name.to_str()) else {
+            return Self::Unavailable(Unavailable::Malformed { line: 1 });
+        };
+        let mut buf = String::new();
+        match subsystem {
+            "pci" => Self::Pci {
+                class: sysfs::read_attr(&device.join("class"), &mut buf)
+                    .ok()
+                    .and_then(|()| parse_hex(buf.trim())),
+            },
+            "nvme" => Self::Nvme,
+            "scsi" => Self::Scsi {
+                kind: sysfs::read_value(&device.join("type"), &mut buf).ok(),
+            },
+            other => Self::Other(other.to_owned()),
+        }
+    }
+}
+
+/// A `0x`-prefixed hexadecimal number, as sysfs writes PCI ids and classes.
+fn parse_hex(text: &str) -> Option<u32> {
+    u32::from_str_radix(text.strip_prefix("0x")?, 16).ok()
+}
+
 /// One hwmon chip: a driver's set of sensors.
 #[derive(Debug, Clone)]
 pub struct HwmonChip {
     id: String,
     name: Option<Result<String, Unavailable>>,
+    parent: ChipParent,
     inputs: HwmonInputs,
 }
 
@@ -166,6 +235,12 @@ impl HwmonChip {
         self.name
             .as_ref()
             .map(|name| name.as_deref().map_err(|error| *error))
+    }
+
+    /// The device its sensors are on, read when it was found.
+    #[must_use]
+    pub fn parent(&self) -> &ChipParent {
+        &self.parent
     }
 
     /// Its sensors, temperatures first, then fans, voltages, power and
@@ -241,6 +316,7 @@ impl SensorsReader {
             let dir = self.dir.join(&id);
             self.chips.push(HwmonChip {
                 name: sysfs::read_text(&dir.join("name")),
+                parent: ChipParent::read(&dir),
                 inputs: HwmonInputs::discover(&dir),
                 id,
             });

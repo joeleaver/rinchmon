@@ -61,8 +61,62 @@ pub fn y_of(value: f64, top: f64) -> f64 {
     clippy::cast_precision_loss,
     reason = "sample counts are a few thousand at most, far below 2^52"
 )]
-fn index_to_f64(index: usize) -> f64 {
+pub(crate) fn index_to_f64(index: usize) -> f64 {
     index as f64
+}
+
+/// The most points a graph draws of one series. A longer history is drawn
+/// in buckets of several samples, a point each, so a graph costs the same
+/// to draw however long its history is.
+pub const MAX_POINTS: usize = 200;
+
+/// How many samples each drawn point stands for in histories of `capacity`.
+#[must_use]
+pub fn stride(capacity: usize) -> usize {
+    capacity.div_ceil(MAX_POINTS).max(1)
+}
+
+/// A history's samples in buckets of `stride`, counted from the first
+/// sample ever pushed, so a bucket keeps its samples as the history moves on
+/// and the drawing does not shimmer. The oldest bucket may have lost some
+/// of its samples already, and the newest may not be full yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Buckets {
+    /// How many samples the history holds.
+    len: usize,
+    /// How many samples of the oldest bucket were dropped.
+    dropped: usize,
+    /// How many samples a full bucket holds.
+    stride: usize,
+}
+
+impl Buckets {
+    /// The buckets of `history`, `stride` samples each.
+    #[must_use]
+    pub fn of(history: &History<f64>, stride: usize) -> Self {
+        let stride = stride.max(1);
+        let first = history.pushed() - history.len() as u64;
+        let dropped = usize::try_from(first % stride as u64).unwrap_or(0);
+        Self {
+            len: history.len(),
+            dropped,
+            stride,
+        }
+    }
+
+    /// How many buckets there are.
+    #[must_use]
+    pub fn count(self) -> usize {
+        (self.len + self.dropped).div_ceil(self.stride)
+    }
+
+    /// The indexes, from the oldest sample held, of bucket `which`'s samples.
+    #[must_use]
+    pub fn range(self, which: usize) -> std::ops::Range<usize> {
+        let start = (which * self.stride).saturating_sub(self.dropped);
+        let end = ((which + 1) * self.stride - self.dropped).min(self.len);
+        start..end
+    }
 }
 
 /// Writes one point, `x,y `, with y to a hundredth of a unit.
@@ -70,26 +124,22 @@ fn write_point(out: &mut impl fmt::Write, x: f64, y: f64) -> fmt::Result {
     write!(out, "{x},{y:.2} ")
 }
 
-/// Writes the `len` samples `value_at` gives as a path `d`: a subpath per run
-/// of samples it has, each starting with `M` and going on with `L`. A run of
-/// one sample is a zero-length segment, which a round line cap draws as a
-/// dot.
+/// Writes `points`, each an x and a y or a gap, as a path `d`: a subpath
+/// per run of points it has, each starting with `M` and going on with `L`. A
+/// run of one point is a zero-length segment, which a round line cap draws
+/// as a dot.
 fn write_runs(
     out: &mut impl fmt::Write,
-    capacity: usize,
-    len: usize,
-    top: f64,
-    value_at: impl Fn(usize) -> Option<f64>,
+    points: impl Iterator<Item = (f64, Option<f64>)>,
 ) -> fmt::Result {
     // The run so far: its last point, and whether it has more than one.
     let mut run: Option<((f64, f64), bool)> = None;
-    for index in 0..len {
-        match value_at(index) {
-            Some(value) => {
-                let point = (x_of(capacity, len, index), y_of(value, top));
+    for (x, y) in points {
+        match y {
+            Some(y) => {
                 out.write_char(if run.is_some() { 'L' } else { 'M' })?;
-                write_point(out, point.0, point.1)?;
-                run = Some((point, run.is_some()));
+                write_point(out, x, y)?;
+                run = Some(((x, y), run.is_some()));
             }
             None => close_run(out, run.take())?,
         }
@@ -113,16 +163,56 @@ fn present(value: f64) -> Option<f64> {
     value.is_finite().then_some(value)
 }
 
-/// Writes a line series as a path `d`, oldest sample first, broken where a
-/// sample is missing.
+/// The mean of what `value_at` gives over `range`, skipping gaps; `None`
+/// when it is all gaps.
+fn mean_over(
+    range: std::ops::Range<usize>,
+    value_at: impl Fn(usize) -> Option<f64>,
+) -> Option<f64> {
+    let (sum, count) = range
+        .filter_map(value_at)
+        .fold((0.0, 0_u32), |(sum, count), value| (sum + value, count + 1));
+    (count > 0).then(|| sum / f64::from(count))
+}
+
+/// Each bucket's x, the x of its newest sample, and what `value_at` makes
+/// of its samples.
+fn bucket_points<'a>(
+    capacity: usize,
+    buckets: Buckets,
+    value_at: impl Fn(std::ops::Range<usize>) -> Option<f64> + 'a,
+) -> impl Iterator<Item = (f64, Option<f64>)> + 'a {
+    (0..buckets.count()).filter_map(move |which| {
+        let range = buckets.range(which);
+        let last = range.end.checked_sub(1)?;
+        Some((x_of(capacity, buckets.len, last), value_at(range)))
+    })
+}
+
+/// Writes a line series as a path `d` on a scale from `floor` to `top`,
+/// oldest sample first, broken where a sample is missing. Each point is the
+/// highest sample of its bucket of `stride`, so a short spike still shows.
 ///
 /// # Errors
 ///
 /// Only what `out` returns.
-pub fn write_line_path(out: &mut impl fmt::Write, history: &History<f64>, top: f64) -> fmt::Result {
-    write_runs(out, history.capacity(), history.len(), top, |index| {
-        history.get(index).and_then(present)
-    })
+pub fn write_line_path(
+    out: &mut impl fmt::Write,
+    history: &History<f64>,
+    floor: f64,
+    top: f64,
+    stride: usize,
+) -> fmt::Result {
+    let buckets = Buckets::of(history, stride);
+    write_runs(
+        out,
+        bucket_points(history.capacity(), buckets, |range| {
+            range
+                .filter_map(|index| history.get(index).and_then(present))
+                .reduce(f64::max)
+                .map(|value| y_of(value - floor, top - floor))
+        }),
+    )
 }
 
 /// The bottom and top of series `which`'s band at the `index`th sample, when
@@ -147,6 +237,7 @@ pub fn stack_band(series: &[History<f64>], which: usize, index: usize) -> Option
 
 /// Writes the top edge of series `which`'s stacked band as a path `d`,
 /// oldest first: the line drawn over the band, broken where the band is.
+/// Each point is the mean of its bucket of `stride`.
 ///
 /// # Errors
 ///
@@ -160,17 +251,25 @@ pub fn write_stacked_top_path(
     series: &[History<f64>],
     which: usize,
     top: f64,
+    stride: usize,
 ) -> fmt::Result {
-    let (capacity, len) = (series[which].capacity(), series[which].len());
-    write_runs(out, capacity, len, top, |index| {
-        stack_band(series, which, index).map(|(_, upper)| upper)
-    })
+    let buckets = Buckets::of(&series[which], stride);
+    write_runs(
+        out,
+        bucket_points(series[which].capacity(), buckets, |range| {
+            mean_over(range, |index| {
+                stack_band(series, which, index).map(|(_, upper)| upper)
+            })
+            .map(|upper| y_of(upper, top))
+        }),
+    )
 }
 
 /// Writes series `which`'s stacked band as a path `d`: for each run of
-/// samples the band has, a closed subpath along its top edge oldest to
-/// newest, then back along its bottom edge. A run of one sample has no
-/// width, so it fills nothing; the band's top edge draws it as a dot.
+/// buckets the band has, a closed subpath along its top edge oldest to
+/// newest, then back along its bottom edge. Each bucket of `stride` is
+/// drawn at its mean. A run of one point has no width, so it fills nothing;
+/// the band's top edge draws it as a dot.
 ///
 /// # Errors
 ///
@@ -184,24 +283,35 @@ pub fn write_stacked_area_path(
     series: &[History<f64>],
     which: usize,
     top: f64,
+    stride: usize,
 ) -> fmt::Result {
-    let (capacity, len) = (series[which].capacity(), series[which].len());
-    let band = |index| stack_band(series, which, index);
+    let capacity = series[which].capacity();
+    let buckets = Buckets::of(&series[which], stride);
+    let band = |bucket: usize| {
+        let range = buckets.range(bucket);
+        let last = range.end.checked_sub(1)?;
+        let lower = mean_over(range.clone(), |i| stack_band(series, which, i).map(|b| b.0))?;
+        let upper = mean_over(range, |i| stack_band(series, which, i).map(|b| b.1))?;
+        Some((x_of(capacity, buckets.len, last), lower, upper))
+    };
+    let count = buckets.count();
     let mut start = 0;
-    while start < len {
+    while start < count {
         // Along the top while the band lasts…
         let mut end = start;
-        while end < len {
-            let Some((_, upper)) = band(end) else { break };
+        while end < count {
+            let Some((x, _, upper)) = band(end) else {
+                break;
+            };
             out.write_char(if end == start { 'M' } else { 'L' })?;
-            write_point(out, x_of(capacity, len, end), y_of(upper, top))?;
+            write_point(out, x, y_of(upper, top))?;
             end += 1;
         }
         if end > start {
             // …then back along the bottom.
-            for (index, (lower, _)) in (start..end).rev().filter_map(|i| band(i).map(|b| (i, b))) {
+            for (x, lower, _) in (start..end).rev().filter_map(band) {
                 out.write_char('L')?;
-                write_point(out, x_of(capacity, len, index), y_of(lower, top))?;
+                write_point(out, x, y_of(lower, top))?;
             }
             out.write_char('Z')?;
         }
@@ -236,6 +346,63 @@ pub fn stacked_peak(series: &[History<f64>]) -> f64 {
                 .sum::<f64>()
         })
         .fold(0.0, f64::max)
+}
+
+/// The height of a mirrored sparkline's `viewBox`: in above the midline,
+/// out below.
+pub const SPARK_HEIGHT: f64 = 40.0;
+
+/// The largest of the last `last` samples of either history, on the square
+/// root scale a mirrored sparkline draws: what its halves must reach. At
+/// least 1, so a quiet line stays flat rather than filling the box.
+#[must_use]
+pub fn spark_peak(up: &History<f64>, down: &History<f64>, last: usize) -> f64 {
+    tail(up, last)
+        .chain(tail(down, last))
+        .map(|value| value.max(0.0).sqrt())
+        .fold(1.0, f64::max)
+}
+
+/// The present values among the last `last` samples of `history`.
+fn tail(history: &History<f64>, last: usize) -> impl Iterator<Item = f64> + '_ {
+    let skip = history.len().saturating_sub(last);
+    (skip..history.len()).filter_map(move |index| history.get(index).and_then(present))
+}
+
+/// Writes one half of a mirrored sparkline as a closed path `d` over a
+/// `viewBox` of `last - 1` by [`SPARK_HEIGHT`]: the last `last` samples of
+/// `history`, newest at the right, above the midline when `above` and below
+/// it otherwise, each at the square root of its value over `peak` (from
+/// [`spark_peak`]). A gap is drawn at the midline.
+///
+/// # Errors
+///
+/// Only what `out` returns.
+pub fn write_spark_half(
+    out: &mut impl fmt::Write,
+    history: &History<f64>,
+    last: usize,
+    above: bool,
+    peak: f64,
+) -> fmt::Result {
+    let middle = SPARK_HEIGHT / 2.0;
+    let reach = middle - 1.0;
+    let shown = history.len().min(last);
+    let skip = history.len() - shown;
+    let first_x = index_to_f64(last - shown);
+    write!(out, "M{first_x},{middle} ")?;
+    for at in 0..shown {
+        let value = history.get(skip + at).and_then(present).unwrap_or(0.0);
+        let height = reach * value.max(0.0).sqrt() / peak.max(f64::MIN_POSITIVE);
+        let y = if above {
+            middle - height
+        } else {
+            middle + height
+        };
+        out.write_char('L')?;
+        write_point(out, first_x + index_to_f64(at), y)?;
+    }
+    write!(out, "L{},{middle} Z", index_to_f64(last.saturating_sub(1)))
 }
 
 #[cfg(test)]

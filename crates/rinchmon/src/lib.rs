@@ -1,14 +1,20 @@
 //! rinchmon: a Linux system monitor built on rinch.
 //!
-//! The window ([`app`]) shows the [`overview`]: graphs ([`graph`]) of what
-//! the probe's sampler reads, kept in fixed-size histories ([`history`]).
+//! The window ([`app`], [`ui`]) shows the overview: a glance strip and a
+//! grid of cards. The probe's samples arrive as a [`frame`], are kept in
+//! fixed-size histories ([`history`], [`store`]) and drawn as graphs
+//! ([`graph`]). What the user chooses is kept in [`settings`].
 
 pub mod app;
+pub mod frame;
 pub mod graph;
 pub mod history;
-pub mod overview;
+pub mod mailbox;
+pub mod settings;
+pub mod store;
+pub mod ui;
 
-/// rinchmon's stylesheet: every colour, size and spacing of the window as a
-/// custom property on `:root`, and the rules of its classes. The overview
-/// puts it in the page; a restyle changes `style.css` alone.
+/// rinchmon's stylesheet: the design's tokens, a set of custom properties
+/// per colour scheme, then the rules of its classes. The window puts it in
+/// the page; a restyle changes `style.css` alone.
 pub const STYLESHEET: &str = include_str!("style.css");

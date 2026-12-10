@@ -1,0 +1,262 @@
+//! The window: a top bar, the overview's grid of cards, and the Settings
+//! dialog.
+//!
+//! The probe's sampler runs on its own thread. Its callback fills one
+//! [`Frame`] in place and records it in the histories ([`Store`]), both
+//! kept in a [`Handoff`] the two threads share, and rings the window unless
+//! a ring is already waiting. On a ring the window copies the newest frame
+//! (`latest`) and the histories into its own, into buffers they already
+//! have: a steady sample allocates nothing on the window's side, a stalled
+//! window loses no sample from the histories, and never more than one ring
+//! waits for it. The copy is of every history, so each ring costs in
+//! proportion to how much history is kept: about half a megabyte for an
+//! hour at one a second. The cards read `latest` and the store.
+//!
+//! Changing how often to sample or how much history to keep starts the
+//! overview afresh, with a new sampler and histories of the new size.
+
+mod bar;
+mod cards;
+mod dialog;
+mod gauge;
+mod glance;
+mod gpus;
+mod load;
+mod memory;
+mod temps;
+mod text;
+mod zoom;
+
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use rinch::prelude::*;
+use rinch::reactive::{Effect, on_cleanup};
+use rinchmon_probe::Source;
+use rinchmon_probe::sampler::{Config, Sampler};
+
+use crate::STYLESHEET;
+use crate::frame::Frame;
+use crate::mailbox::{Handoff, Reader};
+use crate::settings::{Interval, Keep, Scheme, Settings};
+use crate::store::Store;
+
+pub use zoom::{SMALLEST, fitting_zoom, next_zoom, opening_size};
+
+/// The source the overview samples, shared by every run of it. Two are the
+/// same when they are the same value, not when they read the same files.
+#[derive(Debug, Clone)]
+pub struct Shared(pub Rc<Source>);
+
+impl PartialEq for Shared {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        Self(Rc::new(Source::live()))
+    }
+}
+
+/// One run of the overview: what it samples, how often, and how many
+/// samples its histories keep.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Run {
+    /// Tells runs apart, so a new one replaces the old.
+    pub id: u64,
+    /// What to sample.
+    pub source: Shared,
+    /// How often.
+    pub sampling: Config,
+    /// How many samples each history keeps.
+    pub capacity: usize,
+}
+
+/// What every card reads: the latest frame and the histories.
+#[derive(Debug, Clone, Copy)]
+pub struct Data {
+    /// The latest sample's values.
+    pub latest: Signal<Frame>,
+    /// The histories.
+    pub store: Signal<Store>,
+    /// The time between samples, in seconds.
+    pub interval: f64,
+}
+
+/// The settings as the window holds them, and where it keeps them.
+#[derive(Debug, Clone, Copy)]
+pub struct Choices {
+    /// The settings now.
+    pub settings: Signal<Settings>,
+    /// The file they are kept in; `None` to keep them nowhere (the tests).
+    file: Signal<Option<PathBuf>>,
+    /// Why they could not be kept, after the last change.
+    pub failure: Signal<Option<String>>,
+}
+
+impl Choices {
+    /// Changes the settings as `change` says, and keeps them.
+    pub fn change(self, change: impl FnOnce(&mut Settings)) {
+        self.settings.update(change);
+        let settings = self.settings.get();
+        let failure = self.file.with(|file| {
+            file.as_deref()
+                .and_then(|file| settings.write(file).err())
+                .map(|error| error.to_string())
+        });
+        self.failure.set(failure);
+    }
+}
+
+/// The window, sampling `source` as `initial` says, or as `sampling` says
+/// when it is given (the tests sample faster than any setting). Settings
+/// the user changes are kept in `file`, when there is one.
+#[component]
+pub fn window(
+    source: &Source,
+    initial: Settings,
+    sampling: Option<Config>,
+    file: Option<PathBuf>,
+) -> NodeHandle {
+    let choices = Choices {
+        settings: Signal::new(initial),
+        file: Signal::new(file),
+        failure: Signal::new(None),
+    };
+    let settings = choices.settings;
+    let source = Shared(Rc::new(source.clone()));
+    // A new sampling interval or history length starts a new run; a new
+    // colour scheme or zoom leaves the run as it is.
+    let runs = Memo::new(move || {
+        let now = settings.get();
+        vec![Run {
+            id: run_id(now),
+            source: source.clone(),
+            sampling: sampling.unwrap_or(Config {
+                interval: now.interval.duration(),
+                ..Config::default()
+            }),
+            capacity: now.capacity(),
+        }]
+    });
+    let dialog_open = Signal::new(false);
+    // The stylesheet's tokens follow `data-scheme`; rinch's own components
+    // follow its theme.
+    Effect::new(move || {
+        let dark = settings.get().scheme == Scheme::Dark;
+        update_theme(&theme(dark));
+    });
+    zoom::keys(choices);
+    zoom::fit_screen(choices);
+
+    rsx! {
+        div {
+            class: "rinchmon",
+            "data-scheme": {move || settings.get().scheme.key()},
+            style { {STYLESHEET} }
+            {bar::bar(__scope, dialog_open)}
+            for run in runs.get() {
+                div { key: run.id, class: "rinchmon-run", Overview { run: run.clone() } }
+            }
+            if dialog_open.get() {
+                {dialog::settings(__scope, choices, dialog_open)}
+            }
+        }
+    }
+}
+
+/// Tells runs of different settings apart.
+fn run_id(settings: Settings) -> u64 {
+    let interval = Interval::ALL
+        .iter()
+        .position(|&choice| choice == settings.interval);
+    let keep = Keep::ALL.iter().position(|&choice| choice == settings.keep);
+    (interval.unwrap_or(0) * Keep::ALL.len() + keep.unwrap_or(0)) as u64
+}
+
+/// rinch's theme in the dark or light scheme.
+#[must_use]
+pub fn theme(dark: bool) -> ThemeProviderProps {
+    ThemeProviderProps {
+        dark_mode: dark,
+        font_family: Some("\"Noto Sans\", sans-serif".to_owned()),
+        ..ThemeProviderProps::default()
+    }
+}
+
+/// The overview's grid of cards, fed by a sampler that starts with it and
+/// stops when it goes.
+#[component]
+pub fn Overview(
+    #[doc = "What to sample, how often, and how much to keep."] run: Run,
+) -> NodeHandle {
+    let latest = Signal::new(Frame::default());
+    let store = Signal::new(Store::new(run.capacity));
+    let tick: Signal<u64> = Signal::new(0);
+    let handoff = Arc::new(Handoff::new(run.capacity));
+    let posting = Arc::clone(&handoff);
+    let started = Sampler::start(&run.source.0, run.sampling, move |sample| {
+        posting.post(sample, SystemTime::now(), |posted| tick.send(posted));
+    });
+    let failure: Option<NodeHandle> = match started {
+        Ok(sampler) => {
+            // Stopped, and its thread joined, when this run goes.
+            let _owned = on_cleanup(move || drop(sampler));
+            None
+        }
+        Err(error) => {
+            let message = format!("Sampling could not start: {error}");
+            Some(rsx! { div { class: "rinchmon-failure", {message} } })
+        }
+    };
+    // A ring the window answers late still finds the newest sample, and
+    // every sample in the histories.
+    let mut reader = Reader::default();
+    Effect::new(move || {
+        if tick.get() == 0 {
+            return;
+        }
+        // The one place a sample is written: every card reads it through
+        // memos, and the two writes flush once, together, after the
+        // mailbox is let go, so the sampler never waits on the flush.
+        batch(|| {
+            let Some(mailbox) = reader.take(&handoff) else {
+                return;
+            };
+            latest.update(|latest| latest.clone_from(mailbox.frame()));
+            store.update(|store| store.clone_from(mailbox.store()));
+        });
+    });
+    // The GPU row is left out only when there is known to be no GPU.
+    let gpus = Memo::new(move || latest.with(Frame::has_gpu));
+    let data = Data {
+        latest,
+        store,
+        interval: duration_secs(run.sampling.interval),
+    };
+
+    rsx! {
+        main {
+            class: "rinchmon-overview",
+            "data-gpus": {move || if gpus.get() { "some" } else { "none" }},
+            {failure}
+            {glance::strip(__scope, data)}
+            {load::panel(__scope, data)}
+            {temps::panel(__scope, data)}
+            {cards::psi(__scope, data)}
+            {memory::panel(__scope, data)}
+            {cards::network(__scope, data)}
+            {cards::disks(__scope, data)}
+            {gpus::cards(__scope, data)}
+        }
+    }
+}
+
+/// A duration in seconds.
+fn duration_secs(duration: Duration) -> f64 {
+    duration.as_secs_f64()
+}

@@ -6,7 +6,7 @@ use crate::history::History;
 ///
 /// Every series gets a value at every sample, so the histories stay in step:
 /// the `i`th sample of one is from the same moment as the `i`th of another.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct Samples {
     /// One history per series, in the graph's series order.
     series: Box<[History<f64>]>,
@@ -82,6 +82,20 @@ impl Samples {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+}
+
+impl Clone for Samples {
+    fn clone(&self) -> Self {
+        Self {
+            series: self.series.clone(),
+        }
+    }
+
+    /// Copies `source` into these histories, allocating nothing when they
+    /// have as many series of the same size.
+    fn clone_from(&mut self, source: &Self) {
+        self.series.clone_from(&source.series);
     }
 }
 
