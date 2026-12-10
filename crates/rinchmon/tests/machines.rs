@@ -130,6 +130,11 @@ fn check(machine: &Machine) {
     let headings = texts(&app, ".rinchmon-temp-device");
     let groups = texts(&app, ".rinchmon-temp-group");
     let cpu = headings.iter().position(|heading| heading == "CPU");
+    // One CPU group at most: a sensor two sources read (a CPU's thermal
+    // zone and its hwmon chip) must not make a second.
+    let cpu_groups = headings.iter().filter(|heading| *heading == "CPU").count();
+    let expected_groups = usize::from(!machine.cpu_temperatures.is_empty());
+    assert_eq!(cpu_groups, expected_groups, "{name}: {headings:?}");
     if machine.cpu_temperatures.is_empty() {
         assert_eq!(cpu, None, "{name}: {headings:?}");
     } else {

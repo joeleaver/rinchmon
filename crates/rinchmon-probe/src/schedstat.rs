@@ -36,12 +36,16 @@ const VERSION_LINE: usize = 1;
 /// `cpu` line, may pass, and is the failure itself.
 #[must_use]
 pub fn unavailable(error: &ProbeError) -> Unavailable {
-    match error {
-        ProbeError::Read { source, .. } if source.kind() == std::io::ErrorKind::NotFound => {
-            Unavailable::NotProvided
-        }
-        ProbeError::Parse { source, .. } if source.line == VERSION_LINE => Unavailable::NotProvided,
-        _ => Unavailable::from(error),
+    never_provided(Unavailable::from(error))
+}
+
+/// `why` the file gave no reading, or [`Unavailable::NotProvided`] when that
+/// means this kernel never will: no such file, or an unknown version.
+fn never_provided(why: Unavailable) -> Unavailable {
+    match why {
+        Unavailable::Unreadable(std::io::ErrorKind::NotFound)
+        | Unavailable::Malformed { line: VERSION_LINE } => Unavailable::NotProvided,
+        other => other,
     }
 }
 
@@ -237,11 +241,7 @@ impl SchedStatReader {
         let read = self
             .file
             .sample_item(parse_schedstat)
-            .map_err(|why| match why {
-                Unavailable::Unreadable(std::io::ErrorKind::NotFound)
-                | Unavailable::Malformed { line: VERSION_LINE } => Unavailable::NotProvided,
-                other => other,
-            });
+            .map_err(never_provided);
         self.not_provided = read.as_ref().err() == Some(&Unavailable::NotProvided);
         read
     }

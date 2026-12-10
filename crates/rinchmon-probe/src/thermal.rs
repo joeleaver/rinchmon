@@ -16,9 +16,23 @@
 //! unless the zone's driver asks for none (`no_hwmon`), as every zone from
 //! a device tree does (`thermal_of_parameters_init` in
 //! `drivers/thermal/thermal_of.c`) until its driver adds the hwmon device
-//! itself, and as `x86_pkg_temp_thermal` does. [`ThermalZone::in_hwmon`]
-//! says which zones are, so that what reads both does not count one sensor
-//! twice.
+//! itself, and as `x86_pkg_temp_thermal` does.
+//!
+//! The other way round, a hwmon chip's own sensor can be a zone: on a
+//! device tree, the hwmon core registers a zone for each input of a chip
+//! that asks for it (`HWMON_C_REGISTER_TZ`, `hwmon_thermal_add_sensor` in
+//! `drivers/hwmon/hwmon.c`), and some drivers register theirs directly
+//! (`devm_thermal_of_zone_register`). Such a zone is the device tree's
+//! `thermal-zones/<type>` node, whose `thermal-sensors` property names its
+//! one sensor by phandle (`maxItems: 1` in
+//! `Documentation/devicetree/bindings/thermal/thermal-zones.yaml`; matched
+//! in `of_thermal_zone_find` in `drivers/thermal/thermal_of.c`), and the
+//! sensor is the hwmon chip's `of_node` (the hwmon core gives the chip the
+//! nearest `of_node` of its device and their parents). The kernel exports
+//! both in `/sys/firmware/devicetree/base`, readable by everyone.
+//!
+//! [`ThermalZone::in_hwmon`] says which zones are hwmon chips' either way,
+//! so that what reads both does not count one sensor twice.
 
 use std::path::PathBuf;
 
@@ -60,10 +74,11 @@ impl ThermalZone {
         self.kind.as_deref().map_err(|error| *error)
     }
 
-    /// Whether the zone is also a hwmon chip's temperature: whether the
-    /// thermal core made a hwmon device for zones of its type. That device
-    /// is a child of the first such zone's directory, and holds the
-    /// temperature of every zone of the type.
+    /// Whether the zone is also a hwmon chip's temperature: the thermal
+    /// core made a hwmon device for zones of its type (a child of the first
+    /// such zone's directory, holding every such zone's temperature), or
+    /// the zone's sensor in the device tree is a hwmon chip's `of_node`.
+    /// Such a zone's temperature is not read: its chip reads it.
     #[must_use]
     pub fn in_hwmon(&self) -> bool {
         self.in_hwmon
@@ -91,6 +106,8 @@ impl ThermalZone {
 #[derive(Debug)]
 pub struct ThermalReader {
     dir: PathBuf,
+    hwmon: PathBuf,
+    device_tree_zones: PathBuf,
     buf: String,
     zones: Vec<ThermalZone>,
     scanned: bool,
@@ -102,6 +119,8 @@ impl ThermalReader {
     pub fn new(source: &Source) -> Self {
         Self {
             dir: source.sys_path("class/thermal"),
+            hwmon: source.sys_path("class/hwmon"),
+            device_tree_zones: source.sys_path("firmware/devicetree/base/thermal-zones"),
             buf: String::new(),
             zones: Vec::new(),
             scanned: false,
@@ -149,19 +168,29 @@ impl ThermalReader {
                 id,
             });
         }
+        // The device-tree nodes hwmon chips were registered for. A system
+        // without a device tree, or a chip without a node, has none.
+        let chip_nodes: Vec<u32> = sysfs::list_dir(&self.hwmon)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|chip| phandle(&self.hwmon.join(chip).join("of_node/phandle")))
+            .collect();
         for zone in &mut self.zones {
-            zone.in_hwmon = zone
-                .kind
-                .as_ref()
-                .is_ok_and(|kind| with_hwmon.contains(kind));
+            zone.in_hwmon = zone.kind.as_ref().is_ok_and(|kind| {
+                with_hwmon.contains(kind)
+                    || phandle(&self.device_tree_zones.join(kind).join("thermal-sensors"))
+                        .is_some_and(|sensor| chip_nodes.contains(&sensor))
+            });
         }
         self.scanned = true;
         Ok(())
     }
 
-    /// Reads every zone's temperature now. A zone whose `temp` cannot be
-    /// read or parsed is [`Unavailable`] (a disabled zone, or one whose
-    /// device is not up, fails its read); the rest are read as usual.
+    /// Reads every zone's temperature now, but for those
+    /// [`in_hwmon`](ThermalZone::in_hwmon), whose chip reads it (each read
+    /// can be a slow one, such as an ACPI method's). A zone whose `temp`
+    /// cannot be read or parsed is [`Unavailable`] (a disabled zone, or one
+    /// whose device is not up, fails its read); the rest are read as usual.
     ///
     /// # Errors
     ///
@@ -170,7 +199,7 @@ impl ThermalReader {
         if !self.scanned {
             self.rescan()?;
         }
-        for zone in &mut self.zones {
+        for zone in self.zones.iter_mut().filter(|zone| !zone.in_hwmon) {
             zone.sensor.raw = Some(sysfs::read_value(&zone.temp, &mut self.buf));
         }
         Ok(&self.zones)
@@ -181,6 +210,15 @@ impl ThermalReader {
 fn is_numbered(name: &str, prefix: &str) -> bool {
     name.strip_prefix(prefix)
         .is_some_and(|number| number.parse::<u32>().is_ok())
+}
+
+/// The phandle a device-tree property file starts with: a node's own
+/// `phandle`, or the first of the phandles a property such as
+/// `thermal-sensors` lists. Device-tree cells are big-endian 32-bit
+/// numbers. `None` when there is no such file or it is too short.
+fn phandle(path: &std::path::Path) -> Option<u32> {
+    let bytes = std::fs::read(path).ok()?;
+    Some(u32::from_be_bytes(bytes.get(..4)?.try_into().ok()?))
 }
 
 /// The zone's critical trip point, from its `trip_point_N_type` and

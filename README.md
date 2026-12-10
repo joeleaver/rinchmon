@@ -32,7 +32,7 @@ unavailable, with the reason, or leaves the card or row out.
 
 - **Threads waiting for a CPU** (Load card): `/proc/schedstat`, format
   version 15, 16 or 17 (`Documentation/scheduler/sched-stats.rst`), which
-  kernels built with `CONFIG_SCHEDSTATS` write. Distribution kernels are.
+  kernels built with `CONFIG_SCHEDSTATS` write (distribution kernels are).
 - **Pressure** card: pressure stall information in `/proc/pressure`,
   Linux 4.20 or later built with `CONFIG_PSI` (some distributions also need
   `psi=1` on the kernel command line).
@@ -44,8 +44,8 @@ unavailable, with the reason, or leaves the card or row out.
   systemd or cgroup v2, apps are grouped by parent process.
 - **Temperatures:** hwmon drivers' sensors in `/sys/class/hwmon`, and
   thermal zones in `/sys/class/thermal` (most ARM boards report their CPU's
-  temperature only there). A thermal zone that is also a hwmon chip is
-  shown once.
+  temperature only there). A sensor that is both a thermal zone and a
+  hwmon chip's input is shown once, as the chip's.
 - **Disk models and kinds:** `/sys/class/block`; **link speed and kind of
   interface:** `/sys/class/net`; **zram:** `/sys/block/zram*/mm_stat`.
 

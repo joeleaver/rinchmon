@@ -106,6 +106,76 @@ fn every_zone_of_a_type_with_a_hwmon_device_is_in_hwmon() {
         .map(ThermalZone::in_hwmon)
         .collect();
     assert_eq!(in_hwmon, [true, true, false]);
+    let raws: Vec<_> = reader
+        .sample()
+        .unwrap()
+        .iter()
+        .map(|zone| zone.sensor().raw.is_some())
+        .collect();
+    assert_eq!(raws, [false, false, true], "its chip reads a zone in hwmon");
+}
+
+/// Writes the bytes of a device-tree property file under `dir`.
+fn property(dir: &tempfile::TempDir, path: &str, cells: &[u32]) {
+    let path = dir.path().join(path);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let bytes: Vec<u8> = cells.iter().flat_map(|cell| cell.to_be_bytes()).collect();
+    std::fs::write(path, bytes).unwrap();
+}
+
+#[test]
+fn a_zone_of_a_hwmon_chip_s_own_sensor_is_in_hwmon() {
+    // An lm75 asks the hwmon core for a zone of its input: the device
+    // tree's `board-thermal` names the lm75's node (phandle 7) as its
+    // sensor, and the hwmon chip's `of_node` is that node. `cpu-thermal`'s
+    // sensor (phandle 9, with one specifier cell) is no hwmon chip's.
+    let (dir, source) = scratch();
+    zone(&dir, "thermal_zone0", "cpu-thermal", "50000", &[]);
+    zone(&dir, "thermal_zone1", "board-thermal", "35000", &[]);
+    let tree = "sys/firmware/devicetree/base";
+    property(&dir, &format!("{tree}/i2c@1000/temp@48/phandle"), &[7]);
+    property(&dir, &format!("{tree}/tsadc@2000/phandle"), &[9]);
+    property(
+        &dir,
+        &format!("{tree}/thermal-zones/board-thermal/thermal-sensors"),
+        &[7],
+    );
+    property(
+        &dir,
+        &format!("{tree}/thermal-zones/cpu-thermal/thermal-sensors"),
+        &[9, 0],
+    );
+    write(&dir, "sys/class/hwmon/hwmon2/name", "lm75\n");
+    std::os::unix::fs::symlink(
+        dir.path().join(format!("{tree}/i2c@1000/temp@48")),
+        dir.path().join("sys/class/hwmon/hwmon2/of_node"),
+    )
+    .unwrap();
+    // A chip with no node of its own, as on a system without a device tree.
+    write(&dir, "sys/class/hwmon/hwmon0/name", "k10temp\n");
+    let mut reader = ThermalReader::new(&source);
+    let in_hwmon: Vec<_> = reader
+        .sample()
+        .unwrap()
+        .iter()
+        .map(ThermalZone::in_hwmon)
+        .collect();
+    assert_eq!(in_hwmon, [false, true]);
+}
+
+#[test]
+fn a_short_device_tree_property_names_no_node() {
+    let (dir, source) = scratch();
+    zone(&dir, "thermal_zone0", "board-thermal", "35000", &[]);
+    let tree = "sys/firmware/devicetree/base";
+    write(
+        &dir,
+        &format!("{tree}/thermal-zones/board-thermal/thermal-sensors"),
+        "",
+    );
+    write(&dir, "sys/class/hwmon/hwmon2/of_node/phandle", "");
+    let mut reader = ThermalReader::new(&source);
+    assert!(!reader.sample().unwrap()[0].in_hwmon());
 }
 
 #[test]

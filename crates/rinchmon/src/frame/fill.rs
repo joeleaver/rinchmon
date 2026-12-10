@@ -289,9 +289,12 @@ enum Temperatures<'a> {
 ///
 /// A thermal zone of a CPU is left out when a hwmon chip measures the CPU:
 /// both read the same sensor (`x86_pkg_temp` is the package temperature
-/// `coretemp` reads too), and hwmon names its inputs. Zones that could not
-/// be listed are left out; `/sys/class/thermal` is one directory, readable
-/// by everyone, when the kernel has it.
+/// `coretemp` reads too), and hwmon names its inputs; so every CPU zone is
+/// left out once any shown chip measures the CPU. Zones that could not be
+/// listed are left out; `/sys/class/thermal` is one directory, readable by
+/// everyone, when the kernel has it. When the hwmon chips could not be
+/// listed, the card says why, with no zones: which of them a chip also
+/// reads is not known then.
 pub(super) fn chips(
     into: &mut Items<ChipValues>,
     chips: Result<&[HwmonChip], Unavailable>,

@@ -205,10 +205,13 @@ fn every_collector_reads_every_machine() {
             .map(|zone| (zone.kind().unwrap_or_default(), zone.in_hwmon()))
             .collect();
         assert_eq!(kinds, expected.zones, "{name}");
+        // A zone a hwmon chip reads is left to the chip.
         assert!(
-            zones
-                .iter()
-                .all(|zone| matches!(zone.sensor().value(), Some(Ok(celsius)) if celsius > 0.0)),
+            zones.iter().all(|zone| if zone.in_hwmon() {
+                zone.sensor().value().is_none()
+            } else {
+                matches!(zone.sensor().value(), Some(Ok(celsius)) if celsius > 0.0)
+            }),
             "{name}"
         );
     }
