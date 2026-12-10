@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use rinchmon_probe::apps::AppTracker;
-use rinchmon_probe::process::{ProcessReader, Reads};
+use rinchmon_probe::process::{Part, ProcessReader, Reads};
 use rinchmon_probe::{
     Source, cpu, cpu_online, disk, gpu, host, load, memory, mounts, net, pressure, sampler,
     schedstat, sensors, swap, vmstat, zram,
@@ -183,8 +183,8 @@ fn processes_and_apps_on_the_fixture() -> impl FnMut() {
     let mut at = Instant::now();
     move || {
         let reads = Reads {
-            waiting: true,
-            memory: true,
+            waiting_of: &[2_537_086, 2_537_082, 1_507_891],
+            memory: Some(Part::ALL),
             memory_of: &[2_537_086],
             refresh: true,
         };

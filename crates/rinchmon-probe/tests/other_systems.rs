@@ -16,6 +16,11 @@ use rinchmon_probe::Source;
 use rinchmon_probe::apps::{AppKind, AppTracker, UnitKind};
 use rinchmon_probe::process::{Process, ProcessReader, Reads};
 
+/// Every pid in any of the fixtures, to read the waiting of all of them.
+const EVERY_PID: &[u32] = &[
+    1, 2, 3, 350, 410, 520, 521, 522, 540, 600, 700, 800, 900, 905, 1000, 1100, 1101,
+];
+
 fn fixture(name: &str) -> Source {
     Source::at(
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -30,7 +35,7 @@ fn apps(source: &Source) -> (Vec<(String, AppKind, Vec<u32>)>, AppTracker) {
     let mut reader = ProcessReader::new(source);
     let mut tracker = AppTracker::new(source, 4).with_desktop_dirs(Vec::new());
     let reads = Reads {
-        waiting: true,
+        waiting_of: EVERY_PID,
         refresh: true,
         ..Reads::default()
     };
@@ -114,7 +119,7 @@ fn without_schedstat_waiting_is_unavailable() {
     let source = fixture("openrc-no-systemd");
     let mut reader = ProcessReader::new(&source);
     let reads = Reads {
-        waiting: true,
+        waiting_of: EVERY_PID,
         ..Reads::default()
     };
     let at = Instant::now();

@@ -64,6 +64,16 @@ pub fn label<'a>(process: &'a Process, parent: Option<&Process>) -> Label<'a> {
 /// The interpreters that are shells, whose `-c` is a shell command.
 const SHELLS: &[&str] = &["sh", "bash", "dash", "zsh", "fish"];
 
+/// An interpreter's options whose argument is code to run, not a script:
+/// `python3 -c`, `node -e` and `--eval`, `node -p` and `--print`, `perl
+/// -e`, `ruby -e`. A shell's `-e` is a flag; only its `-c` takes code.
+const CODE_OPTIONS: &[&str] = &["-c", "-e", "-p", "--eval", "--print"];
+
+/// An interpreter's options whose argument comes apart from them, and is
+/// not the script: `python3 -X dev`, `python3 -W error`, `node -r` and
+/// `--require`, `node --import`, `perl -I` and `ruby -I`.
+const VALUE_OPTIONS: &[&str] = &["-X", "-W", "-r", "--require", "--import", "-I"];
+
 /// Programs that run a script named in their arguments: the script names
 /// the process better than they do.
 const INTERPRETERS: &[&str] = &[
@@ -124,6 +134,8 @@ pub fn program<'a>(
     let interpreter = is_interpreter(own);
     let mut takes_module = false;
     let mut takes_command = false;
+    let mut takes_value = false;
+    let shell = SHELLS.contains(&interpreter_stem(own));
     // `Some(true)` once a `--` has followed nothing but options.
     let mut wrapped = Some(false);
     let mut command = None;
@@ -142,10 +154,11 @@ pub fn program<'a>(
         if !interpreter || script.is_some() {
             continue;
         }
-        if takes_command {
+        if takes_value {
+            takes_value = false;
+        } else if takes_command {
             // Only a shell's command is a shell command: `python3 -c` is
             // code.
-            let shell = SHELLS.contains(&interpreter_stem(own));
             script = Some(if shell {
                 shell_command(arg).unwrap_or("")
             } else {
@@ -153,10 +166,12 @@ pub fn program<'a>(
             });
         } else if takes_module {
             script = Some(arg);
-        } else if arg == "-c" {
+        } else if arg == "-c" || (!shell && CODE_OPTIONS.contains(&arg)) {
             takes_command = true;
         } else if arg == "-m" {
             takes_module = true;
+        } else if !shell && VALUE_OPTIONS.contains(&arg) {
+            takes_value = true;
         } else if !arg.starts_with('-') {
             script = Some(base_name(arg));
         }

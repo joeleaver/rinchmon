@@ -7,8 +7,8 @@ use super::*;
 use crate::test_support::{FakeProcess, fake_process, scratch, write};
 
 const REFRESH: Reads<'static> = Reads {
-    waiting: false,
-    memory: false,
+    waiting_of: &[],
+    memory: None,
     memory_of: &[],
     refresh: true,
 };
@@ -219,4 +219,80 @@ fn a_chroot_root_only_matches_whole_folders() {
     let mut reader = ProcessReader::new(&source);
     let processes = reader.sample(Instant::now(), &REFRESH).expect("lists");
     assert_eq!(processes[0].project(), None);
+}
+
+/// The project of a process with `HOME` set to `home`, working in `cwd`.
+fn project_with_home(
+    dir: &tempfile::TempDir,
+    source: &Source,
+    home: &str,
+    cwd: &str,
+) -> Option<String> {
+    fake_process(
+        dir,
+        &FakeProcess {
+            pid: 90,
+            cwd: Some(cwd),
+            ..FakeProcess::default()
+        },
+    );
+    write(
+        dir,
+        "proc/90/environ",
+        &format!("LANG=C\0HOME={home}\0PATH=/bin\0"),
+    );
+    let mut reader = ProcessReader::new(source);
+    let processes = reader.sample(Instant::now(), &REFRESH).expect("lists");
+    processes[0].project().map(|project| project.name.clone())
+}
+
+#[test]
+fn a_repository_at_or_above_home_is_no_project() {
+    let (dir, source) = scratch();
+    write(&dir, "home/kim/.git/HEAD", "ref: refs/heads/main\n");
+    write(
+        &dir,
+        "home/kim/dev/tool/.git/HEAD",
+        "ref: refs/heads/main\n",
+    );
+    std::fs::create_dir_all(dir.path().join("home/kim/notes")).expect("made");
+    assert_eq!(
+        project_with_home(&dir, &source, "/home/kim", "/home/kim/notes"),
+        None,
+        "a home folder kept in git"
+    );
+    assert_eq!(
+        project_with_home(&dir, &source, "/home/kim", "/home/kim/dev/tool"),
+        Some("tool".to_owned()),
+        "a repository inside it still is one"
+    );
+    assert_eq!(
+        project_with_home(&dir, &source, "/home/kim/", "/home/kim"),
+        None,
+        "however HOME is written"
+    );
+    assert_eq!(
+        project_with_home(&dir, &source, "/home/kimberly", "/home/kim/notes"),
+        Some("kim".to_owned()),
+        "another user's home is not above this one"
+    );
+}
+
+#[test]
+fn a_repository_holding_home_or_at_the_root_is_no_project() {
+    let (dir, source) = scratch();
+    write(&dir, ".git/HEAD", "ref: refs/heads/main\n");
+    std::fs::create_dir_all(dir.path().join("srv/data")).expect("made");
+    write(&dir, "home/.git/HEAD", "ref: refs/heads/main\n");
+    std::fs::create_dir_all(dir.path().join("home/kim")).expect("made");
+    assert_eq!(
+        project_with_home(&dir, &source, "/home/kim", "/home/kim"),
+        None,
+        "above home"
+    );
+    assert_eq!(
+        project_with_home(&dir, &source, "/home/kim", "/srv/data"),
+        None,
+        "the root, even without a home below it"
+    );
 }

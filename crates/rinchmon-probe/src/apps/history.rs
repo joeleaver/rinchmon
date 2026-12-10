@@ -73,8 +73,8 @@ pub struct History {
     /// Its swapped-out memory in bytes, as
     /// [`Totals::swap`](super::Totals::swap).
     pub swap: Ring<u64>,
-    /// Its CPU, using and waiting, in threads' worth.
-    pub load: Ring<f32>,
+    /// The CPU its processes used, in threads' worth.
+    pub using: Ring<f32>,
 }
 
 impl History {
@@ -82,14 +82,14 @@ impl History {
         Self {
             ram: Ring::new(capacity),
             swap: Ring::new(capacity),
-            load: Ring::new(capacity),
+            using: Ring::new(capacity),
         }
     }
 
     pub(super) fn clear(&mut self) {
         self.ram.clear();
         self.swap.clear();
-        self.load.clear();
+        self.using.clear();
     }
 
     /// How much its RAM and swap together changed over the last `samples`

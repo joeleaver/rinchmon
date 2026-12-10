@@ -77,7 +77,7 @@ fn what_a_session_reads() {
 fn what_a_kernel_thread_reads() {
     let mut reader = ProcessReader::new(&desktop());
     let reads = Reads {
-        memory: true,
+        memory: Some(Part::ALL),
         ..Reads::default()
     };
     let processes = reader.sample(Instant::now(), &reads).expect("lists");
@@ -140,7 +140,7 @@ fn memory_is_read_only_for_the_rows_asked_for() {
 fn waiting_sums_every_thread() {
     let mut reader = ProcessReader::new(&desktop());
     let reads = Reads {
-        waiting: true,
+        waiting_of: &[DESKTOP_APP],
         ..Reads::default()
     };
     let at = Instant::now();
@@ -152,6 +152,11 @@ fn waiting_sums_every_thread() {
     assert_eq!(app.load().waiting, Some(0.0), "the same files twice");
     assert_eq!(app.load().io, None, "delay accounting is off");
     assert_eq!(app.load().using, Some(0.0));
+    assert_eq!(
+        find(processes, SESSION).load().waiting,
+        None,
+        "only the processes asked for"
+    );
 }
 
 #[test]
@@ -168,7 +173,7 @@ fn waiting_and_using_as_threads_worth() {
     write(&dir, "proc/sys/kernel/task_delayacct", "0\n");
     let mut reader = ProcessReader::new(&source);
     let reads = Reads {
-        waiting: true,
+        waiting_of: &[300],
         ..Reads::default()
     };
     let at = Instant::now();
@@ -211,7 +216,7 @@ fn io_waits_with_delay_accounting_on() {
     write(&dir, "proc/sys/kernel/task_delayacct", "1\n");
     let mut reader = ProcessReader::new(&source);
     let reads = Reads {
-        waiting: true,
+        waiting_of: &[300],
         ..Reads::default()
     };
     let at = Instant::now();
@@ -359,7 +364,7 @@ fn unreadable_files_make_their_values_unavailable() {
     }
     let mut reader = ProcessReader::new(&source);
     let reads = Reads {
-        memory: true,
+        memory: Some(Part::ALL),
         ..Reads::default()
     };
     let processes = reader.sample(Instant::now(), &reads).expect("lists");

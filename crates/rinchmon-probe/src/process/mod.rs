@@ -7,12 +7,14 @@
 //!
 //! - every sample: `stat` (CPU time, threads, nice, state, start time) and
 //!   `status` (user, resident memory, swap);
-//! - [`Reads::waiting`]: each thread's `schedstat` and, with the kernel's
-//!   delay accounting on, its `stat`, for the time spent waiting for a CPU
-//!   and for I/O. `/proc/<pid>/schedstat` counts the main thread alone, so a
-//!   process with many threads has each read;
+//! - [`Reads::waiting_of`]: each thread's `schedstat` and, with the
+//!   kernel's delay accounting on, its `stat`, for the time spent waiting
+//!   for a CPU and for I/O, of the processes asked for.
+//!   `/proc/<pid>/schedstat` counts the main thread alone, so a process
+//!   with many threads has each read;
 //! - [`Reads::memory`] and [`Reads::memory_of`]: `smaps_rollup`, for the
-//!   proportional figures (PSS), which make the kernel walk every mapping;
+//!   proportional figures (PSS), which make the kernel walk every mapping.
+//!   The last figures read are kept, and are what [`Process::ram`] gives;
 //! - [`Reads::refresh`]: the working folder and the cgroup, which change
 //!   rarely. Both are also read when a process first appears, and the
 //!   command line whenever its name changes (it ran a new program).
@@ -23,9 +25,9 @@
 //! cgroup, 37 ms; with each thread's waiting, 83 ms; with every process's
 //! `smaps_rollup`, about a second, nearly all of it the kernel walking
 //! mappings (a large browser or Electron process alone takes 25 to 60
-//! ms). So the proportional figures are for the rows a person is looking
-//! at ([`Reads::memory_of`]), not for every process every second; totals
-//! are of the resident figures, which every sample has.
+//! ms). So waiting is read for the rows a person is looking at, and the
+//! proportional figures every few seconds rather than every second, with
+//! the resident ones standing in, marked, until a process's are read.
 //!
 //! A process that ends between the listing and the reads is a normal
 //! event: it is left out of the sample, and listed in
@@ -43,7 +45,7 @@ pub use parse::{
     parse_cgroup, parse_schedstat, parse_smaps_rollup, parse_stat, parse_status,
 };
 pub use project::{Project, RepoRoot, project_of};
-pub use reader::{Ended, ProcessReader, Reads};
+pub use reader::{Ended, Part, ProcessReader, Reads};
 
 use std::time::Instant;
 
@@ -227,21 +229,44 @@ impl Process {
             .map(|(at, detail)| (*at, detail.as_ref().map_err(|error| *error)))
     }
 
-    /// Its resident memory (RSS) from `status`, which counts shared pages
-    /// in full in every process that maps them; 0 when `status` could not
-    /// be read. Read on every sample, so sums of it are comparable from
-    /// one sample to the next. The proportional figure is in
-    /// [`memory`](Self::memory), where it has been read.
+    /// Its memory in bytes: its proportional share (PSS) from the last
+    /// read of `smaps_rollup`, which divides each shared page among the
+    /// processes that map it, so that sums count it once. Until one has
+    /// been read (or when it could not be), its resident memory (RSS) from
+    /// `status`, which counts shared pages in full, and
+    /// [`proportional`](Self::proportional) says so; 0 when neither could
+    /// be read.
     #[must_use]
     pub fn ram(&self) -> u64 {
-        self.status.as_ref().map_or(0, |status| status.rss)
+        match self.proportional_memory() {
+            Some(detail) => detail.pss,
+            None => self.status.as_ref().map_or(0, |status| status.rss),
+        }
     }
 
-    /// Its swapped-out memory (`VmSwap` in `status`), counted in full as
-    /// [`ram`](Self::ram) is; 0 when `status` could not be read.
+    /// Its swapped-out memory in bytes, as [`ram`](Self::ram) is:
+    /// `SwapPss` once `smaps_rollup` has been read, `VmSwap` from `status`
+    /// until then.
     #[must_use]
     pub fn swap(&self) -> u64 {
-        self.status.as_ref().map_or(0, |status| status.swap)
+        match self.proportional_memory() {
+            Some(detail) => detail.swap_pss,
+            None => self.status.as_ref().map_or(0, |status| status.swap),
+        }
+    }
+
+    /// Whether [`ram`](Self::ram) and [`swap`](Self::swap) are the
+    /// proportional figures, rather than the resident ones standing in
+    /// until those are read.
+    #[must_use]
+    pub fn proportional(&self) -> bool {
+        self.proportional_memory().is_some()
+    }
+
+    fn proportional_memory(&self) -> Option<&MemoryDetail> {
+        self.memory
+            .as_ref()
+            .and_then(|(_, detail)| detail.as_ref().ok())
     }
 
     /// The CPU it used and waited for, from the last samples.

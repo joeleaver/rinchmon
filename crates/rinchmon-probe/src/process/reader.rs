@@ -22,16 +22,55 @@ const SPARE_PROCESSES: usize = 256;
 /// every time.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Reads<'a> {
-    /// Read each thread's waiting for a CPU (and for I/O, with delay
-    /// accounting on), for [`ProcessLoad::waiting`](super::ProcessLoad).
-    pub waiting: bool,
-    /// Read every process's proportional memory (`smaps_rollup`).
-    pub memory: bool,
+    /// Read the waiting for a CPU (and for I/O, with delay accounting on)
+    /// of each thread of these processes, by pid, for
+    /// [`ProcessLoad::waiting`](super::ProcessLoad): the rows the user is
+    /// looking at. Every thread's file is read, so this costs about as
+    /// much as `stat` and `status` of every process when it covers them
+    /// all; an app's waiting is its cgroup's
+    /// [`cpu_pressure`](crate::apps::CgroupStats::cpu_pressure) instead.
+    pub waiting_of: &'a [u32],
+    /// Read the proportional memory (`smaps_rollup`) of this part of the
+    /// processes: [`Part::ALL`] for every one, or a part of them on each
+    /// sample, so the cost of reading them all is spread over several.
+    pub memory: Option<Part>,
     /// Read the proportional memory of these processes, by pid, even when
     /// [`memory`](Self::memory) is off: the rows the user has expanded.
     pub memory_of: &'a [u32],
     /// Read every process's working folder and cgroup again.
     pub refresh: bool,
+}
+
+/// One of `of` equal parts of the processes, by pid: the processes whose
+/// pid leaves `index` when divided by `of`. Taking `index` 0, 1, … `of` − 1
+/// on successive samples covers every process once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Part {
+    /// Which part, below [`of`](Self::of).
+    pub index: u32,
+    /// How many parts (at least one).
+    pub of: u32,
+}
+
+impl Part {
+    /// Every process.
+    pub const ALL: Self = Self { index: 0, of: 1 };
+
+    /// The part `sample` (counting up from any number) reads, of `of`.
+    #[must_use]
+    pub fn of_sample(sample: u64, of: u32) -> Self {
+        let of = of.max(1);
+        Self {
+            index: u32::try_from(sample % u64::from(of)).unwrap_or(0),
+            of,
+        }
+    }
+
+    /// Whether process `pid` is in it.
+    #[must_use]
+    pub fn holds(self, pid: u32) -> bool {
+        pid % self.of.max(1) == self.index
+    }
 }
 
 /// A process that has ended since the sample before: its pid and start
@@ -123,7 +162,7 @@ impl ProcessReader {
                 source,
             })?;
         self.pids.sort_unstable();
-        if reads.waiting {
+        if !reads.waiting_of.is_empty() {
             self.files.read_delay_accounting();
         }
         let mut old = self.processes.drain(..).peekable();
@@ -242,10 +281,10 @@ impl Files {
             self.read_cgroup(process);
             self.read_cwd(process, source);
         }
-        if reads.memory || reads.memory_of.contains(&pid) {
+        if reads.memory.is_some_and(|part| part.holds(pid)) || reads.memory_of.contains(&pid) {
             self.read_memory(process, at);
         }
-        if reads.waiting {
+        if reads.waiting_of.contains(&pid) {
             match self.read_waits(process) {
                 Ok(waits) => process.load.advance_waits(
                     &mut process.counters,
@@ -427,3 +466,7 @@ mod tests;
 #[cfg(test)]
 #[path = "cwd_tests.rs"]
 mod cwd_tests;
+
+#[cfg(test)]
+#[path = "memory_tests.rs"]
+mod memory_tests;

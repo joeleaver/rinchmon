@@ -229,9 +229,7 @@ impl AppTracker {
             let totals = &app.totals;
             app.history.ram.push(totals.ram);
             app.history.swap.push(totals.swap);
-            app.history
-                .load
-                .push(totals.using + totals.waiting.unwrap_or(0.0));
+            app.history.using.push(totals.using);
         }
     }
 

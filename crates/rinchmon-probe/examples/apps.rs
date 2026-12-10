@@ -8,7 +8,7 @@
 use std::time::{Duration, Instant};
 
 use rinchmon_probe::apps::{AppKind, AppTracker, Label, Node, Totals, label};
-use rinchmon_probe::process::{Process, ProcessReader, Reads};
+use rinchmon_probe::process::{Part, Process, ProcessReader, Reads};
 use rinchmon_probe::{ProbeError, Source};
 
 /// How many rows of each app's tree to print, without `--all`.
@@ -21,8 +21,14 @@ fn main() -> Result<(), ProbeError> {
     let source = Source::live();
     let mut reader = ProcessReader::new(&source);
     let mut tracker = AppTracker::new(&source, 600);
+    let every: Vec<u32> = reader
+        .sample(Instant::now(), &Reads::default())?
+        .iter()
+        .map(Process::pid)
+        .collect();
     let reads = Reads {
-        waiting: true,
+        waiting_of: &every,
+        memory: Some(Part::ALL),
         ..Reads::default()
     };
     // Two samples, a second apart, so CPU and waiting are rates.
@@ -113,9 +119,10 @@ fn totals(totals: &Totals) -> String {
     )]
     let ram = totals.ram as f64 / 1_048_576.0;
     format!(
-        "{} proc, {} thr, {:.1} MiB, cpu {:.2}, waiting {}",
+        "{} proc, {} thr, {}{:.1} MiB, cpu {:.2}, waiting {}",
         totals.processes,
         totals.threads,
+        if totals.resident_only > 0 { "~" } else { "" },
         ram,
         totals.using,
         totals

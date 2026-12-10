@@ -51,6 +51,20 @@ fn an_interpreter_is_named_by_its_script() {
         ("http.server", None)
     );
     assert_eq!(named(&["/usr/bin/python3", "-i"]), ("python3", None));
+    assert_eq!(
+        named(&["python3", "-X", "dev", "-W", "error", "/srv/app.py"]),
+        ("app.py", None),
+        "an option's value is not the script"
+    );
+    assert_eq!(
+        named(&["node", "-r", "dotenv/config", "server.js"]),
+        ("server.js", None)
+    );
+    assert_eq!(
+        named(&["bash", "-e", "build.sh"]),
+        ("build.sh", None),
+        "a shell's -e is a flag"
+    );
     assert_eq!(named(&["/bin/bash"]), ("bash", None));
 }
 
@@ -77,6 +91,14 @@ fn a_shell_command_is_named_by_its_program_unless_it_starts_with_a_builtin() {
         "python3",
         "a Python `-c` is not a shell command"
     );
+    for code in [
+        ["node", "-e", "console.log(1)"],
+        ["node", "--print", "process.pid"],
+        ["perl", "-e", "print 1"],
+        ["ruby", "-e", "puts 1"],
+    ] {
+        assert_eq!(named(&code).0, code[0], "{code:?}: code is not a script");
+    }
 }
 
 #[test]

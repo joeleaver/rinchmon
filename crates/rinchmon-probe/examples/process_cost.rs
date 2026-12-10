@@ -9,15 +9,15 @@
 use std::time::{Duration, Instant};
 
 use rinchmon_probe::apps::AppTracker;
-use rinchmon_probe::process::{ProcessReader, Reads};
+use rinchmon_probe::process::{Part, ProcessReader, Reads};
 use rinchmon_probe::{ProbeError, Source};
 
 /// How many rows a person might have expanded, for the plan at 1 Hz.
 const EXPANDED: usize = 5;
 
-/// One sample in this many reads the expanded rows' `smaps_rollup`, in the
-/// plan at 1 Hz.
-const MEMORY_EVERY: u32 = 5;
+/// Every process's `smaps_rollup` is read once in this many samples, a
+/// part of them on each, in the plan at 1 Hz.
+const MEMORY_PARTS: u32 = 5;
 
 /// One sample in this many reads every working folder and cgroup again,
 /// in the plan at 1 Hz.
@@ -44,6 +44,10 @@ fn main() -> Result<(), ProbeError> {
         .collect();
     biggest.sort_unstable_by(|a, b| b.cmp(a));
     let expanded: Vec<u32> = biggest.iter().take(EXPANDED).map(|&(_, pid)| pid).collect();
+    let every: Vec<u32> = processes
+        .iter()
+        .map(rinchmon_probe::process::Process::pid)
+        .collect();
     println!(
         "{} processes ({kernel} kernel threads), {threads} threads, {samples} samples a plan\n",
         processes.len()
@@ -61,22 +65,22 @@ fn main() -> Result<(), ProbeError> {
         (
             "+ every thread's schedstat",
             Reads {
-                waiting: true,
+                waiting_of: &every,
                 ..Reads::default()
             },
         ),
         (
             "+ every smaps_rollup",
             Reads {
-                memory: true,
+                memory: Some(Part::ALL),
                 ..Reads::default()
             },
         ),
         (
             "everything, every process",
             Reads {
-                waiting: true,
-                memory: true,
+                waiting_of: &every,
+                memory: Some(Part::ALL),
                 refresh: true,
                 memory_of: &[],
             },
@@ -88,18 +92,14 @@ fn main() -> Result<(), ProbeError> {
     }
     let (mean, worst) = time(samples, |sample| {
         let reads = Reads {
-            waiting: true,
-            memory: false,
-            memory_of: if sample % MEMORY_EVERY == 0 {
-                &expanded
-            } else {
-                &[]
-            },
+            waiting_of: &expanded,
+            memory: Some(Part::of_sample(u64::from(sample), MEMORY_PARTS)),
+            memory_of: &[],
             refresh: sample % REFRESH_EVERY == 0,
         };
         reader.sample(Instant::now(), &reads).map(drop)
     })?;
-    report("at 1 Hz: waits, 5 rows' PSS/5 s", mean, worst);
+    report("at 1 Hz: 5 rows' waits, PSS/5 s", mean, worst);
 
     let mut apps = AppTracker::new(&source, 600);
     let mut grouping = Duration::ZERO;

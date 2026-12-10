@@ -86,6 +86,11 @@ fn last_component(path: &str) -> Option<&str> {
 /// that starts with that root's, which is taken off. A folder that has
 /// been deleted (the kernel adds ` (deleted)` to the link) is in no
 /// repository.
+///
+/// A repository at the process's home folder or above it (`HOME` in the
+/// environment it started with, `/proc/<pid>/environ`), or at `/`, is
+/// none: a home folder kept in git would otherwise make everything under
+/// it a project.
 pub(super) fn find_repo(source: &Source, pid: u32, cwd: &[u8]) -> Option<(String, Option<String>)> {
     if cwd.ends_with(b" (deleted)") {
         return None;
@@ -102,20 +107,37 @@ pub(super) fn find_repo(source: &Source, pid: u32, cwd: &[u8]) -> Option<(String
     for (dir, name) in Path::new(OsStr::from_bytes(inside)).ancestors().zip(named) {
         let relative = dir.strip_prefix("/").unwrap_or(dir);
         let git = root.join(relative).join(".git");
-        match std::fs::symlink_metadata(&git) {
-            Ok(meta) if meta.is_dir() => return Some((name.to_string_lossy().into_owned(), None)),
-            Ok(meta) if meta.is_file() => {
-                let text = std::fs::read_to_string(&git).ok()?;
-                return Some((name.to_string_lossy().into_owned(), Some(text)));
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
+        let git_file = match std::fs::symlink_metadata(&git) {
+            Ok(meta) if meta.is_dir() => None,
+            Ok(meta) if meta.is_file() => Some(std::fs::read_to_string(&git).ok()?),
+            Ok(_) => continue,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
             // A folder that cannot be searched hides whether it is a
             // repository: no project, rather than a wrong one above it.
             Err(_) => return None,
+        };
+        if at_or_above_home(name, home(source, pid).as_deref()) {
+            return None;
         }
+        return Some((name.to_string_lossy().into_owned(), git_file));
     }
     None
+}
+
+/// Whether a repository at `root` holds the home folder `home`, or is the
+/// root of the file system.
+fn at_or_above_home(root: &Path, home: Option<&Path>) -> bool {
+    root == Path::new("/") || home.is_some_and(|home| home.starts_with(root))
+}
+
+/// The home folder process `pid` started with: `HOME` in its environment.
+fn home(source: &Source, pid: u32) -> Option<std::path::PathBuf> {
+    let environ = std::fs::read(source.proc_path(format!("{pid}/environ"))).ok()?;
+    environ
+        .split(|&byte| byte == 0)
+        .find_map(|entry| entry.strip_prefix(b"HOME="))
+        .filter(|home| home.starts_with(b"/"))
+        .map(|home| Path::new(OsStr::from_bytes(home)).to_path_buf())
 }
 
 #[cfg(test)]

@@ -14,7 +14,7 @@ pub struct ProcessLoad {
     pub using: Option<f32>,
     /// Runnable but waiting for a CPU (the run-queue delay), over the
     /// interval between the last two reads of its threads
-    /// ([`Reads::waiting`](super::Reads::waiting)). `None` until two reads.
+    /// ([`Reads::waiting_of`](super::Reads::waiting_of)). `None` until two reads.
     /// A thread that ends between the reads takes its waiting with it, so
     /// that interval reads low.
     pub waiting: Option<f32>,

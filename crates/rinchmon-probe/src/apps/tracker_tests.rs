@@ -140,6 +140,14 @@ fn a_units_cgroup_is_read() {
     assert!(stats.memory_stat.is_ok());
     assert!(stats.memory_pressure.is_ok());
     assert_eq!(
+        stats
+            .cpu_pressure
+            .as_ref()
+            .map(|pressure| pressure.some.total),
+        Ok(Duration::from_micros(88_578_136)),
+        "the app's waiting for a CPU"
+    );
+    assert_eq!(
         stats.cpu.as_ref().map(|cpu| cpu.usage_usec),
         Ok(11_533_674_100)
     );

@@ -110,6 +110,9 @@ pub struct CgroupStats {
     /// How much its processes stalled waiting for memory
     /// (`memory.pressure`).
     pub memory_pressure: Result<ResourcePressure, Unavailable>,
+    /// How much its processes stalled waiting for a CPU (`cpu.pressure`):
+    /// the app's waiting, without reading each of its threads.
+    pub cpu_pressure: Result<ResourcePressure, Unavailable>,
     /// The CPU its processes used (`cpu.stat`).
     pub cpu: Result<CgroupCpu, Unavailable>,
     /// [`cpu`](Self::cpu) over the interval since the sample before, as
@@ -126,6 +129,7 @@ impl Default for CgroupStats {
             swap: Err(missing),
             memory_stat: Err(missing),
             memory_pressure: Err(missing),
+            cpu_pressure: Err(missing),
             cpu: Err(missing),
             cpu_using: None,
         }
@@ -169,6 +173,12 @@ fn unescape_mount(text: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// Parses a cgroup's `<resource>.pressure`, as the system-wide files are.
+fn pressure(text: &str) -> Result<ResourcePressure, ParseError> {
+    let mut pressure = ResourcePressure::default();
+    parse_pressure(text, &mut pressure).map(|()| pressure)
 }
 
 /// Reads the files of cgroups into one kept buffer.
@@ -218,10 +228,8 @@ impl CgroupFiles {
         stats.memory = self.value(cgroup, "memory.current");
         stats.swap = self.value(cgroup, "memory.swap.current");
         stats.memory_stat = self.parsed(cgroup, "memory.stat", parse_memory_stat);
-        stats.memory_pressure = self.parsed(cgroup, "memory.pressure", |text| {
-            let mut pressure = ResourcePressure::default();
-            parse_pressure(text, &mut pressure).map(|()| pressure)
-        });
+        stats.memory_pressure = self.parsed(cgroup, "memory.pressure", pressure);
+        stats.cpu_pressure = self.parsed(cgroup, "cpu.pressure", pressure);
         stats.cpu = self.parsed(cgroup, "cpu.stat", parse_cpu_stat);
         stats.cpu_using = None;
         match stats.cpu {

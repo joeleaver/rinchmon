@@ -16,15 +16,22 @@ pub struct Totals {
     /// [`ProcessLoad::using`](crate::process::ProcessLoad::using); a
     /// process not yet measured counts nothing.
     pub using: f32,
-    /// Threads' worth waiting for a CPU: `None` when no process's waiting
-    /// is known.
+    /// Threads' worth waiting for a CPU: `None` unless every process's
+    /// waiting is known ([`Reads::waiting_of`](crate::process::Reads)),
+    /// so a sum never leaves part out.
     pub waiting: Option<f32>,
-    /// Threads' worth blocked on I/O: `None` when no process's is known.
+    /// Threads' worth blocked on I/O, known as [`waiting`](Self::waiting)
+    /// is.
     pub io: Option<f32>,
-    /// Resident memory in bytes, as [`Process::ram`].
+    /// Memory in bytes, as [`Process::ram`]: proportional (PSS), except
+    /// for the [`resident_only`](Self::resident_only) processes.
     pub ram: u64,
     /// Swapped-out memory in bytes, as [`Process::swap`].
     pub swap: u64,
+    /// How many processes' [`ram`](Self::ram) and [`swap`](Self::swap) are
+    /// their resident figures (RSS), because their proportional ones have
+    /// not been read: shared pages are counted in full in each of them.
+    pub resident_only: u32,
 }
 
 impl Totals {
@@ -40,23 +47,32 @@ impl Totals {
             io: load.io,
             ram: process.ram(),
             swap: process.swap(),
+            resident_only: u32::from(!process.proportional()),
         }
     }
 
     /// Adds `other` to these.
     pub fn add(&mut self, other: &Totals) {
-        fn add_known(sum: &mut Option<f32>, other: Option<f32>) {
-            if let Some(other) = other {
-                *sum = Some(sum.unwrap_or(0.0) + other);
-            }
+        // Known only when known for both, and an empty sum is known.
+        fn add_known(sum: &mut Option<f32>, other: Option<f32>, empty: bool) {
+            *sum = match (*sum, other) {
+                (_, Some(other)) if empty => Some(other),
+                (Some(sum), Some(other)) => Some(sum + other),
+                _ => None,
+            };
         }
-        self.processes += other.processes;
+        if other.processes == 0 {
+            return;
+        }
+        let empty = self.processes == 0;
         self.threads += other.threads;
         self.using += other.using;
-        add_known(&mut self.waiting, other.waiting);
-        add_known(&mut self.io, other.io);
+        add_known(&mut self.waiting, other.waiting, empty);
+        add_known(&mut self.io, other.io, empty);
+        self.processes += other.processes;
         self.ram += other.ram;
         self.swap += other.swap;
+        self.resident_only += other.resident_only;
     }
 }
 
@@ -205,13 +221,7 @@ mod tests {
 
     #[test]
     fn totals_add_what_is_known() {
-        let mut sum = Totals {
-            processes: 1,
-            using: 0.5,
-            ram: 10,
-            ..Totals::default()
-        };
-        sum.add(&Totals {
+        let measured = Totals {
             processes: 2,
             threads: 3,
             using: 0.25,
@@ -219,18 +229,28 @@ mod tests {
             io: None,
             ram: 5,
             swap: 7,
+            resident_only: 1,
+        };
+        let mut sum = Totals::default();
+        sum.add(&measured);
+        assert_eq!(sum, measured, "an empty sum takes what is added");
+        sum.add(&Totals::default());
+        assert_eq!(sum, measured, "adding nothing changes nothing");
+        sum.add(&measured);
+        assert_eq!(sum.waiting, Some(0.25));
+        assert_eq!((sum.processes, sum.ram, sum.resident_only), (4, 10, 2));
+
+        // One process whose waiting was not read: the sum would leave it
+        // out, so it is not known.
+        sum.add(&Totals {
+            processes: 1,
+            using: 0.5,
+            ram: 10,
+            ..Totals::default()
         });
-        assert_eq!(
-            sum,
-            Totals {
-                processes: 3,
-                threads: 3,
-                using: 0.75,
-                waiting: Some(0.125),
-                io: None,
-                ram: 15,
-                swap: 7,
-            }
-        );
+        assert_eq!(sum.waiting, None);
+        assert_eq!(sum.using, 1.0);
+        sum.add(&measured);
+        assert_eq!(sum.waiting, None, "stays unknown");
     }
 }
