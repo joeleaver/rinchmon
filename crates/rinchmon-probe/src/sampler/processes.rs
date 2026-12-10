@@ -6,7 +6,9 @@ use std::time::Instant;
 
 use crate::apps::{App, AppTracker, Node};
 use crate::error::Unavailable;
-use crate::process::{Ended, MemoryPlan, Process, ProcessReader, Reads, Staleness, stale_memory};
+use crate::process::{
+    Ended, MemoryPlan, Part, Process, ProcessReader, Reads, Staleness, stale_memory,
+};
 use crate::source::Source;
 
 /// How a sampler reads processes. What it reads of every process on every
@@ -24,17 +26,30 @@ pub struct ProcessPlan {
     pub memory: MemoryPlan,
     /// The samples an app's history holds.
     pub history: usize,
+    /// How many threads' waits ([`Demand::waiting_of`]) are read on a
+    /// sample, about: when the processes asked for have more threads, each
+    /// is read on one sample of several, its waiting then spanning them.
+    /// Each thread is a file, so this bounds the cost of what is on screen
+    /// however many threads its apps have.
+    pub waits_per_sample: u32,
+    /// The most samples a process asked for goes between reads of its
+    /// waits, however many threads are asked for: past this the cost grows
+    /// rather than the figures age.
+    pub waits_every_most: u32,
 }
 
 impl Default for ProcessPlan {
     /// At one sample a second: each process refreshed every 10 s, each
-    /// app's cgroup every 5 s, ten minutes of history.
+    /// app's cgroup every 5 s, ten minutes of history, and the waits of
+    /// about 500 threads a sample, each read at least every 10 s.
     fn default() -> Self {
         Self {
             refresh_every: 10,
             cgroups_every: 5,
             memory: MemoryPlan::default(),
             history: 600,
+            waits_per_sample: 500,
+            waits_every_most: 10,
         }
     }
 }
@@ -105,6 +120,24 @@ pub struct Processes<'a> {
     pub delay_accounting: bool,
 }
 
+/// The part of `asked` (in order of pid) whose waits sample `count`
+/// reads: all of them when their threads, as `processes` (in order of pid)
+/// last counted them, are within `plan`'s budget, else one of as many
+/// parts as it takes, up to its most.
+fn waits_part(processes: &[Process], asked: &[u32], plan: &ProcessPlan, count: u64) -> Part {
+    let threads: u64 = asked
+        .iter()
+        .filter_map(|&pid| {
+            let at = processes.binary_search_by_key(&pid, Process::pid).ok()?;
+            Some(u64::from(processes[at].stat().threads))
+        })
+        .sum();
+    let parts = threads
+        .div_ceil(u64::from(plan.waits_per_sample.max(1)))
+        .clamp(1, u64::from(plan.waits_every_most.max(1)));
+    Part::of_sample(count, u32::try_from(parts).unwrap_or(1))
+}
+
 /// Reads processes by a [`ProcessPlan`], and groups them into apps.
 #[derive(Debug)]
 pub(super) struct ProcessCollector {
@@ -118,7 +151,9 @@ pub(super) struct ProcessCollector {
     /// those asked for.
     memory_of: Vec<u32>,
     stale: Vec<u32>,
-    scratch: Vec<(Staleness, u32)>,
+    scratch: Vec<(Staleness, u32, u64)>,
+    /// The resident memory the next samples may read through.
+    memory_credit: u64,
     /// Samples taken.
     count: u64,
 }
@@ -134,6 +169,7 @@ impl ProcessCollector {
             memory_of: Vec::new(),
             stale: Vec::new(),
             scratch: Vec::new(),
+            memory_credit: 0,
             count: 0,
         }
     }
@@ -146,6 +182,7 @@ impl ProcessCollector {
             self.reader.processes(),
             at,
             &self.plan.memory,
+            &mut self.memory_credit,
             &mut self.scratch,
             &mut self.stale,
         );
@@ -154,12 +191,19 @@ impl ProcessCollector {
         // The reader searches both lists by halves.
         self.memory_of.sort_unstable();
         self.asked.waiting_of.sort_unstable();
+        let waiting = waits_part(
+            self.reader.processes(),
+            &self.asked.waiting_of,
+            &self.plan,
+            self.count,
+        );
         let every = |samples: u32| self.count.is_multiple_of(u64::from(samples.max(1)));
         let refresh = every(self.plan.refresh_every);
         let read_cgroups = every(self.plan.cgroups_every);
         self.count += 1;
         let reads = Reads {
             waiting_of: &self.asked.waiting_of,
+            waiting,
             memory: None,
             memory_of: &self.memory_of,
             refresh,
@@ -176,5 +220,55 @@ impl ProcessCollector {
             ended: self.reader.ended(),
             delay_accounting: self.reader.delay_accounting(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::{ProcessPlan, waits_part};
+    use crate::process::{Part, ProcessReader, Reads};
+    use crate::test_support::desktop;
+
+    #[test]
+    fn waits_are_read_a_part_a_sample_when_their_threads_pass_the_budget() {
+        let mut reader = ProcessReader::new(&desktop());
+        let processes = reader
+            .sample(Instant::now(), &Reads::default())
+            .expect("lists");
+        let threads = |pid: u32| {
+            processes
+                .iter()
+                .find(|process| process.pid() == pid)
+                .map_or(0, |process| process.stat().threads)
+        };
+        // The Claude app's first process and a single-threaded one.
+        let asked = [2_537_082, 1_507_891];
+        let total = threads(1_507_891) + threads(2_537_082);
+        assert!(total > 2, "the fixture has a many-threaded process");
+        let plan = |per_sample, most| ProcessPlan {
+            waits_per_sample: per_sample,
+            waits_every_most: most,
+            ..ProcessPlan::default()
+        };
+        assert_eq!(
+            waits_part(processes, &asked, &plan(total, 10), 7),
+            Part::ALL
+        );
+        assert_eq!(
+            waits_part(processes, &asked, &plan(1, 10), 7),
+            Part::of_sample(7, total.min(10)),
+            "a part each, up to the most"
+        );
+        assert_eq!(
+            waits_part(processes, &asked, &plan(total - 1, 10), 3),
+            Part::of_sample(3, 2)
+        );
+        assert_eq!(
+            waits_part(processes, &[], &plan(1, 10), 3),
+            Part::ALL,
+            "nothing asked"
+        );
     }
 }

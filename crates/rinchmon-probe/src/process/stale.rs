@@ -19,6 +19,11 @@ use super::Process;
 pub struct MemoryPlan {
     /// The most processes read in one sample.
     pub per_sample: usize,
+    /// The resident memory read through in one sample, about: what a read
+    /// costs grows with the memory it walks. What a sample leaves unspent
+    /// carries over, so a process bigger than this is read once enough
+    /// has gathered, in its turn, and the others wait behind it.
+    pub bytes_per_sample: u64,
     /// Resident memory moving by this many bytes since the last read makes
     /// it out of date…
     pub moved_bytes: u64,
@@ -31,11 +36,12 @@ pub struct MemoryPlan {
 }
 
 impl Default for MemoryPlan {
-    /// Eight a sample; out of date after moving 4 MiB or 5 %, or after five
-    /// minutes.
+    /// Up to eight a sample, about 128 MiB of them; out of date after
+    /// moving 4 MiB or 5 %, or after five minutes.
     fn default() -> Self {
         Self {
             per_sample: 8,
+            bytes_per_sample: 128 << 20,
             moved_bytes: 4 << 20,
             moved_percent: 5,
             max_age: Duration::from_secs(300),
@@ -61,28 +67,42 @@ enum Kind {
 
 /// Puts in `out` the pids of up to `plan.per_sample` processes of
 /// `processes` whose proportional memory is out of date at `at`, the most
-/// out of date first. `scratch` is kept between calls so that a steady
-/// sample allocates nothing. Kernel threads have no memory and are left
-/// out.
+/// out of date first, as far as `credit` covers their resident memory.
+/// `credit` gains `plan.bytes_per_sample` on each call and keeps what is
+/// not spent, up to what the most out of date process needs. `scratch` is
+/// kept between calls so that a steady sample allocates nothing. Kernel
+/// threads have no memory and are left out.
 pub fn stale_memory(
     processes: &[Process],
     at: Instant,
     plan: &MemoryPlan,
-    scratch: &mut Vec<(Staleness, u32)>,
+    credit: &mut u64,
+    scratch: &mut Vec<(Staleness, u32, u64)>,
     out: &mut Vec<u32>,
 ) {
     scratch.clear();
     scratch.extend(processes.iter().filter_map(|process| {
-        staleness_of(process, at, plan).map(|staleness| (staleness, process.pid()))
+        staleness_of(process, at, plan)
+            .map(|staleness| (staleness, process.pid(), process.resident()))
     }));
-    let most_first = |&(staleness, _): &(Staleness, u32)| std::cmp::Reverse(staleness);
+    let most_first = |&(staleness, ..): &(Staleness, u32, u64)| std::cmp::Reverse(staleness);
     if scratch.len() > plan.per_sample {
         scratch.select_nth_unstable_by_key(plan.per_sample, most_first);
         scratch.truncate(plan.per_sample);
     }
     scratch.sort_unstable_by_key(most_first);
+    let needed = scratch.first().map_or(0, |&(.., resident)| resident);
+    *credit = credit
+        .saturating_add(plan.bytes_per_sample)
+        .min(plan.bytes_per_sample.max(needed));
     out.clear();
-    out.extend(scratch.iter().map(|&(_, pid)| pid));
+    for &(_, pid, resident) in scratch.iter() {
+        if resident > *credit {
+            break;
+        }
+        *credit -= resident;
+        out.push(pid);
+    }
 }
 
 /// How out of date `process`'s proportional memory is at `at`; `None` when

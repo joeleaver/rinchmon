@@ -184,6 +184,7 @@ fn processes_and_apps_on_the_fixture() -> impl FnMut() {
     move || {
         let reads = Reads {
             waiting_of: &[1_507_891, 2_537_082, 2_537_086],
+            waiting: Part::ALL,
             memory: Some(Part::ALL),
             memory_of: &[2_537_086],
             refresh: true,

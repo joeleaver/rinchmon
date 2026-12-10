@@ -34,6 +34,12 @@ pub struct Reads<'a> {
     /// two samples running. In increasing order, as it is searched by
     /// halves; a pid out of order may be missed.
     pub waiting_of: &'a [u32],
+    /// Which of [`waiting_of`](Self::waiting_of) are read on this sample:
+    /// the others keep their figure, and the counters it was taken from,
+    /// until their part's turn, so reading them a part a sample spreads the
+    /// cost and their figures span the samples between. A process asked
+    /// for with no counters yet is read on any sample.
+    pub waiting: Part,
     /// Read the proportional memory (`smaps_rollup`) of this part of the
     /// processes: [`Part::ALL`] for every one, or a part of them on each
     /// sample, so the cost of reading them all is spread over several.
@@ -56,6 +62,13 @@ pub struct Part {
     pub index: u32,
     /// How many parts (at least one).
     pub of: u32,
+}
+
+impl Default for Part {
+    /// Every process.
+    fn default() -> Self {
+        Self::ALL
+    }
 }
 
 impl Part {
@@ -310,14 +323,16 @@ impl Files {
             self.read_memory(process, at);
         }
         if reads.waiting_of.binary_search(&pid).is_ok() {
-            match self.read_waits(process) {
-                Ok(waits) => process.load.advance_waits(
-                    &mut process.counters,
-                    waits,
-                    at,
-                    self.ticks_per_second,
-                ),
-                Err(_) => process.load.forget_waits(&mut process.counters),
+            if reads.waiting.holds(pid) || process.counters.waits.is_none() {
+                match self.read_waits(process) {
+                    Ok(waits) => process.load.advance_waits(
+                        &mut process.counters,
+                        waits,
+                        at,
+                        self.ticks_per_second,
+                    ),
+                    Err(_) => process.load.forget_waits(&mut process.counters),
+                }
             }
         } else {
             // Not asked for: an old figure would stand as a current one, and
@@ -491,6 +506,10 @@ impl Files {
 #[cfg(test)]
 #[path = "reader_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "reader_waits_tests.rs"]
+mod waits_tests;
 
 #[cfg(test)]
 #[path = "cwd_tests.rs"]

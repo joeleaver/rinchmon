@@ -56,20 +56,28 @@ pub(super) fn bar_scale(table: &AppTable, kind: TreeKind) -> f64 {
         .fold(0.0, f64::max)
 }
 
-/// A line of `tree`.
+/// A line of `tree`. The list draws a line once for its key; what else
+/// it is (its depth, the count of a counting line) follows `tree`'s lines.
 pub(super) fn line(tree: Tree, line: Line, scope: &mut RenderScope) -> NodeHandle {
     let __scope = scope;
-    if let Some(more) = line.more {
+    let key = line.key();
+    let lines = tree.lines;
+    let current = Memo::new(move || {
+        lines
+            .with(|lines| lines.iter().find(|shown| shown.key() == key).copied())
+            .unwrap_or(line)
+    });
+    if line.more.is_some() {
         let parent = line.id;
         return rsx! {
             div {
                 class: "rinchmon-apptree-row",
-                "data-depth": {line.depth.to_string()},
+                "data-depth": {move || Depth(current.get().depth)},
                 "data-more": "",
                 onclick: move || tree.shown.update(|shown| shown.show_all(parent)),
                 div { class: "rinchmon-apptree-name",
                     span { class: "rinchmon-chevron" }
-                    span { class: "rinchmon-apptree-label", {format!("{more} more")} }
+                    span { class: "rinchmon-apptree-label", {move || More(current.get().more.unwrap_or(0))} }
                 }
             }
         };
@@ -107,7 +115,7 @@ pub(super) fn line(tree: Tree, line: Line, scope: &mut RenderScope) -> NodeHandl
     rsx! {
         div {
             class: "rinchmon-apptree-row",
-            "data-depth": {line.depth.to_string()},
+            "data-depth": {move || Depth(current.get().depth)},
             "data-ended": {move || if get().is_some_and(|row| row.ended) { "true" } else { "false" }},
             "data-active": {move || if carded.get() { "true" } else { "false" }},
             div {
@@ -305,5 +313,23 @@ impl TreeKind {
             (Self::Memory, 1) => Colour::Swap,
             (Self::Memory, _) => Colour::MemCache,
         }
+    }
+}
+
+/// A line's depth, as its `data-depth`.
+struct Depth(u8);
+
+impl fmt::Display for Depth {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// A counting line's text.
+struct More(u32);
+
+impl fmt::Display for More {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} more", self.0)
     }
 }

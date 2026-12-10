@@ -116,6 +116,8 @@ pub(super) struct Tree {
     shown: Signal<Shown>,
     /// The row whose name card is open.
     card: Signal<Option<RowId>>,
+    /// The lines it shows, in order.
+    lines: Signal<Vec<Line>>,
 }
 
 /// What a tree keeps between samples, outside the reactive graph.
@@ -160,6 +162,7 @@ pub(super) fn tree(data: Data, kind: TreeKind) -> NodeHandle {
     let detail = Memo::new(move || choices.settings.with(|settings| kind.detail(settings)));
     let simple = Memo::new(move || detail.get() == Detail::Simple);
     let latest = data.latest;
+    let lines: Signal<Vec<Line>> = Signal::new(Vec::new());
     let tree = Tree {
         data,
         kind,
@@ -168,10 +171,10 @@ pub(super) fn tree(data: Data, kind: TreeKind) -> NodeHandle {
         io: Memo::new(move || latest.with(|frame| frame.apps.io_measured())),
         shown: Signal::new(Shown::default()),
         card: Signal::new(None),
+        lines,
     };
     // Held still while the pointer is over it.
     let held = Signal::new(false);
-    let lines: Signal<Vec<Line>> = Signal::new(Vec::new());
     let read = Memo::new(move || latest.with(|frame| frame.apps.is_read()));
     let state = Rc::new(RefCell::new(State::default()));
     let list = virtual_list(
@@ -304,7 +307,7 @@ fn follow(
             list.set_scroll_top(line_top(moved) + offset);
         }
     }
-    lines.set(next.clone());
+    lines.update(|lines| lines.clone_from(next));
 }
 
 /// The line at scroll position `top`, and how far into it `top` is.

@@ -21,6 +21,8 @@ pub struct Order {
     next: u32,
     /// When the rows were last re-sorted.
     sorted: Option<Instant>,
+    /// When the ranks of rows gone were last forgotten, while held.
+    pruned: Option<Instant>,
     /// Whether any app had a value at the last re-sort: until one has
     /// (the first samples, before rates are known), every sample re-sorts.
     measured: bool,
@@ -32,16 +34,29 @@ impl Order {
     /// Re-sorts `table`'s rows by `by` if a re-sort is due at `at` and
     /// `held` (the pointer is over the tree, or a menu of it is open) is
     /// false; whether it did. One is due every [`RESORT_EVERY`], and on
-    /// every sample until the apps have values to sort by.
+    /// every sample until the apps have values to sort by. While held, the
+    /// rows `table` no longer have are forgotten as often, every other row
+    /// keeping its place, so the ranks stay as many as the rows.
     pub fn resort_if_due(&mut self, table: &AppTable, by: SortBy, at: Instant, held: bool) -> bool {
         let due = !self.measured
             || self
                 .sorted
                 .is_none_or(|sorted| at.saturating_duration_since(sorted) >= RESORT_EVERY);
-        if due && !held {
-            self.resort(table, by, at);
+        if !due {
+            return false;
         }
-        due && !held
+        if held {
+            let prune = self
+                .pruned
+                .is_none_or(|pruned| at.saturating_duration_since(pruned) >= RESORT_EVERY);
+            if prune {
+                self.ranks.retain(|&id, _| table.find(id).is_some());
+                self.pruned = Some(at);
+            }
+            return false;
+        }
+        self.resort(table, by, at);
+        true
     }
 
     /// Ranks every row of `table` among its siblings by `by`, the largest
@@ -88,6 +103,12 @@ impl Order {
             .next
             .max(u32::try_from(self.scratch.len() - start).unwrap_or(u32::MAX));
         self.scratch.truncate(start);
+    }
+
+    /// How many rows have a rank.
+    #[cfg(test)]
+    pub(super) fn ranked(&self) -> usize {
+        self.ranks.len()
     }
 
     /// The rank of the row `id`: a new row is given one after every other.

@@ -61,12 +61,15 @@ pub(super) fn card(
     let latest = tree.data.latest;
     let now =
         Memo::new(move || latest.with(|frame| frame.apps.find(id).map(|(_, row)| RowNow::of(row))));
-    let opened = latest.with(|frame| {
-        let uptime = frame.host.uptime.as_ref().ok().copied();
-        frame
-            .apps
-            .find(id)
-            .map(|(_, row)| (row.card.clone(), uptime))
+    // Copied once: the card is not drawn again as samples come.
+    let opened = untracked(|| {
+        latest.with(|frame| {
+            let uptime = frame.host.uptime.as_ref().ok().copied();
+            frame
+                .apps
+                .find(id)
+                .map(|(_, row)| (row.card.clone(), uptime))
+        })
     });
     let Some((facts, uptime)) = opened else {
         return rsx! { div {} };

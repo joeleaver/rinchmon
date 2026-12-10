@@ -291,6 +291,7 @@ fn processes_are_read_only_when_asked_for() {
     let plan = ProcessPlan {
         memory: crate::process::MemoryPlan {
             per_sample: 2,
+            bytes_per_sample: u64::MAX,
             ..crate::process::MemoryPlan::default()
         },
         ..ProcessPlan::default()

@@ -81,6 +81,26 @@ fn rows_keep_their_places_between_resorts_and_new_ones_join_the_bottom() {
 }
 
 #[test]
+fn rows_that_come_and_go_while_held_are_forgotten() {
+    let mut table = table();
+    let mut order = Order::default();
+    let at = Instant::now();
+    assert!(order.resort_if_due(&table, SortBy::Threads, at, false));
+    let mut lines = Vec::new();
+    // Held still while a thousand short-lived apps come and go beside 1.
+    for (second, id) in (1..=1000).zip(100..) {
+        fill(&mut table, &[(1, 1.0), (id, 2.0)]);
+        let now = at + Duration::from_secs(second);
+        assert!(!order.resort_if_due(&table, SortBy::Threads, now, true));
+        order.lines(&table, &Shown::default(), false, &mut lines);
+        assert_eq!(ids(&lines), [(1, 0), (id, 0)], "app 1 keeps its place");
+    }
+    // The rows seen since the last forgetting, not every row ever seen.
+    let most = usize::try_from(RESORT_EVERY.as_secs()).unwrap_or(usize::MAX) + 2;
+    assert!(order.ranked() <= most, "{} ranks", order.ranked());
+}
+
+#[test]
 fn rows_resort_every_sample_until_they_have_values() {
     let mut table = table();
     fill(&mut table, &[(1, 0.0), (2, 0.0), (3, 0.0)]);
@@ -154,6 +174,11 @@ fn a_long_group_shows_its_first_rows_and_counts_the_rest() {
     order.lines(&table, &shown, false, &mut lines);
     assert_eq!(lines.len(), 1 + 25);
     assert!(lines.iter().all(|line| line.more.is_none()));
+    // Closed and opened again: the first ones again.
+    shown.toggle(1);
+    shown.toggle(1);
+    order.lines(&table, &shown, false, &mut lines);
+    assert_eq!(lines.len(), 1 + SHOWN + 1);
 }
 
 #[test]

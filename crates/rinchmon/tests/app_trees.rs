@@ -45,6 +45,32 @@ fn openrc_machine() -> std::io::Result<tempfile::TempDir> {
     Ok(machine)
 }
 
+/// Adds `count` processes to `machine` from `first` on, each a copy of the
+/// desktop's process 2537082: a child of the Claude app's first process,
+/// in its scope. Each appears at once, as a whole.
+fn add_claude_children(machine: &Path, first: u32, count: u32) -> std::io::Result<()> {
+    let template = Path::new(DESKTOP).join("proc/2537082");
+    let stat = std::fs::read_to_string(template.join("stat"))?;
+    for pid in first..first + count {
+        let building = machine.join(format!("proc/.{pid}"));
+        std::fs::create_dir(&building)?;
+        copy_tree(&template, &building)?;
+        std::fs::write(
+            building.join("stat"),
+            stat.replacen("2537082", &pid.to_string(), 1),
+        )?;
+        std::fs::rename(&building, machine.join(format!("proc/{pid}")))?;
+    }
+    Ok(())
+}
+
+/// The number on Load's "N more" line, if it shows one.
+fn more(app: &TestApp) -> Option<u32> {
+    texts(app, LOAD_LABELS)
+        .iter()
+        .find_map(|label| label.strip_suffix(" more")?.parse().ok())
+}
+
 /// `source`'s window, once Load's tree shows its apps with their rates.
 fn mounted(source: &Path) -> TestApp {
     let mut app = mount(&source.to_string_lossy());
@@ -157,5 +183,36 @@ fn a_name_card_opens_beside_its_row_never_on_it() {
     wait_for(&mut app, "the card to close", |app| {
         app.query_all("[data-area=load] .rinchmon-name-card")
             .is_empty()
+    });
+}
+
+#[test]
+fn a_long_group_counts_the_rest_as_processes_come() {
+    let machine = tempfile::tempdir().expect("a directory");
+    copy_tree(Path::new(DESKTOP), machine.path()).expect("the desktop");
+    add_claude_children(machine.path(), 3_000_000, 12).expect("twelve processes");
+    let mut app = mounted(machine.path());
+    advanced(&mut app);
+    let claude = row(&app, "Claude").expect("Claude's row");
+    let names = app.query_all("[data-area=load] .rinchmon-apptree-name");
+    app.click_on(&names[claude]);
+    // Its first process, the parent of the new ones, opens too.
+    wait_for(&mut app, "Claude's processes", |app| {
+        row(app, "claude-desktop").is_some()
+    });
+    let parent = row(&app, "claude-desktop").expect("its row");
+    let names = app.query_all("[data-area=load] .rinchmon-apptree-name");
+    app.click_on(&names[parent]);
+    // The line is past the tree's end: scroll to it.
+    app.wheel_on("[data-area=load] .rinchmon-apptree-body", 0.0, 2000.0);
+    wait_for(&mut app, "a line counting the rest", |app| {
+        more(app).is_some()
+    });
+    let before = more(&app).expect("a count");
+
+    // Three more start: the same line counts them.
+    add_claude_children(machine.path(), 3_000_100, 3).expect("three processes");
+    wait_for(&mut app, "the count to follow", |app| {
+        more(app) == Some(before + 3)
     });
 }

@@ -87,9 +87,13 @@ pub struct Shown {
 }
 
 impl Shown {
-    /// Expands `id`, or collapses it when expanded.
+    /// Expands `id`, or collapses it when expanded: opened again, it shows
+    /// its first children again.
     pub fn toggle(&mut self, id: RowId) {
         toggle(&mut self.expanded, id);
+        if !self.expanded.contains(&id) {
+            self.all.retain(|&all| all != id);
+        }
     }
 
     /// Shows all of `id`'s children.
