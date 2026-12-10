@@ -12,9 +12,7 @@ use super::text::{Segment, Why, Width, share};
 use rinchmon_probe::Unavailable;
 
 use crate::frame::{Frame, MemorySplit, bytes};
-use crate::graph::{
-    Colour, Graphed, PlotKind, PlotSeries, PlotSpec, Scale, Unit, plot, stacked_peak,
-};
+use crate::graph::{Colour, Graphed, PlotKind, PlotSeries, PlotSpec, Scale, Unit, plot};
 
 /// A size in GiB with one decimal, as the panel's figure writes it.
 struct Gib(Option<f64>);
@@ -201,7 +199,7 @@ pub(super) fn panel(data: Data) -> NodeHandle {
     let swap_used = Memo::new(move || swap.get().map(|(used, _)| bytes(used)));
     let swap_size = Memo::new(move || swap.get().map(|(_, size)| bytes(size)));
     let top = Memo::new(move || {
-        let peak = store.with(|store| stacked_peak(store.memory.series()));
+        let peak = store.with(|store| Graphed::Memory.stacked_peak(store));
         Scale::Peak.top(peak, Unit::Bytes)
     });
     let spec = PlotSpec {

@@ -7,8 +7,9 @@ use crate::cpu::{CoreTimes, CpuUsage, KernelStat};
 use crate::disk::{Disk, DiskRates};
 use crate::error::Unavailable;
 use crate::gpu::Gpu;
-use crate::load::LoadAvg;
+use crate::load::{LoadAvg, Uptime};
 use crate::memory::MemInfo;
+use crate::mounts::Mount;
 use crate::net::{Interface, NetRates};
 use crate::pressure::SystemPressure;
 use crate::sensors::HwmonChip;
@@ -38,6 +39,19 @@ pub struct Sample<'a> {
     pub pressure: &'a SystemPressure,
     /// The load averages, from `/proc/loadavg`.
     pub load: Result<&'a LoadAvg, Unavailable>,
+    /// How many CPUs are online, from `/sys/devices/system/cpu/online`:
+    /// the threads the machine can run at once.
+    pub online_cpus: Result<u32, Unavailable>,
+    /// Threads waiting for a CPU, on average since the sample before, from
+    /// `/proc/schedstat`'s run-queue wait. `None` when there is no earlier
+    /// reading to take it from.
+    pub waiting: Result<Option<f32>, Unavailable>,
+    /// The host name; `None` when none is set.
+    pub hostname: Result<Option<&'a str>, Unavailable>,
+    /// Time since boot, from `/proc/uptime`.
+    pub uptime: Result<&'a Uptime, Unavailable>,
+    /// The mounted filesystems, one per device, with how full each is.
+    pub mounts: Result<&'a [Mount], Unavailable>,
     /// The swap areas in use, from `/proc/swaps`.
     pub swaps: Result<&'a [SwapDevice], Unavailable>,
     /// The zram devices, each with its own stats.

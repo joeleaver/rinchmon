@@ -9,7 +9,8 @@ use std::time::{Duration, SystemTime};
 
 use rinch::prelude::*;
 
-use super::geometry::{index_to_f64, stack_band, view_width, x_of, y_of};
+use super::Stack;
+use super::geometry::{index_to_f64, view_width, x_of, y_of};
 use super::{PlotKind, PlotSeries, PlotSpec, Unit};
 use crate::history::History;
 use crate::store::Store;
@@ -181,16 +182,23 @@ impl At {
         if let Some(had) = had.and_then(|had| had.get(index)) {
             at.shown = std::array::from_fn(|which| had & (1 << which) != 0);
         }
+        let stack = Stack::had(series, had);
         for (which, history) in series.iter().take(MOST_SERIES).enumerate() {
             at.values[which] = history.get(index).filter(|value| value.is_finite());
-            at.bands[which] = stack_band(series, which, index);
+            at.bands[which] = stack.band(which, index);
         }
         Some(at)
     }
 
-    /// The sum of the series there; `None` if any is a gap.
+    /// The sum of the series the machine had there; `None` if any of
+    /// those is a gap.
     fn total(self) -> Option<f64> {
-        self.values[..self.count].iter().copied().sum()
+        self.values[..self.count]
+            .iter()
+            .zip(self.shown)
+            .filter(|(_, shown)| *shown)
+            .map(|(value, _)| *value)
+            .sum()
     }
 }
 

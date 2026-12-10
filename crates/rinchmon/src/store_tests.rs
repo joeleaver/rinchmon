@@ -1,5 +1,7 @@
 use std::time::SystemTime;
 
+use rinchmon_probe::Unavailable;
+
 use super::{MEMORY_SWAP, MEMORY_ZRAM, Store};
 use crate::frame::{
     ChipValues, CpuNow, Device, DiskRatesNow, DiskValues, Frame, GpuValues, Head, Item, Labelled,
@@ -23,6 +25,8 @@ fn frame(gpus: &[&str], busy: f64) -> Frame {
             available: 9 * GIB,
             cache: 5 * GIB,
         }),
+        online: Ok(8),
+        waiting: Ok(2.5),
         zram: Ok(ZramNow {
             data: 3 * GIB,
             ram: GIB,
@@ -60,7 +64,24 @@ fn load_counts_threads() {
     store.record(&frame(&[], 0.0), SystemTime::now());
     let series = store.load.series();
     assert_eq!(series[0].latest(), Some(4.0), "half of 8 CPUs busy");
-    assert_eq!(series[1].latest(), Some(1.0), "one task blocked");
+    assert_eq!(series[1].latest(), Some(2.5), "waiting for a CPU");
+    assert_eq!(series[2].latest(), Some(1.0), "one task blocked");
+}
+
+#[test]
+fn load_has_waiting_unless_the_kernel_never_counts_it() {
+    let mut store = Store::new(10);
+    let mut uncounted = frame(&[], 0.0);
+    uncounted.waiting = Err(Some(Unavailable::NotProvided));
+    store.record(&uncounted, SystemTime::now());
+    let mut failed = frame(&[], 0.0);
+    failed.waiting = Err(Some(Unavailable::Malformed { line: 2 }));
+    store.record(&failed, SystemTime::now());
+    store.record(&frame(&[], 0.0), SystemTime::now());
+    let had: Vec<u8> = store.load_had.iter().collect();
+    assert_eq!(had, [0b101, 0b111, 0b111]);
+    let waiting = &store.load.series()[1];
+    assert!(waiting.get(0).unwrap().is_nan() && waiting.get(1).unwrap().is_nan());
 }
 
 #[test]
@@ -86,6 +107,11 @@ fn what_cannot_be_read_is_a_gap() {
     unread.memory = Frame::default().memory;
     store.record(&unread, SystemTime::now());
     assert!(store.load.series()[0].latest().unwrap().is_nan());
+    assert_eq!(
+        store.load.series()[1].latest(),
+        Some(2.5),
+        "waiting does not come from the CPU times, so stays"
+    );
     assert!(store.memory.series()[0].latest().unwrap().is_nan());
     assert_eq!(store.load.len(), 1, "a gap keeps the rings in step");
 }
