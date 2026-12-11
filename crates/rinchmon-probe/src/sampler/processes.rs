@@ -7,7 +7,7 @@ use std::time::Instant;
 use crate::apps::{App, AppTracker, CgroupReads, Node};
 use crate::error::Unavailable;
 use crate::process::{
-    Ended, MemoryPlan, Part, Process, ProcessReader, Reads, Staleness, stale_memory,
+    Ended, MemoryCredit, MemoryPlan, Part, Process, ProcessReader, Reads, Staleness, stale_memory,
 };
 use crate::source::Source;
 
@@ -155,7 +155,7 @@ pub(super) struct ProcessCollector {
     stale: Vec<u32>,
     scratch: Vec<(Staleness, u32, u64)>,
     /// The resident memory the next samples may read through.
-    memory_credit: i64,
+    memory_credit: MemoryCredit,
     /// Samples taken.
     count: u64,
 }
@@ -171,7 +171,7 @@ impl ProcessCollector {
             memory_of: Vec::new(),
             stale: Vec::new(),
             scratch: Vec::new(),
-            memory_credit: 0,
+            memory_credit: MemoryCredit::default(),
             count: 0,
         }
     }

@@ -86,8 +86,12 @@ impl Files {
             self.ticks_per_second,
         );
 
+        // The processes asked for were chosen from the sample before, so
+        // one this sample found new under an asked pid stands for another
+        // and waits its turn ([`MemoryPlan::wait`](super::MemoryPlan::wait)).
+        let found_now = is_new && process.appeared.is_some();
         let memory_due = reads.memory.is_some_and(|part| part.holds(pid))
-            || reads.memory_of.binary_search(&pid).is_ok();
+            || (!found_now && reads.memory_of.binary_search(&pid).is_ok());
         if stat.kernel_thread {
             // A kernel thread's `status` names no memory and user 0; it has
             // no command line or folder of its own, and it stays in the

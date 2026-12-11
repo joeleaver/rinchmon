@@ -88,23 +88,36 @@ enum Kind {
     Unread(u64),
 }
 
+/// The resident memory the next calls of [`stale_memory`] may read
+/// through, for re-reads and first reads apart, so that a big read of one
+/// kind cannot hold up the other. Kept between calls.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MemoryCredit {
+    rereads: i64,
+    first_reads: i64,
+}
+
 /// Puts in `out` the pids of up to `plan.per_sample` processes of
 /// `processes` whose proportional memory is out of date at `at`, while
-/// `credit` lasts: those read before first, up to their share
+/// `credit` lasts: those read before, up to their share
 /// ([`MemoryPlan::reread_percent`]) or more when too few are unread, then
-/// those not read yet, each the most out of date first. `credit` gains
-/// `plan.bytes_per_sample` on each call, up to that much, and each read
-/// takes its process's resident memory from it, going below zero for a
-/// read bigger than what is left: a debt the next calls pay before they
-/// read again. So no read waits on another's, and the memory read through
-/// averages `bytes_per_sample` a call at most. `scratch` is
-/// kept between calls so that a steady sample allocates nothing. Kernel
-/// threads have no memory and are left out.
+/// those not read yet, each the most out of date first.
+///
+/// The two kinds share `plan.bytes_per_sample` a call in the same
+/// proportion as the reads, the whole of it going to one kind when the
+/// other has none waiting. Each kind's credit gains its part on each call,
+/// up to that much, and each read takes its process's resident memory from
+/// it, going below zero for a read bigger than what is left: a debt that
+/// kind's next calls pay before it reads again. So no read waits on
+/// another's, a big read of one kind holds up only that kind, and the
+/// memory read through averages `bytes_per_sample` a call at most.
+/// `scratch` is kept between calls so that a steady sample allocates
+/// nothing. Kernel threads have no memory and are left out.
 pub fn stale_memory(
     processes: &[Process],
     at: Instant,
     plan: &MemoryPlan,
-    credit: &mut i64,
+    credit: &mut MemoryCredit,
     scratch: &mut Vec<(Staleness, u32, u64)>,
     out: &mut Vec<u32>,
 ) {
@@ -121,23 +134,43 @@ pub fn stale_memory(
     let rereads =
         scratch.partition_point(|&(Staleness(kind), ..)| !matches!(kind, Kind::Unread(_)));
     let unread = scratch.len() - rereads;
-    let kept = (plan.per_sample * plan.reread_percent).div_ceil(100);
+    let kept = (plan.per_sample * plan.reread_percent.min(100)).div_ceil(100);
     let reread = rereads.min(kept.max(plan.per_sample.saturating_sub(unread)));
     let first_read = unread.min(plan.per_sample - reread);
     scratch.drain(reread..rereads);
     scratch.truncate(reread + first_read);
-    let per_sample = i64::try_from(plan.bytes_per_sample).unwrap_or(i64::MAX);
-    *credit = credit.saturating_add(per_sample).min(per_sample);
+
+    // The bytes split as the kept reads do, all to one kind when the other
+    // has none waiting.
+    let bytes = i64::try_from(plan.bytes_per_sample).unwrap_or(i64::MAX);
+    let kept_bytes = match (rereads, unread) {
+        (0, _) => 0,
+        (_, 0) => bytes,
+        _ => {
+            let share = i128::from(bytes) * i128::try_from(kept).unwrap_or(i128::MAX)
+                / i128::try_from(plan.per_sample.max(1)).unwrap_or(i128::MAX);
+            i64::try_from(share).unwrap_or(bytes).min(bytes)
+        }
+    };
+    let gain = |credit: &mut i64, by: i64| *credit = credit.saturating_add(by).min(by);
+    gain(&mut credit.rereads, kept_bytes);
+    gain(&mut credit.first_reads, bytes - kept_bytes);
     out.clear();
     // Room for the most a call reads, once, so that a steady call does not
     // grow it.
     out.reserve(plan.per_sample);
-    for &(_, pid, resident) in scratch.iter() {
-        if *credit <= 0 {
-            break;
+    let (again, first) = scratch.split_at(reread);
+    for (chosen, credit) in [
+        (again, &mut credit.rereads),
+        (first, &mut credit.first_reads),
+    ] {
+        for &(_, pid, resident) in chosen {
+            if *credit <= 0 {
+                break;
+            }
+            *credit = credit.saturating_sub(i64::try_from(resident).unwrap_or(i64::MAX));
+            out.push(pid);
         }
-        *credit = credit.saturating_sub(i64::try_from(resident).unwrap_or(i64::MAX));
-        out.push(pid);
     }
 }
 

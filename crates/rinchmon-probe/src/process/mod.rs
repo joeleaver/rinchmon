@@ -53,7 +53,7 @@ pub use parse::{
 };
 pub use project::{Project, RepoRoot, project_of};
 pub use reader::{Ended, Part, ProcessReader, Reads};
-pub use stale::{MemoryPlan, Staleness, stale_memory};
+pub use stale::{MemoryCredit, MemoryPlan, Staleness, stale_memory};
 
 /// The kernel's clock ticks a second, which `stat`'s times count in
 /// ([`ProcStat::start_ticks`] and the CPU times).
