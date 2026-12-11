@@ -103,9 +103,9 @@ pub struct MemoryCredit {
 /// ([`MemoryPlan::reread_percent`]) or more when too few are unread, then
 /// those not read yet, each the most out of date first.
 ///
-/// The two kinds share `plan.bytes_per_sample` a call in the same
-/// proportion as the reads, the whole of it going to one kind when the
-/// other has none waiting. Each kind's credit gains its part on each call,
+/// The two kinds share `plan.bytes_per_sample` a call in the proportion of
+/// the reads chosen of each, the whole of it going to one kind when none
+/// of the other is chosen. Each kind's credit gains its part on each call,
 /// up to that much, and each read takes its process's resident memory from
 /// it, going below zero for a read bigger than what is left: a debt that
 /// kind's next calls pay before it reads again. So no read waits on
@@ -140,15 +140,15 @@ pub fn stale_memory(
     scratch.drain(reread..rereads);
     scratch.truncate(reread + first_read);
 
-    // The bytes split as the kept reads do, all to one kind when the other
-    // has none waiting.
+    // The bytes split as the chosen reads do: all to one kind when the
+    // other has none.
     let bytes = i64::try_from(plan.bytes_per_sample).unwrap_or(i64::MAX);
-    let kept_bytes = match (rereads, unread) {
+    let kept_bytes = match (reread, first_read) {
         (0, _) => 0,
         (_, 0) => bytes,
         _ => {
-            let share = i128::from(bytes) * i128::try_from(kept).unwrap_or(i128::MAX)
-                / i128::try_from(plan.per_sample.max(1)).unwrap_or(i128::MAX);
+            let share = i128::from(bytes) * i128::try_from(reread).unwrap_or(i128::MAX)
+                / i128::try_from(reread + first_read).unwrap_or(i128::MAX);
             i64::try_from(share).unwrap_or(bytes).min(bytes)
         }
     };

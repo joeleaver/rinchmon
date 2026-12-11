@@ -329,9 +329,10 @@ fn a_big_re_read_cannot_starve_new_processes() {
         assert!(chosen.ends_with(&[12, 11]), "{second} s: {chosen:?}");
         moved_reads += usize::from(chosen.first() == Some(&10));
     }
-    // The big one is read only as often as its half of the bytes pays for:
-    // 4 GiB at 512 MiB a sample.
-    assert_eq!(moved_reads, 2);
+    // The big one is read only as often as its part of the bytes pays for:
+    // one read in three, so a third of 1 GiB a sample, and 4 GiB takes
+    // more than the ten samples to pay off.
+    assert_eq!(moved_reads, 1);
 }
 
 #[test]
