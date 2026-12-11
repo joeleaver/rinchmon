@@ -22,6 +22,16 @@ impl<T: Copy + Default> Ring<T> {
         }
     }
 
+    /// A ring that holds nothing and has no storage: an app's until the
+    /// tracker gives it one (`capacity` 0). It allocates nothing.
+    pub(super) const fn unallocated() -> Self {
+        Self {
+            values: Vec::new(),
+            next: 0,
+            len: 0,
+        }
+    }
+
     /// Adds `value`, dropping the oldest when full.
     pub fn push(&mut self, value: T) {
         self.values[self.next] = value;
@@ -84,6 +94,21 @@ impl History {
             swap: Ring::new(capacity),
             using: Ring::new(capacity),
         }
+    }
+
+    /// A history with no storage, which allocates nothing: a new app's
+    /// until the tracker gives it one.
+    pub(super) const fn unallocated() -> Self {
+        Self {
+            ram: Ring::unallocated(),
+            swap: Ring::unallocated(),
+            using: Ring::unallocated(),
+        }
+    }
+
+    /// Whether it has storage: not [`unallocated`](Self::unallocated).
+    pub(super) fn is_allocated(&self) -> bool {
+        self.ram.capacity() > 0
     }
 
     pub(super) fn clear(&mut self) {

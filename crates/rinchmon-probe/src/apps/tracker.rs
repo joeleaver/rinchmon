@@ -129,8 +129,7 @@ impl App {
 ///
 /// While the same apps stay, an update allocates nothing; a new app
 /// allocates its name and key once, and reuses the history of one that
-/// went away in an earlier update (one that goes away in the same update
-/// frees its history only after the new app is made).
+/// went away, in an earlier update or the same one.
 #[derive(Debug)]
 pub struct AppTracker {
     cgroups: CgroupFiles,
@@ -211,6 +210,7 @@ impl AppTracker {
         }
         self.resolve(processes);
         self.drop_unseen();
+        self.give_histories();
         self.nodes.clear();
         self.nodes.extend(self.resolved.iter().map(|&app| Node {
             app: self.remap[app],
@@ -290,8 +290,6 @@ impl AppTracker {
             let app = *self.kernel.get_or_insert_with(|| {
                 push_app(
                     &mut self.apps,
-                    &mut self.spare,
-                    self.capacity,
                     App {
                         key: Key::Kernel,
                         kind: AppKind::Kernel,
@@ -303,7 +301,7 @@ impl AppTracker {
                         cgroup_read: false,
                         totals: Totals::default(),
                         first_root: None,
-                        history: History::new(0),
+                        history: History::unallocated(),
                         seen: false,
                     },
                 )
@@ -325,8 +323,6 @@ impl AppTracker {
             let (name, desktop_id, flatpak) = self.name_unit(unit, kind);
             let app = push_app(
                 &mut self.apps,
-                &mut self.spare,
-                self.capacity,
                 App {
                     key: Key::Cgroup(cgroup.to_owned()),
                     kind: AppKind::Unit(kind),
@@ -338,7 +334,7 @@ impl AppTracker {
                     cgroup_read: false,
                     totals: Totals::default(),
                     first_root: None,
-                    history: History::new(0),
+                    history: History::unallocated(),
                     seen: false,
                 },
             );
@@ -359,8 +355,6 @@ impl AppTracker {
             let name = program(process.args(), process.comm()).0.to_owned();
             let app = push_app(
                 &mut self.apps,
-                &mut self.spare,
-                self.capacity,
                 App {
                     key: Key::Root(id.0, id.1),
                     kind: AppKind::Processes,
@@ -372,7 +366,7 @@ impl AppTracker {
                     cgroup_read: false,
                     totals: Totals::default(),
                     first_root: None,
-                    history: History::new(0),
+                    history: History::unallocated(),
                     seen: false,
                 },
             );
@@ -393,6 +387,27 @@ impl AppTracker {
             return (name, Some(id), flatpak);
         }
         (unit_name(unit), None, false)
+    }
+
+    /// Gives each app made in this update a history of `capacity` samples:
+    /// one kept from an app that went away, in this update or an earlier
+    /// one, or a new one when none is kept. Run after
+    /// [`drop_unseen`](Self::drop_unseen), so that an app that takes the
+    /// place of one going away in the same update takes its history too:
+    /// the histories held are then as many as the most apps there have been
+    /// at once, rather than that plus the apps new in any one update.
+    fn give_histories(&mut self) {
+        for app in &mut self.apps {
+            if !app.history.is_allocated() {
+                app.history = match self.spare.pop() {
+                    Some(mut history) => {
+                        history.clear();
+                        history
+                    }
+                    None => History::new(self.capacity),
+                };
+            }
+        }
     }
 
     /// Removes the apps no process is in any more, keeping their histories
@@ -440,16 +455,10 @@ impl AppTracker {
     }
 }
 
-/// Adds `app` with a history of `capacity` samples (a kept one when there
-/// is one), returning its index.
-fn push_app(apps: &mut Vec<App>, spare: &mut Vec<History>, capacity: usize, mut app: App) -> usize {
-    app.history = match spare.pop() {
-        Some(mut history) => {
-            history.clear();
-            history
-        }
-        None => History::new(capacity),
-    };
+/// Adds `app`, returning its index. Its history is given after the apps
+/// that went away have given theirs back
+/// ([`AppTracker::give_histories`]).
+fn push_app(apps: &mut Vec<App>, app: App) -> usize {
     apps.push(app);
     apps.len() - 1
 }

@@ -279,7 +279,8 @@ fn a_history_is_kept_while_its_app_lasts_and_reused_after() {
     );
     assert_eq!(history.memory_change(1), Some((8 - 4) * UNIT.cast_signed()));
 
-    // It ends and another starts: the new app has a history of its own.
+    // It ends and another starts in the same update: the new app takes the
+    // history the old one gave back, emptied, and no other is kept or made.
     std::fs::remove_dir_all(dir.path().join("proc/100")).expect("removed");
     fake_process(
         &dir,
@@ -299,6 +300,21 @@ fn a_history_is_kept_while_its_app_lasts_and_reused_after() {
     assert_eq!(apps[0].history().ram.len(), 1);
     assert_eq!(apps[0].history().ram.capacity(), 3);
     assert_eq!(apps[0].history().memory_change(10), None);
+    assert!(
+        tracker.spare.is_empty(),
+        "{} histories kept beside the app's: one was made for it while its \
+         predecessor's was still held",
+        tracker.spare.len()
+    );
+
+    // It ends with nothing in its place: its history is kept for the next.
+    std::fs::remove_dir_all(dir.path().join("proc/200")).expect("removed");
+    let processes = reader
+        .sample(at + Duration::from_secs(5), &Reads::default())
+        .expect("lists");
+    tracker.update(processes, at + Duration::from_secs(5), CgroupReads::All);
+    assert!(tracker.apps().is_empty());
+    assert_eq!(tracker.spare.len(), 1);
 }
 
 #[test]
