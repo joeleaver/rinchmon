@@ -151,6 +151,8 @@ impl ProcessReader {
                 delay_accounting: false,
                 sampled: false,
                 kept: KeptFiles::new(budget),
+                #[cfg(test)]
+                end_after_stat: None,
             },
             proc_dir,
             pids: Vec::new(),
@@ -304,3 +306,7 @@ mod cwd_tests;
 #[cfg(test)]
 #[path = "memory_tests.rs"]
 mod memory_tests;
+
+#[cfg(test)]
+#[path = "ended_tests.rs"]
+mod ended_tests;
