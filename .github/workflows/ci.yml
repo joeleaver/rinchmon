@@ -70,6 +70,21 @@ jobs:
       - uses: ./.github/actions/build-cache
       - run: cargo test --workspace --locked
 
+  # The memory soak: minutes of sampling, so it is ignored by the Tests job
+  # and runs here, in release, on its own timeout (tests/soak.rs).
+  soak:
+    name: Soak
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust-toolchain
+      - uses: ./.github/actions/system-packages
+      - uses: ./.github/actions/build-cache
+      - run: cargo test --release --locked -p rinchmon --test soak -- --ignored --nocapture
+
   docs:
     name: Docs
     runs-on: ubuntu-26.04
@@ -90,7 +105,7 @@ jobs:
   ci-passed:
     name: CI passed
     if: always()
-    needs: [fmt, file-sizes, clippy, test, docs]
+    needs: [fmt, file-sizes, clippy, test, soak, docs]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:

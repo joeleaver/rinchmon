@@ -16,6 +16,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 rinch = { workspace = true, features = ["theme", "testing"] }
+rustix = { workspace = true, features = ["time"] }
 tempfile.workspace = true
 
 [lints]
