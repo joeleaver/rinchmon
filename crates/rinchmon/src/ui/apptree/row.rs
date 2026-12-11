@@ -4,6 +4,7 @@
 use rinch::prelude::*;
 use rinchmon_probe::apps::Totals;
 
+use super::menu;
 use super::text::{Apps, Count, Depth, Figure, Label, MemoryAge, More, tone, young};
 use super::{Tree, TreeKind};
 use crate::apptable::{AppTable, Card, Change, Row, RowId};
@@ -36,7 +37,7 @@ impl RowNow {
     pub(super) fn of(row: &Row) -> Self {
         Self {
             children: row.children,
-            pid: row.pid,
+            pid: row.pid(),
             figures: row.figures,
             change: row.change,
             memory_age: row.memory_age.map(|age| age.as_secs()),
@@ -109,6 +110,7 @@ pub(super) fn line(tree: Tree, line: Line, scope: &mut RenderScope) -> NodeHandl
     rsx! {
         div {
             class: "rinchmon-apptree-row",
+            oncontextmenu: move || menu::open(tree, id, false),
             "data-depth": {move || Depth(current.get().depth)},
             "data-ended": {move || if get().is_some_and(|row| row.ended) { "true" } else { "false" }},
             "data-active": {move || if carded.get() { "true" } else { "false" }},
@@ -129,6 +131,7 @@ pub(super) fn line(tree: Tree, line: Line, scope: &mut RenderScope) -> NodeHandl
                 }
                 span { class: "rinchmon-apptree-label", {move || Label(get().map(|row| row.label))} }
                 span { class: "rinchmon-apptree-tag", {move || Label(get().map(|row| row.tag))} }
+                {actions(tree, id, __scope)}
             }
             if !simple.get() {
                 div { class: "rinchmon-apptree-procs", {move || Count(get())} }
@@ -157,6 +160,26 @@ pub(super) fn line(tree: Tree, line: Line, scope: &mut RenderScope) -> NodeHandl
                     {move || figure(2)}
                 }
             }
+        }
+    }
+}
+
+/// The button that opens row `id`'s ⋯ menu: on every row, shown only
+/// on one that has actions, while the pointer is on its name or its menu
+/// is open.
+fn actions(tree: Tree, id: RowId, scope: &mut RenderScope) -> NodeHandle {
+    let __scope = scope;
+    let has = Memo::new(move || menu::has(tree, id));
+    rsx! {
+        button {
+            class: "rinchmon-apptree-actions",
+            title: "Actions",
+            "aria-label": "Actions",
+            "aria-haspopup": "menu",
+            "data-has": {move || if has.get() { "true" } else { "false" }},
+            "data-open": {move || if tree.menu.get() == Some(id) { "true" } else { "false" }},
+            onclick: move || menu::open(tree, id, true),
+            "⋯"
         }
     }
 }

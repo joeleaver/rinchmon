@@ -16,6 +16,7 @@ mod scale;
 mod stack;
 
 use std::rc::Rc;
+use std::time::SystemTime;
 
 use crate::history::History;
 use crate::store::Store;
@@ -153,6 +154,14 @@ pub enum Graphed {
     /// How busy the GPU of this card is. Shared, so a reactive closure can
     /// hand it on without copying the name.
     Gpu(Rc<str>),
+    /// The open process's CPU, in threads.
+    ProcessUsing,
+    /// The open process's RAM and swap, in bytes.
+    ProcessMemory,
+    /// The open process's storage reads and writes, in bytes a second.
+    ProcessIo,
+    /// The open process's threads.
+    ProcessThreads,
 }
 
 impl Graphed {
@@ -170,6 +179,34 @@ impl Graphed {
                 Some(busy) => f(std::slice::from_ref(busy)),
                 None => f(&[]),
             },
+            Self::ProcessUsing => f(store.process.using.series()),
+            Self::ProcessMemory => f(store.process.memory.series()),
+            Self::ProcessIo => f(store.process.io.series()),
+            Self::ProcessThreads => f(store.process.threads.series()),
+        }
+    }
+
+    /// How many samples its histories hold: the store's, but for the open
+    /// process's, which hold as many points as a graph draws.
+    #[must_use]
+    pub fn capacity(&self, store: &Store) -> usize {
+        self.with(store, |series| {
+            series
+                .first()
+                .map_or_else(|| store.capacity(), History::capacity)
+        })
+    }
+
+    /// When the newest of its samples was taken: the store's latest, but
+    /// for the open process's, whose newest point may have ended a sample
+    /// or two before.
+    #[must_use]
+    pub fn latest(&self, store: &Store) -> Option<SystemTime> {
+        match self {
+            Self::ProcessUsing | Self::ProcessMemory | Self::ProcessIo | Self::ProcessThreads => {
+                store.process.latest
+            }
+            _ => store.latest,
         }
     }
 

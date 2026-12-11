@@ -8,6 +8,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use super::Process;
+use super::io::parse_io;
 use super::kept::KeptFiles;
 use super::listing::Lister;
 use super::load::Waits;
@@ -162,6 +163,9 @@ impl Files {
         if memory_due {
             self.read_memory(process, at);
         }
+        if reads.io {
+            self.read_io(process);
+        }
         if reads.waiting_of.binary_search(&pid).is_ok() {
             if reads.waiting.holds(pid) || process.load.waiting.is_none() {
                 match self.read_waits(process) {
@@ -235,6 +239,19 @@ impl Files {
             let args = self.bytes.strip_suffix(b"\0").unwrap_or(&self.bytes);
             process.cmdline.push_str(&String::from_utf8_lossy(args));
         }
+    }
+
+    /// Reads the storage I/O counters; a kernel thread has none of its
+    /// own to read.
+    fn read_io(&mut self, process: &mut Process) {
+        if process.stat.kernel_thread {
+            process.io = Err(Unavailable::Unreadable(ErrorKind::NotFound));
+            return;
+        }
+        self.set_path(process.pid, "io");
+        process.io = self
+            .read_text()
+            .and_then(|()| parse_io(&self.buf).map_err(|error| Unavailable::from(&error)));
     }
 
     fn read_cgroup(&mut self, process: &mut Process) {

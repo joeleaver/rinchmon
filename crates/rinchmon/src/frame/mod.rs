@@ -20,6 +20,7 @@ mod totals;
 use rinchmon_probe::Unavailable;
 
 use crate::apptable::AppTable;
+use crate::opened::Opened;
 use rinchmon_probe::sampler::Sample;
 
 pub use device::{DRIVERS, Device, ZONE_TYPES};
@@ -255,6 +256,8 @@ pub struct Frame {
     pub mounts: Items<MountValues>,
     /// Every app and process, when the sampler reads them.
     pub apps: AppTable,
+    /// The history of the process whose detail view is open.
+    pub opened: Opened,
     /// How many samples make the ten minutes an app's memory change is
     /// taken over: the store's history.
     pub change_over: usize,
@@ -285,6 +288,7 @@ impl Clone for Frame {
         self.host.clone_from(&source.host);
         self.mounts.clone_from(&source.mounts);
         self.apps.clone_from(&source.apps);
+        self.opened.clone_from(&source.opened);
         self.change_over = source.change_over;
     }
 }
@@ -307,6 +311,7 @@ impl Default for Frame {
             host: HostNow::default(),
             mounts: Items::default(),
             apps: AppTable::default(),
+            opened: Opened::default(),
             change_over: 600,
         }
     }
@@ -332,6 +337,7 @@ impl Frame {
             .as_ref()
             .and_then(|read| read.as_ref().ok());
         self.apps.fill(processes, sample.taken, self.change_over);
+        self.opened.fill(processes, sample.taken);
         self.chips_read = sample.sensors.is_some();
         if let Some(chips) = sample.sensors {
             let zones = sample

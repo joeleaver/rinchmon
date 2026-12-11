@@ -9,6 +9,7 @@
 //! the tree scrolls by as much, so what is at the top stays there.
 
 mod card;
+mod menu;
 mod row;
 mod text;
 
@@ -20,8 +21,9 @@ use rinch::prelude::*;
 use rinch::reactive::{Effect, untracked};
 use rinchmon_probe::sampler::SharedDemand;
 
+use super::process::Open;
 use super::{Choices, Data};
-use crate::apptable::{AppTable, RowId};
+use crate::apptable::{AppTable, Row, RowId};
 use crate::apptree::{Line, Order, Shown, SortBy, anchor};
 use crate::settings::{Detail, Settings};
 
@@ -129,6 +131,10 @@ pub(super) struct Tree {
     card: Signal<Option<RowId>>,
     /// The lines it shows, in order.
     lines: Signal<Vec<Line>>,
+    /// The row whose ⋯ menu is open.
+    menu: Signal<Option<RowId>>,
+    /// The process whose history is open.
+    open: Open,
 }
 
 /// What a tree keeps between samples, outside the reactive graph.
@@ -186,6 +192,8 @@ pub(super) fn tree(data: Data, kind: TreeKind) -> NodeHandle {
         shown: Signal::new(Shown::default()),
         card: Signal::new(None),
         lines,
+        menu: Signal::new(None),
+        open: use_context::<Open>(),
     };
     // Held still while the pointer is over it.
     let held = Signal::new(false);
@@ -221,7 +229,7 @@ pub(super) fn tree(data: Data, kind: TreeKind) -> NodeHandle {
             latest.with(|frame| tree.shown.update(|shown| shown.forget_gone(&frame.apps)));
         }
     });
-    let place = card_place(tree, lines, list.clone());
+    let beside = beside(tree, lines, list.clone(), __scope);
     let (first, simple_headers, advanced_headers) = kind.headers();
     let io = tree.io;
     let headers = move || {
@@ -263,19 +271,45 @@ pub(super) fn tree(data: Data, kind: TreeKind) -> NodeHandle {
             }
             div { class: "rinchmon-apptree-body",
                 {list}
-                if let Some(id) = tree.card.get() {
-                    {card::card(__scope, tree, id, place)}
-                }
+                {beside}
             }
         }
     }
 }
 
-/// The place of `tree`'s open card, by its row's place among `lines` in
-/// view in `list`: worked out when it opens, or the lines change under it.
-fn card_place(tree: Tree, lines: Signal<Vec<Line>>, list: NodeHandle) -> Memo<Option<card::Place>> {
+/// What opens beside a row of `tree`, by the row's place among `lines`
+/// in view in `list`: its name card, its ⋯ menu.
+fn beside(
+    tree: Tree,
+    lines: Signal<Vec<Line>>,
+    list: NodeHandle,
+    scope: &mut RenderScope,
+) -> NodeHandle {
+    let __scope = scope;
+    let card_place = place_of(tree.card, lines, list.clone());
+    let menu_place = place_of(tree.menu, lines, list);
+    rsx! {
+        div { class: "rinchmon-slot",
+            if let Some(id) = tree.card.get() {
+                {card::card(__scope, tree, id, card_place)}
+            }
+            if let Some(id) = tree.menu.get() {
+                {menu::menu(__scope, tree, id, menu_place)}
+            }
+        }
+    }
+}
+
+/// The place of what `open` opens beside its row (a name card, a menu),
+/// by the row's place among `lines` in view in `list`: worked out when it
+/// opens, or the lines change under it.
+fn place_of(
+    open: Signal<Option<RowId>>,
+    lines: Signal<Vec<Line>>,
+    list: NodeHandle,
+) -> Memo<Option<card::Place>> {
     Memo::new(move || {
-        let id = tree.card.get()?;
+        let id = open.get()?;
         let index = lines.with(|lines| {
             lines
                 .iter()
@@ -366,13 +400,13 @@ fn ask(state: &mut State, table: &AppTable, kind: TreeKind, lines: &[Line], dema
                 walk.clear();
                 walk.push(at);
                 while let Some(at) = walk.pop() {
-                    if let Some(pid) = table.row(at).and_then(|row| row.pid) {
+                    if let Some(pid) = table.row(at).and_then(Row::pid) {
                         pids.push(pid);
                     }
                     walk.extend(table.children(at).map(|(child, _)| child));
                 }
             }
-            TreeKind::Memory if pids.len() < MEMORY_ASKED => pids.extend(row.pid),
+            TreeKind::Memory if pids.len() < MEMORY_ASKED => pids.extend(row.pid()),
             TreeKind::Memory => {}
         }
     }

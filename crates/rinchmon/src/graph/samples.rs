@@ -60,6 +60,13 @@ impl Samples {
         }
     }
 
+    /// Empties every series, keeping their rings.
+    pub fn clear(&mut self) {
+        for history in &mut self.series {
+            history.clear();
+        }
+    }
+
     /// The histories, one per series.
     #[must_use]
     pub fn series(&self) -> &[History<f64>] {

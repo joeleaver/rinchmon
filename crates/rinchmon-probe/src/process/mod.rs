@@ -37,6 +37,8 @@
 //! [`ProcessReader::ended`].
 
 mod files;
+mod history;
+mod io;
 mod kept;
 pub(crate) mod listing;
 mod load;
@@ -46,6 +48,8 @@ mod project;
 mod reader;
 mod stale;
 
+pub use history::{HistoryShape, Point, Points, ProcessHistories, SPARE_RINGS};
+pub use io::{IoCounters, parse_io};
 pub use load::ProcessLoad;
 pub use minutes::MemoryChange;
 pub use parse::{
@@ -107,6 +111,8 @@ pub struct Process {
     cgroup_hierarchy: CgroupHierarchy,
     cgroup_read: Result<(), Unavailable>,
     memory: Option<(Instant, Result<MemoryDetail, Unavailable>)>,
+    /// Its storage I/O counters when last read ([`Reads::io`]).
+    io: Result<IoCounters, Unavailable>,
     load: ProcessLoad,
     counters: load::Counters,
     /// Its memory once a minute, for its change over ten minutes. Held in
@@ -116,6 +122,10 @@ pub struct Process {
 
 /// Nothing read yet.
 const UNREAD: Result<(), Unavailable> = Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound));
+
+/// No I/O counters read yet.
+const UNREAD_IO: Result<IoCounters, Unavailable> =
+    Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound));
 
 impl Process {
     fn new(pid: u32) -> Self {
@@ -139,6 +149,7 @@ impl Process {
             cgroup_hierarchy: CgroupHierarchy::Unified,
             cgroup_read: UNREAD,
             memory: None,
+            io: UNREAD_IO,
             load: ProcessLoad::default(),
             counters: load::Counters::default(),
             minutes: minutes::Minutes::default(),
@@ -167,6 +178,7 @@ impl Process {
         self.cgroup_hierarchy = CgroupHierarchy::Unified;
         self.cgroup_read = UNREAD;
         self.memory = None;
+        self.io = UNREAD_IO;
         self.load = ProcessLoad::default();
         self.counters = load::Counters::default();
         self.minutes.clear();
@@ -354,6 +366,18 @@ impl Process {
         self.memory
             .as_ref()
             .and_then(|(_, detail)| detail.as_ref().ok())
+    }
+
+    /// What it caused to be read from and written to storage since it
+    /// started, as last read: on a sample with [`Reads::io`], and only for
+    /// a process that is not a kernel thread.
+    ///
+    /// # Errors
+    ///
+    /// Why the file could not be read: `PermissionDenied` for another
+    /// user's process, which needs privilege; `NotFound` until it is read.
+    pub fn io(&self) -> Result<IoCounters, Unavailable> {
+        self.io
     }
 
     /// The CPU it used and waited for, from the last samples.

@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use rinchmon_probe::apps::{AppTracker, CgroupReads};
-use rinchmon_probe::process::{Part, ProcessReader, Reads};
+use rinchmon_probe::process::{HistoryShape, Part, ProcessHistories, ProcessReader, Reads};
 use rinchmon_probe::{
     Source, cpu, cpu_online, disk, gpu, host, load, memory, mounts, net, pressure, sampler,
     schedstat, sensors, swap, thermal, vmstat, zram,
@@ -230,8 +230,9 @@ fn mounts_on_this_machine() -> impl FnMut() {
 
 /// Reads every captured process with everything a sample can read (each
 /// thread's waiting, every process's `smaps_rollup`, working folders and
-/// cgroups again), and groups them into apps with their trees, cgroups and
-/// histories.
+/// cgroups again, their I/O), and groups them into apps with their trees,
+/// cgroups and histories, ending a point of every process's own history on
+/// each sample.
 #[cfg(test)]
 fn processes_and_apps_on_the_fixture() -> impl FnMut() {
     let source =
@@ -239,6 +240,10 @@ fn processes_and_apps_on_the_fixture() -> impl FnMut() {
     let mut reader = ProcessReader::new(&source);
     let mut tracker = AppTracker::new(&source, 600)
         .with_desktop_dirs(vec![source.host_path("/usr/share/applications")]);
+    let mut histories = ProcessHistories::new(HistoryShape {
+        samples_per_point: 1,
+        points: 200,
+    });
     let mut at = Instant::now();
     move || {
         let reads = Reads {
@@ -247,11 +252,13 @@ fn processes_and_apps_on_the_fixture() -> impl FnMut() {
             memory: Some(Part::ALL),
             memory_of: &[2_537_086],
             refresh: true,
+            io: true,
         };
         at += Duration::from_secs(1);
         let processes = reader.sample(at, &reads).unwrap();
         assert_eq!(processes.len(), 19);
         tracker.update(processes, at, CgroupReads::All);
+        histories.update(processes, at);
         assert_eq!(tracker.apps().len(), 5);
     }
 }
@@ -267,6 +274,7 @@ fn every_collector_with_rates() -> impl FnMut() {
     demand.set(|demand| {
         demand.waiting_of.extend([2_537_086, 1_507_891]);
         demand.memory_of.push(2_537_086);
+        demand.history_of = Some((1_507_891, 7_992_291));
     });
     let plan = sampler::ProcessPlan {
         refresh_every: 2,

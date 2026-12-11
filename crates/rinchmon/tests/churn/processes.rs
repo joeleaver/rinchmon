@@ -12,12 +12,17 @@ use super::files::{entries, replace};
 use super::{Mover, Random};
 
 /// The processes started by the churn that are running at once, beside
-/// the fixture's own.
-const RUNNING: usize = 40;
+/// the fixture's own, unless a test asks for more.
+pub(crate) const RUNNING: usize = 40;
 
-/// Processes started, and as many ended, on each sample once [`RUNNING`]
-/// are.
+/// The least processes started, and as many ended, on each sample once
+/// all that run at once are.
 const PER_SAMPLE: usize = 2;
+
+/// The samples over which the churn starts all that run at once: it
+/// starts a twentieth of them on each sample, and at least
+/// [`PER_SAMPLE`], and ends as many once all are running.
+const RAMP: usize = 20;
 
 /// Processes given CPU time on each sample.
 const BUSY: usize = 4;
@@ -33,6 +38,11 @@ pub(crate) struct Processes {
     templates: Vec<PathBuf>,
     /// The processes the churn started that are running, oldest first.
     running: VecDeque<u32>,
+    /// How many run at once before more start: one sample's starts more
+    /// at most.
+    most: usize,
+    /// How many start, and once `most` run, end, on each sample.
+    per_sample: usize,
     /// The pid the next process takes.
     next_pid: u32,
     /// The start time the next process takes, in clock ticks after boot.
@@ -41,9 +51,10 @@ pub(crate) struct Processes {
 
 impl Processes {
     /// The processes of the copy at `root`: the fixture's user processes
-    /// as templates. A fixture without any (no `/proc`, or kernel threads
-    /// alone) has none to start.
-    pub(crate) fn capture(root: &Path) -> io::Result<Self> {
+    /// as templates, `most` of them to run at once. A fixture without any
+    /// (no `/proc`, or kernel threads alone) has none to start.
+    pub(crate) fn capture(root: &Path, most: usize) -> io::Result<Self> {
+        let per_sample = PER_SAMPLE.max(most / RAMP);
         let mut templates = Vec::new();
         let mut highest = 0;
         for path in entries(&root.join("proc"))? {
@@ -65,7 +76,9 @@ impl Processes {
             .unwrap_or(0.0);
         Ok(Self {
             templates,
-            running: VecDeque::with_capacity(RUNNING + PER_SAMPLE),
+            running: VecDeque::with_capacity(most + per_sample),
+            most,
+            per_sample,
             next_pid: highest.saturating_add(1_000),
             #[expect(
                 clippy::cast_possible_truncation,
@@ -83,13 +96,13 @@ impl Mover for Processes {
             return Ok(());
         }
         let proc = root.join("proc");
-        while self.running.len() >= RUNNING {
+        while self.running.len() >= self.most {
             let Some(pid) = self.running.pop_front() else {
                 break;
             };
             end(&proc, pid)?;
         }
-        for _ in 0..PER_SAMPLE {
+        for _ in 0..self.per_sample {
             let pick = usize::try_from(random.below(self.templates.len() as u64)).unwrap_or(0);
             let pid = self.next_pid;
             start(&self.templates[pick], &proc, pid, self.next_start)?;
@@ -117,7 +130,7 @@ fn pid_of(path: &Path) -> Option<u32> {
 fn start(template: &Path, proc: &Path, pid: u32, started: u64) -> io::Result<()> {
     let building = proc.join(format!(".start-{pid}"));
     fs::create_dir(&building)?;
-    for name in ["cgroup", "cmdline", "schedstat", "smaps_rollup"] {
+    for name in ["cgroup", "cmdline", "io", "schedstat", "smaps_rollup"] {
         match fs::copy(template.join(name), building.join(name)) {
             Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}

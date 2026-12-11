@@ -61,8 +61,11 @@ pub struct Row {
     pub next_sibling: Option<u32>,
     /// How many children it has.
     pub children: u32,
-    /// The process's pid; `None` for an app.
-    pub pid: Option<u32>,
+    /// The process's pid and start time, as
+    /// [`Process::id`](rinchmon_probe::process::Process::id) gives them:
+    /// what tells it apart from a later process that reuses the pid.
+    /// `None` for an app.
+    pub process: Option<(u32, u64)>,
     /// What it is called: an app's name, a process's program or project.
     pub label: String,
     /// What else names it, in small type after the label: an app's kind, a
@@ -162,7 +165,7 @@ impl Clone for Row {
         self.first_child = source.first_child;
         self.next_sibling = source.next_sibling;
         self.children = source.children;
-        self.pid = source.pid;
+        self.process = source.process;
         self.label.clone_from(&source.label);
         self.tag.clone_from(&source.tag);
         self.figures = source.figures;
@@ -231,6 +234,14 @@ fn copy_rows(rows: &mut Vec<Row>, source: &[Row]) {
             Some(slot) => slot.clone_from(row),
             None => rows.push(row.clone()),
         }
+    }
+}
+
+impl Row {
+    /// The process's pid; `None` for an app.
+    #[must_use]
+    pub fn pid(&self) -> Option<u32> {
+        self.process.map(|(pid, _)| pid)
     }
 }
 
