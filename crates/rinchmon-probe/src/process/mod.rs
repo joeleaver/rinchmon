@@ -89,7 +89,9 @@ pub struct Process {
     /// kernel keeps resident memory in per-CPU counters, and `stat` gives
     /// their quick, approximate sum (`get_mm_counter`) where
     /// `smaps_rollup` counts the pages, so the two can differ by megabytes
-    /// on a machine with many CPUs while nothing moves.
+    /// on a machine with many CPUs while nothing moves. The approximate
+    /// sum can still jump when the per-CPU parts are folded in: that costs
+    /// one read, which takes a new figure to compare with.
     resident_when_read: u64,
     status: Result<Status, Unavailable>,
     cmdline: String,

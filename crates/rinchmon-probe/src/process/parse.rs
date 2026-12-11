@@ -71,8 +71,10 @@ pub struct ProcStat {
     /// When it started, in clock ticks after boot. With the pid, this tells
     /// a process apart from a later one that reuses its pid.
     pub start_ticks: u64,
-    /// Its resident memory, in pages: the same count as `VmRSS` in
-    /// `status`, which counts shared pages in full.
+    /// Its resident memory, in pages, shared pages counted in full: the
+    /// quick, approximate sum of the kernel's per-CPU counters, so it can
+    /// differ from `VmRSS` in `status` and `Rss` in `smaps_rollup`, which
+    /// count exactly, by megabytes on a machine with many CPUs.
     pub rss_pages: u64,
     /// Clock ticks it spent blocked on block I/O, counted only while the
     /// kernel's delay accounting is on (`kernel.task_delayacct`, off by
