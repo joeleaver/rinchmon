@@ -333,6 +333,8 @@
 .rinchmon-process-ended[data-ended=false]{display:none}
 .rinchmon-process-graphs{gap:10px}
 .rinchmon-process-graphs[data-current=false]{visibility:hidden}
+.rinchmon-process-loading{position:absolute;top:50%;left:0;right:0;margin:0;text-align:center;color:var(--rinch-color-dimmed)}
+.rinchmon-process-loading[data-current=true]{display:none}
 .rinchmon-process-graph{display:flex;flex-direction:column;gap:4px}
 .rinchmon-process-close{margin-left:auto;font:inherit;color:var(--rinch-color-dimmed);background:none;border:0;padding:0 4px;cursor:pointer}
 .rinchmon-process-graph[data-unavailable=true] .rinchmon-plot{display:none}

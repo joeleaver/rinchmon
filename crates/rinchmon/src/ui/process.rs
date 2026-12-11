@@ -158,7 +158,8 @@ pub(super) fn dialog(data: Data, open: Open) -> NodeHandle {
     let io_top = auto_top(store, Graphed::ProcessIo, Unit::BytesPerSecond, IO_LEAST);
     let threads_top = auto_top(store, Graphed::ProcessThreads, Unit::Plain, 1.0);
     let none = || Memo::new(|| None);
-    let io_unavailable = Memo::new(move || store.with(|store| store.process.io_unavailable));
+    let unread = Memo::new(move || store.with(|store| store.process.unread));
+    let flag = |yes: bool| if yes { "true" } else { "false" };
     // Esc closes it, wherever the focus is; the listener goes with it.
     on_app_key(move |key| {
         if key.key != "Escape" || !key.is_down() {
@@ -186,23 +187,31 @@ pub(super) fn dialog(data: Data, open: Open) -> NodeHandle {
                         "✕"
                     }
                 }
+                p {
+                    class: "rinchmon-process-loading",
+                    "data-current": {move || flag(current.get())},
+                    "Loading history…"
+                }
                 div {
                     class: "rinchmon-dialog-body rinchmon-process-graphs",
-                    "data-current": {move || if current.get() { "true" } else { "false" }},
+                    "data-current": {move || flag(current.get())},
                     div { class: "rinchmon-process-graph",
                         h3 { class: "rinchmon-process-graph-title", "CPU, in threads" }
                         {plot(__scope, &using, store, using_top, none())}
                     }
-                    div { class: "rinchmon-process-graph",
+                    div {
+                        class: "rinchmon-process-graph",
+                        "data-unavailable": {move || flag(unread.get().memory.is_some())},
                         h3 { class: "rinchmon-process-graph-title", "Memory, proportional" }
                         {plot(__scope, &memory, store, memory_top, none())}
+                        p { class: "rinchmon-process-unavailable", {move || Why(unread.get().memory)} }
                     }
                     div {
                         class: "rinchmon-process-graph",
-                        "data-unavailable": {move || if io_unavailable.get().is_some() { "true" } else { "false" }},
+                        "data-unavailable": {move || flag(unread.get().io.is_some())},
                         h3 { class: "rinchmon-process-graph-title", title: IO_NOTE, "Disk I/O" }
                         {plot(__scope, &io, store, io_top, none())}
-                        p { class: "rinchmon-process-unavailable", {move || Why(io_unavailable.get())} }
+                        p { class: "rinchmon-process-unavailable", {move || Why(unread.get().io)} }
                     }
                     div { class: "rinchmon-process-graph",
                         h3 { class: "rinchmon-process-graph-title", "Threads" }

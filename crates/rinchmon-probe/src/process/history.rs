@@ -180,15 +180,38 @@ impl Mark {
     }
 }
 
+/// Why a process's memory and storage I/O could not be read when its last
+/// point ended: its points then have none. `None` where it could be, or
+/// no point has ended. Another user's process has neither readable without
+/// privilege: the kernel checks `smaps_rollup` and `io` as it checks a
+/// ptrace (`fs/proc/base.c`, `proc_mem_open` and `do_io_accounting`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Unread {
+    /// Why its proportional memory could not be read.
+    pub memory: Option<Unavailable>,
+    /// Why its storage I/O could not be read.
+    pub io: Option<Unavailable>,
+}
+
+impl Unread {
+    /// What could not be read of `process`, as last read. Memory not read
+    /// yet (it is read a few processes at a time) is not unavailable.
+    fn of(process: &Process) -> Self {
+        Self {
+            memory: process.memory().and_then(|(_, detail)| detail.err()),
+            io: process.io().err(),
+        }
+    }
+}
+
 /// One process's history and where its current point started.
 #[derive(Debug)]
 struct Entry {
     id: (u32, u64),
     points: Points,
     mark: Option<Mark>,
-    /// Why its I/O could not be read when its last point ended; `None`
-    /// when it could, or no point has ended.
-    io_unavailable: Option<Unavailable>,
+    /// What could not be read of it when its last point ended.
+    unread: Unread,
 }
 
 /// Every live process's history, in pooled rings of a fixed size.
@@ -256,12 +279,13 @@ impl ProcessHistories {
         self.entry(id).map(|entry| &entry.points)
     }
 
-    /// Why the I/O of the process with this identity could not be read
-    /// when its last point ended: its points then have no I/O. `None`
-    /// when it could, or no point of it has ended, or it is not running.
+    /// What could not be read of the process with this identity when its
+    /// last point ended. Nothing when all could, or no point of it has
+    /// ended, or it is not running.
     #[must_use]
-    pub fn io_unavailable(&self, id: (u32, u64)) -> Option<Unavailable> {
-        self.entry(id)?.io_unavailable
+    pub fn unread(&self, id: (u32, u64)) -> Unread {
+        self.entry(id)
+            .map_or_else(Unread::default, |entry| entry.unread)
     }
 
     /// The entry of the process with this identity, while it runs.
@@ -295,7 +319,7 @@ impl ProcessHistories {
                         .points
                         .push(point(process, mark, at, self.ticks_per_second));
                     entry.mark = Some(Mark::of(process, at));
-                    entry.io_unavailable = process.io().err();
+                    entry.unread = Unread::of(process);
                 }
                 Some(_) => {}
                 // A process seen for the first time starts its first point.
@@ -327,7 +351,7 @@ impl ProcessHistories {
                         id,
                         points: Points::unallocated(),
                         mark: None,
-                        io_unavailable: None,
+                        unread: Unread::default(),
                     });
                 }
             }
