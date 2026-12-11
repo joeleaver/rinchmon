@@ -34,7 +34,13 @@ pub(super) struct RowNow {
 }
 
 impl RowNow {
-    pub(super) fn of(row: &Row) -> Self {
+    /// What the row `id` of `table` shows, while the table has it.
+    pub(super) fn find(table: &AppTable, id: RowId) -> Option<Self> {
+        table.find(id).map(|(_, row)| Self::of(table, row))
+    }
+
+    /// What `row`, one of `table`'s, shows.
+    pub(super) fn of(table: &AppTable, row: &Row) -> Self {
         Self {
             children: row.children,
             pid: row.pid(),
@@ -45,8 +51,8 @@ impl RowNow {
             cache: row.card.unmapped,
             kernel: row.card.kernel,
             nice: row.card.nice,
-            label: ShortName::new(&row.label),
-            tag: ShortName::new(&row.tag),
+            label: ShortName::new(table.text(row.label)),
+            tag: ShortName::new(table.text(row.tag)),
         }
     }
 }
@@ -79,8 +85,7 @@ pub(super) fn line(tree: Tree, line: Line, scope: &mut RenderScope) -> NodeHandl
     }
     let id = line.id;
     let latest = tree.data.latest;
-    let now =
-        Memo::new(move || latest.with(|frame| frame.apps.find(id).map(|(_, row)| RowNow::of(row))));
+    let now = Memo::new(move || latest.with(|frame| RowNow::find(&frame.apps, id)));
     let get = move || now.get();
     let kind = tree.kind;
     let scale = tree.scale;

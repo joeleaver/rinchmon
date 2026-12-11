@@ -13,7 +13,11 @@ const KONSOLE: &str =
 /// uses, so that a fake process's memory survives `stat`'s count of pages.
 const UNIT: u64 = 64 * 1_024;
 
-fn captured() -> Vec<Process> {
+#[expect(
+    clippy::vec_box,
+    reason = "processes as the reader gives them, which the tracker takes"
+)]
+fn captured() -> Vec<Box<Process>> {
     let mut reader = ProcessReader::new(&desktop());
     reader
         .sample(Instant::now(), &Reads::default())
@@ -27,8 +31,8 @@ fn tracker() -> AppTracker {
 }
 
 /// The pids of each app's processes, walking its tree depth first.
-fn members(tracker: &AppTracker, processes: &[Process], app: usize) -> Vec<u32> {
-    fn walk(nodes: &[Node], processes: &[Process], at: Option<usize>, out: &mut Vec<u32>) {
+fn members(tracker: &AppTracker, processes: &[Box<Process>], app: usize) -> Vec<u32> {
+    fn walk(nodes: &[Node], processes: &[Box<Process>], at: Option<usize>, out: &mut Vec<u32>) {
         let mut at = at;
         while let Some(index) = at {
             out.push(processes[index].pid());
@@ -109,7 +113,7 @@ fn subtrees_add_up() {
     let nodes = tracker.nodes();
     let at = |pid: u32| {
         processes
-            .binary_search_by_key(&pid, Process::pid)
+            .binary_search_by_key(&pid, |process| process.pid())
             .expect("captured")
     };
     let session = &nodes[at(2_537_086)];
@@ -271,8 +275,8 @@ fn a_history_is_kept_while_its_app_lasts_and_reused_after() {
         );
     }
     let history = tracker.apps()[0].history();
-    assert_eq!(history.ram.len(), 3, "the ring holds three samples");
-    assert_eq!(history.ram.back(0), Some(8 * UNIT));
+    assert_eq!(history.memory.len(), 3, "the ring holds three samples");
+    assert_eq!(history.memory.back(0), Some(8 * UNIT));
     assert_eq!(
         history.memory_change(10),
         Some((8 - 2) * UNIT.cast_signed())
@@ -297,8 +301,8 @@ fn a_history_is_kept_while_its_app_lasts_and_reused_after() {
     let apps = tracker.apps();
     assert_eq!(apps.len(), 1);
     assert_eq!(apps[0].name(), "two");
-    assert_eq!(apps[0].history().ram.len(), 1);
-    assert_eq!(apps[0].history().ram.capacity(), 3);
+    assert_eq!(apps[0].history().memory.len(), 1);
+    assert_eq!(apps[0].history().memory.capacity(), 3);
     assert_eq!(apps[0].history().memory_change(10), None);
     assert!(
         tracker.spare.is_empty(),
@@ -369,12 +373,12 @@ fn an_app_ending_between_others_leaves_them_in_line() {
     for (app, rss_kib) in [(0, 1), (1, 3)] {
         let history = apps[app].history();
         assert_eq!(
-            history.ram.len(),
+            history.memory.len(),
             4,
             "{}: kept through the drop",
             apps[app].name()
         );
-        assert_eq!(history.ram.back(0), Some(2 * rss_kib * UNIT));
-        assert_eq!(history.ram.back(3), Some(2 * rss_kib * UNIT));
+        assert_eq!(history.memory.back(0), Some(2 * rss_kib * UNIT));
+        assert_eq!(history.memory.back(3), Some(2 * rss_kib * UNIT));
     }
 }

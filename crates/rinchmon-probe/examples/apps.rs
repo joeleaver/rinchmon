@@ -24,7 +24,7 @@ fn main() -> Result<(), ProbeError> {
     let every: Vec<u32> = reader
         .sample(Instant::now(), &Reads::default())?
         .iter()
-        .map(Process::pid)
+        .map(|process| process.pid())
         .collect();
     let reads = Reads {
         waiting_of: &every,
@@ -70,7 +70,7 @@ fn main() -> Result<(), ProbeError> {
 
 fn print_tree(
     nodes: &[Node],
-    processes: &[Process],
+    processes: &[Box<Process>],
     first: Option<usize>,
     depth: usize,
     rows: &mut usize,
@@ -82,7 +82,7 @@ fn print_tree(
         let process = &processes[index];
         *rows += 1;
         if *rows <= limit {
-            let parent = node.parent.map(|parent| &processes[parent]);
+            let parent = node.parent.map(|parent| &*processes[parent]);
             println!(
                 "{:indent$}{}  ({})  {}",
                 "",

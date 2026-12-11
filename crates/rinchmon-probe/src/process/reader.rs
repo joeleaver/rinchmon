@@ -110,18 +110,25 @@ pub type Ended = (u32, u64);
 /// with no new processes allocates nothing, and a process that starts
 /// allocates at most once.
 #[derive(Debug)]
+#[expect(
+    clippy::vec_box,
+    reason = "a Process is hundreds of bytes and moves between the lists and the spares: boxed, each list slot is a pointer, and a process costs one Process wherever it is"
+)]
 pub struct ProcessReader {
     source: Source,
     proc_dir: PathBuf,
     files: Files,
     pids: Vec<u32>,
-    processes: Vec<Process>,
-    next: Vec<Process>,
+    /// The processes the last sample read, each in a box of its own, so
+    /// that the two lists taking turns, and the spares, hold a pointer
+    /// per slot: a process costs one [`Process`] whichever list it is in.
+    processes: Vec<Box<Process>>,
+    next: Vec<Box<Process>>,
     /// Each process's `stat` kept open, beside it in `processes`.
     stat_files: Vec<Option<File>>,
     /// The same for `next`.
     next_files: Vec<Option<File>>,
-    spare: Vec<Process>,
+    spare: Vec<Box<Process>>,
     ended: Vec<Ended>,
 }
 
@@ -182,7 +189,11 @@ impl ProcessReader {
     /// `stat` cannot be read has ended, and is left out; any other file of
     /// a process that cannot be read makes that value
     /// [`Unavailable`](crate::error::Unavailable).
-    pub fn sample(&mut self, at: Instant, reads: &Reads<'_>) -> Result<&[Process], ProbeError> {
+    pub fn sample(
+        &mut self,
+        at: Instant,
+        reads: &Reads<'_>,
+    ) -> Result<&[Box<Process>], ProbeError> {
         // A failed sample has seen nothing end.
         self.ended.clear();
         self.files
@@ -256,7 +267,7 @@ impl ProcessReader {
 
     /// The processes the last sample read, in order of pid.
     #[must_use]
-    pub fn processes(&self) -> &[Process] {
+    pub fn processes(&self) -> &[Box<Process>] {
         &self.processes
     }
 
@@ -272,11 +283,15 @@ impl ProcessReader {
 /// A process seen on an earlier sample is gone: its kept `stat` is closed,
 /// it is listed as ended (when it had been read), and kept to stand for a
 /// new one.
+#[expect(
+    clippy::vec_box,
+    reason = "the spares hold boxed processes, as the lists do (see `ProcessReader`)"
+)]
 fn retire(
-    (process, mut stat_file): (Process, Option<File>),
+    (process, mut stat_file): (Box<Process>, Option<File>),
     kept: &mut KeptFiles,
     ended: &mut Vec<Ended>,
-    spare: &mut Vec<Process>,
+    spare: &mut Vec<Box<Process>>,
 ) {
     kept.close(&mut stat_file);
     if process.read {
@@ -288,13 +303,17 @@ fn retire(
 }
 
 /// A process to read `pid` into: a kept one when there is one.
-fn fresh(spare: &mut Vec<Process>, pid: u32) -> Process {
+#[expect(
+    clippy::vec_box,
+    reason = "the spares hold boxed processes, as the lists do (see `ProcessReader`)"
+)]
+fn fresh(spare: &mut Vec<Box<Process>>, pid: u32) -> Box<Process> {
     match spare.pop() {
         Some(mut process) => {
             process.reset(pid);
             process
         }
-        None => Process::new(pid),
+        None => Box::new(Process::new(pid)),
     }
 }
 
@@ -317,3 +336,7 @@ mod memory_tests;
 #[cfg(test)]
 #[path = "ended_tests.rs"]
 mod ended_tests;
+
+#[cfg(test)]
+#[path = "cmdline_tests.rs"]
+mod cmdline_tests;

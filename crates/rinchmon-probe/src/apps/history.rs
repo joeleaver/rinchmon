@@ -1,6 +1,8 @@
 //! Each app's history, in rings of a fixed size that are reused when an
 //! app goes away.
 
+use super::tree::Totals;
+
 /// The last `capacity` values pushed, oldest dropped first. Its storage is
 /// allocated once, when it is made, except for the placeholder the tracker
 /// gives a new app, which has none and is replaced by a ring with storage
@@ -78,25 +80,25 @@ impl<T: Copy + Default> Ring<T> {
     }
 }
 
-/// An app's history: one value a sample, for the hover readout's "Biggest
-/// then" and the 10-minute memory change.
+/// An app's history: its memory, RAM and swap together, at each sample,
+/// for its memory change over the last ten minutes.
+///
+/// It is one ring of 8 bytes a sample: ten minutes at one sample a second
+/// are 4.7 KiB an app. Nothing reads the RAM and swap apart, or the CPU an
+/// app used, back in time: the graphs' readouts keep their own record of
+/// the biggest apps at each sample.
 #[derive(Debug, Clone)]
 pub struct History {
-    /// Its RAM in bytes, as [`Totals::ram`](super::Totals::ram).
-    pub ram: Ring<u64>,
-    /// Its swapped-out memory in bytes, as
-    /// [`Totals::swap`](super::Totals::swap).
-    pub swap: Ring<u64>,
-    /// The CPU its processes used, in threads' worth.
-    pub using: Ring<f32>,
+    /// Its RAM and swapped-out memory together, in bytes:
+    /// [`Totals::ram`] plus
+    /// [`Totals::swap`].
+    pub memory: Ring<u64>,
 }
 
 impl History {
     pub(super) fn new(capacity: usize) -> Self {
         Self {
-            ram: Ring::new(capacity),
-            swap: Ring::new(capacity),
-            using: Ring::new(capacity),
+            memory: Ring::new(capacity),
         }
     }
 
@@ -104,21 +106,27 @@ impl History {
     /// until the tracker gives it one.
     pub(super) const fn unallocated() -> Self {
         Self {
-            ram: Ring::unallocated(),
-            swap: Ring::unallocated(),
-            using: Ring::unallocated(),
+            memory: Ring::unallocated(),
         }
     }
 
     /// Whether it has storage: not [`unallocated`](Self::unallocated).
     pub(super) fn is_allocated(&self) -> bool {
-        self.ram.capacity() > 0
+        self.memory.capacity() > 0
+    }
+
+    /// How many samples it can hold.
+    pub(super) fn capacity(&self) -> usize {
+        self.memory.capacity()
     }
 
     pub(super) fn clear(&mut self) {
-        self.ram.clear();
-        self.swap.clear();
-        self.using.clear();
+        self.memory.clear();
+    }
+
+    /// Adds a sample of `totals`.
+    pub(super) fn push(&mut self, totals: &Totals) {
+        self.memory.push(totals.ram.saturating_add(totals.swap));
     }
 
     /// How much its RAM and swap together changed over the last `samples`
@@ -126,15 +134,12 @@ impl History {
     /// younger than that. `None` until it has two samples.
     #[must_use]
     pub fn memory_change(&self, samples: usize) -> Option<i64> {
-        let held = self.ram.len().min(self.swap.len());
+        let held = self.memory.len();
         if held < 2 || samples == 0 {
             return None;
         }
         let back = samples.min(held - 1);
-        let total = |back| {
-            let total = self.ram.back(back)? + self.swap.back(back)?;
-            i64::try_from(total).ok()
-        };
+        let total = |back| i64::try_from(self.memory.back(back)?).ok();
         Some(total(0)? - total(back)?)
     }
 
@@ -143,7 +148,7 @@ impl History {
     /// rather than the app's life so far.
     #[must_use]
     pub fn holds(&self, samples: usize) -> bool {
-        self.ram.len().min(self.swap.len()) > samples
+        self.memory.len() > samples
     }
 }
 
@@ -171,12 +176,15 @@ mod tests {
     #[test]
     fn memory_change_is_against_the_oldest_held() {
         let mut history = History::new(600);
-        history.ram.push(100);
-        history.swap.push(10);
+        let totals = |ram, swap| Totals {
+            ram,
+            swap,
+            ..Totals::default()
+        };
+        history.push(&totals(100, 10));
         assert_eq!(history.memory_change(600), None);
         for ram in [150, 90, 400] {
-            history.ram.push(ram);
-            history.swap.push(20);
+            history.push(&totals(ram, 20));
         }
         assert_eq!(history.memory_change(1), Some(310));
         assert_eq!(history.memory_change(600), Some(310));

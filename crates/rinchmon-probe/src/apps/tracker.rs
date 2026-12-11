@@ -117,7 +117,7 @@ impl App {
         self.first_root
     }
 
-    /// Its history, one value a sample.
+    /// Its history: its memory, one value a sample.
     #[must_use]
     pub fn history(&self) -> &History {
         &self.history
@@ -204,7 +204,7 @@ impl AppTracker {
     /// app that appeared since the last update has them all read; the
     /// others keep what they last read, which their
     /// [`CgroupStats::cpu_using`] is taken over.
-    pub fn update(&mut self, processes: &[Process], at: Instant, reads: CgroupReads) {
+    pub fn update(&mut self, processes: &[Box<Process>], at: Instant, reads: CgroupReads) {
         for app in &mut self.apps {
             app.seen = false;
         }
@@ -239,15 +239,12 @@ impl AppTracker {
                     .read(path, stats, &mut app.last_cpu, at, memory_stat);
                 app.cgroup_read = true;
             }
-            let totals = &app.totals;
-            app.history.ram.push(totals.ram);
-            app.history.swap.push(totals.swap);
-            app.history.using.push(totals.using);
+            app.history.push(&app.totals);
         }
     }
 
     /// Puts each process in an app, making the apps not seen before.
-    fn resolve(&mut self, processes: &[Process]) {
+    fn resolve(&mut self, processes: &[Box<Process>]) {
         self.resolved.clear();
         self.resolved.resize(processes.len(), UNRESOLVED);
         for start in 0..processes.len() {
@@ -264,7 +261,7 @@ impl AppTracker {
                 self.chain.push(at);
                 let ppid = processes[at].stat().ppid;
                 let parent = processes
-                    .binary_search_by_key(&ppid, Process::pid)
+                    .binary_search_by_key(&ppid, |process| process.pid())
                     .ok()
                     .filter(|&parent| {
                         ppid > 1
@@ -436,8 +433,7 @@ impl AppTracker {
                 }
                 Key::Kernel => self.kernel = None,
             }
-            if self.spare.len() < SPARE_HISTORIES
-                && app.history.ram.capacity() == self.capacity.max(1)
+            if self.spare.len() < SPARE_HISTORIES && app.history.capacity() == self.capacity.max(1)
             {
                 self.spare.push(app.history);
             }

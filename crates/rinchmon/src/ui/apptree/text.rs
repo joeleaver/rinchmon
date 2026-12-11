@@ -200,10 +200,10 @@ impl fmt::Display for More {
 #[cfg(test)]
 mod tests {
     use super::{MemoryAge, RowNow, young};
-    use crate::apptable::{Change, Row};
+    use crate::apptable::{AppTable, Change, Row};
 
     fn row(processes: u32, resident_only: u32, age: Option<u64>) -> RowNow {
-        let mut row = RowNow::of(&Row::default());
+        let mut row = RowNow::of(&AppTable::default(), &Row::default());
         row.figures.processes = processes;
         row.figures.resident_only = resident_only;
         row.memory_age = age;

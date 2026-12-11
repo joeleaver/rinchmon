@@ -130,11 +130,11 @@ pub(super) struct Scratch {
 /// Links each node of `nodes` (one a process, with its app set) to its
 /// parent in the same app and to its children, and adds up the subtrees.
 /// Roots are left for the caller to chain, as their `next_sibling`.
-pub(super) fn link(processes: &[Process], nodes: &mut [Node], scratch: &mut Scratch) {
+pub(super) fn link(processes: &[Box<Process>], nodes: &mut [Node], scratch: &mut Scratch) {
     for (index, process) in processes.iter().enumerate() {
         let ppid = process.stat().ppid;
         let parent = processes
-            .binary_search_by_key(&ppid, Process::pid)
+            .binary_search_by_key(&ppid, |process| process.pid())
             .ok()
             .filter(|&parent| parent != index && nodes[parent].app == nodes[index].app);
         let node = &mut nodes[index];

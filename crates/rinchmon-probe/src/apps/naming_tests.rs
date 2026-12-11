@@ -360,7 +360,7 @@ fn a_session_is_named_by_its_project() {
         .map(|at| {
             label(
                 &processes[at],
-                at.checked_sub(1).map(|parent| &processes[parent]),
+                at.checked_sub(1).map(|parent| &*processes[parent]),
             )
         })
         .collect();

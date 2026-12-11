@@ -62,7 +62,7 @@ fn collectors(root: &Path) -> Collectors {
 fn app<'a>(table: &'a AppTable, name: &str) -> (u32, &'a Row) {
     table
         .apps()
-        .find(|(_, row)| row.label == name)
+        .find(|(_, row)| table.text(row.label) == name)
         .unwrap_or_else(|| panic!("an app named {name}"))
 }
 
@@ -77,7 +77,7 @@ fn instances_merge_by_desktop_entry_down_to_processes() {
     assert_eq!(firefox.card.instances, 2);
     assert_eq!(firefox.figures.processes, 4);
     assert_eq!(firefox.depth, 0);
-    assert_eq!(firefox.tag, "app");
+    assert_eq!(table.text(firefox.tag), "app");
     let mut heads: Vec<u32> = table
         .children(at)
         .map(|(_, row)| row.pid().expect("a process"))
@@ -90,9 +90,12 @@ fn instances_merge_by_desktop_entry_down_to_processes() {
         .expect("the first window");
     assert_eq!(row.depth, 1);
     assert_eq!(row.figures.processes, 2, "it and its child");
-    assert_eq!(row.card.command, "firefox --flag");
+    assert_eq!(table.text(row.card.command), "firefox --flag");
     assert_eq!(row.card.nice, Some(0));
-    assert_eq!(row.card.cgroup, "app-org.mozilla.firefox-900.scope");
+    assert_eq!(
+        table.text(row.card.cgroup),
+        "app-org.mozilla.firefox-900.scope"
+    );
     let child: Vec<_> = table.children(head).map(|(_, row)| row.pid()).collect();
     assert_eq!(child, [Some(901)]);
 }
@@ -143,11 +146,61 @@ fn an_ended_process_stays_greyed_for_a_while() {
         .and_then(|parent| table.row(parent))
         .expect("still under its parent");
     assert_eq!(parent.pid(), Some(950));
+    assert_eq!(command_of(&table, 951), "Isolated Web Co --flag");
 
     fill(&mut table, &mut collectors, later + ENDED_FOR / 2);
     assert_eq!(table.rows().len(), rows, "still kept");
+    assert_eq!(
+        command_of(&table, 951),
+        "Isolated Web Co --flag",
+        "its card's text kept with it"
+    );
     fill(&mut table, &mut collectors, later + ENDED_FOR);
     assert_eq!(table.rows().len(), rows - 1, "gone");
+}
+
+#[test]
+fn an_ended_process_keeps_its_ended_children_under_it() {
+    let dir = machine();
+    let mut collectors = collectors(dir.path());
+    let mut table = AppTable::default();
+    let at = Instant::now();
+    fill(&mut table, &mut collectors, at);
+    let rows = table.rows().len();
+    for pid in [950, 951] {
+        std::fs::remove_dir_all(dir.path().join(format!("proc/{pid}"))).expect("removed");
+    }
+    let later = at + Duration::from_secs(1);
+    fill(&mut table, &mut collectors, later);
+    assert_eq!(table.rows().len(), rows, "both kept, marked");
+    let find = |table: &AppTable, pid| {
+        let (at, row) = table
+            .rows()
+            .iter()
+            .enumerate()
+            .find(|(_, row)| row.pid() == Some(pid))
+            .expect("a row for the process");
+        (u32::try_from(at).expect("a row index"), *row)
+    };
+    let (head, row) = find(&table, 950);
+    assert_eq!(row.ended, Some(later));
+    let app = table
+        .row(row.parent.expect("under its app"))
+        .expect("its app");
+    assert_eq!((table.text(app.label), app.ended), ("firefox", None));
+    let (_, child) = find(&table, 951);
+    assert_eq!(child.parent, Some(head), "under its ended parent");
+    assert_eq!(table.text(child.label), "Isolated Web Co");
+    assert_eq!(table.children(head).count(), 1);
+
+    // Copied, as the window copies it, the ended rows say the same.
+    let mut copy = AppTable::default();
+    copy.clone_from(&table);
+    assert_eq!(copy, table);
+    assert_eq!(command_of(&copy, 951), "Isolated Web Co --flag");
+
+    fill(&mut table, &mut collectors, later + ENDED_FOR);
+    assert_eq!(table.rows().len(), rows - 2, "both gone");
 }
 
 #[test]
@@ -160,6 +213,20 @@ fn a_copy_is_the_same_table() {
     copy.clone_from(&table);
     assert_eq!(copy, table);
     assert_eq!(copy.apps().count(), table.apps().count());
+    for pid in [900, 951] {
+        assert_eq!(command_of(&copy, pid), command_of(&table, pid));
+    }
+    assert_eq!(command_of(&copy, 900), "firefox --flag");
+}
+
+/// The command line the card of process `pid`'s row shows.
+fn command_of(table: &AppTable, pid: u32) -> &str {
+    let row = table
+        .rows()
+        .iter()
+        .find(|row| row.pid() == Some(pid))
+        .expect("a row for the process");
+    table.text(row.card.command)
 }
 
 #[test]
@@ -218,7 +285,7 @@ fn a_process_row_shows_its_memory_change_marked_while_young() {
 fn a_long_command_line_is_kept_to_what_a_card_shows() {
     let dir = machine();
     // Two-byte characters, so the cut falls inside one unless it is made
-    // between them.
+    // between them; 8,000 bytes, past what the probe keeps too.
     let long = format!("/opt/app/bin/app\0--x={}\0", "é".repeat(4_000));
     std::fs::write(dir.path().join("proc/900/cmdline"), &long).expect("written");
     let mut collectors = collectors(dir.path());
@@ -229,13 +296,49 @@ fn a_long_command_line_is_kept_to_what_a_card_shows() {
         .children(firefox)
         .find(|(_, row)| row.pid() == Some(900))
         .expect("the long process");
-    let command = &row.card.command;
-    assert!(command.len() <= CARD_TEXT && command.len() > CARD_TEXT - 2);
+    let command = table.text(row.card.command);
+    assert!(command.len() <= CARD_TEXT && command.len() > CARD_TEXT - 4);
     assert!(command.starts_with("/opt/app/bin/app --x=éé"));
+    assert!(command.ends_with("é…"), "the cut is marked: {command}");
     assert_eq!(
-        command.capacity(),
-        CARD_TEXT,
-        "the buffer is made its size once"
+        table.text(row.card.cgroup),
+        "app-org.mozilla.firefox-900.scope"
     );
-    assert_eq!(row.card.cgroup, "app-org.mozilla.firefox-900.scope");
+    assert_eq!(
+        table.text.len(),
+        shown_text(&table),
+        "the table's text is what its rows show, and nothing more"
+    );
+}
+
+#[test]
+fn the_text_a_table_keeps_follows_its_rows() {
+    let dir = machine();
+    let long = format!("/opt/app/bin/app\0--x={}\0", "x".repeat(200));
+    std::fs::write(dir.path().join("proc/900/cmdline"), &long).expect("written");
+    let mut collectors = collectors(dir.path());
+    let mut table = AppTable::default();
+    let at = Instant::now();
+    fill(&mut table, &mut collectors, at);
+    let with_long = table.text.len();
+    assert_eq!(with_long, shown_text(&table));
+    // The long one ends: once its row is gone, the text is the rest's.
+    std::fs::remove_dir_all(dir.path().join("proc/900")).expect("ended");
+    fill(&mut table, &mut collectors, at + ENDED_FOR * 2);
+    fill(&mut table, &mut collectors, at + ENDED_FOR * 4);
+    assert!(
+        !table.rows().iter().any(|row| row.pid() == Some(900)),
+        "gone"
+    );
+    assert_eq!(table.text.len(), shown_text(&table));
+    assert!(table.text.len() + 200 < with_long);
+}
+
+/// The bytes of text `table`'s rows show: their labels, tags and cards.
+fn shown_text(table: &AppTable) -> usize {
+    table
+        .rows()
+        .iter()
+        .map(|row| table.says(row).into_iter().map(str::len).sum::<usize>())
+        .sum()
 }

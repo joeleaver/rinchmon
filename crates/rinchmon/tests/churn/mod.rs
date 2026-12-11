@@ -20,9 +20,9 @@
 //! come from a fixed seed ([`Random`]), so every run moves the same way.
 
 mod counters;
-mod files;
+pub(crate) mod files;
 mod memory;
-mod processes;
+pub(crate) mod processes;
 mod random;
 mod sensors;
 
@@ -61,13 +61,22 @@ impl Churn {
     /// processes of its own running beside the fixture's once it has
     /// started them ([`Processes`]).
     pub(crate) fn crowded(fixture: &str, running: usize) -> io::Result<Self> {
+        Self::moving(fixture, |root| Processes::capture(root, running))
+    }
+
+    /// A moving copy of the fixture at `fixture`, its processes started
+    /// and ended by the mover `processes` makes from the copy's root.
+    pub(crate) fn moving<M: Mover + 'static>(
+        fixture: &str,
+        processes: impl FnOnce(&Path) -> io::Result<M>,
+    ) -> io::Result<Self> {
         let dir = tempfile::tempdir()?;
         crate::fixture::copy_tree(Path::new(fixture), dir.path())?;
         let movers: Vec<Box<dyn Mover>> = vec![
             Box::new(Counters),
             Box::new(Memory::capture(dir.path())?),
             Box::new(Sensors::find(dir.path())?),
-            Box::new(Processes::capture(dir.path(), running)?),
+            Box::new(processes(dir.path())?),
         ];
         Ok(Self {
             dir,

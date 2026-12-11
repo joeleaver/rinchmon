@@ -7,7 +7,6 @@ use std::io::{ErrorKind, Read as _};
 use std::path::Path;
 use std::time::Instant;
 
-use super::Process;
 use super::io::parse_io;
 use super::kept::KeptFiles;
 use super::listing::Lister;
@@ -17,6 +16,7 @@ use super::parse::{
 };
 use super::project::{RepoRoot, find_repo, project_of};
 use super::reader::{Ended, Reads};
+use super::{CMDLINE_KEPT, Cut, Process};
 use crate::error::Unavailable;
 use crate::source::Source;
 
@@ -228,16 +228,30 @@ impl Files {
         self.delay_accounting = self.read_text().is_ok() && self.buf.trim() == "1";
     }
 
+    /// Reads the command line's first [`CMDLINE_KEPT`] bytes, into a
+    /// buffer fitted to them ([`fit`]). No more than that and two bytes is
+    /// read: one past what is kept, and the NUL that ends the last
+    /// argument, tell whether there was more.
     fn read_cmdline(&mut self, process: &mut Process) {
+        const LIMIT: u64 = CMDLINE_KEPT as u64 + 2;
         self.set_path(process.pid, "cmdline");
         self.bytes.clear();
         let read = File::open(Path::new(&self.path))
-            .and_then(|mut file| file.read_to_end(&mut self.bytes));
+            .and_then(|file| file.take(LIMIT).read_to_end(&mut self.bytes));
         process.cmdline_read = read.map(drop).map_err(|error| Unavailable::from(&error));
         process.cmdline.clear();
+        process.cmdline_cut = Cut::Whole;
         if process.cmdline_read.is_ok() {
             let args = self.bytes.strip_suffix(b"\0").unwrap_or(&self.bytes);
-            process.cmdline.push_str(&String::from_utf8_lossy(args));
+            let text = String::from_utf8_lossy(args);
+            let end = text.floor_char_boundary(CMDLINE_KEPT);
+            process.cmdline_cut = match text.get(end..) {
+                Some("") | None => Cut::Whole,
+                Some(rest) if rest.starts_with(['\0', ' ']) => Cut::BeforeSeparator,
+                Some(_) => Cut::InWord,
+            };
+            fit(&mut process.cmdline, end);
+            process.cmdline.push_str(&text[..end]);
         }
     }
 
@@ -373,5 +387,23 @@ impl Files {
         } else {
             Err(Unavailable::Unreadable(ErrorKind::NotFound))
         }
+    }
+}
+
+/// The least room [`fit`] leaves a buffer: below it, shrinking saves less
+/// than the allocator's own overhead.
+const LEAST_ROOM: usize = 64;
+
+/// Makes the empty `buffer` ready to take `len` bytes: grown to exactly
+/// that when it is smaller, and shrunk to it when it is more than twice as
+/// large (and past [`LEAST_ROOM`]), so a buffer reused by process after
+/// process follows what it holds rather than the longest it ever held.
+/// Either costs one allocation, when a process appears or runs another
+/// program; a buffer that fits is left alone.
+pub(super) fn fit(buffer: &mut String, len: usize) {
+    if buffer.capacity() < len {
+        buffer.reserve_exact(len);
+    } else if buffer.capacity() > len.saturating_mul(2).max(LEAST_ROOM) {
+        buffer.shrink_to(len);
     }
 }

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use rinchmon_probe::Source;
 use rinchmon_probe::apps::{AppKind, AppTracker, CgroupReads, UnitKind};
-use rinchmon_probe::process::{Process, ProcessReader, Reads};
+use rinchmon_probe::process::{ProcessReader, Reads};
 
 /// Every pid in any of the fixtures, to read the waiting of all of them.
 const EVERY_PID: &[u32] = &[
@@ -90,7 +90,7 @@ fn a_process_that_ended_mid_read_is_left_out() {
     let processes = reader
         .sample(Instant::now(), &Reads::default())
         .expect("lists");
-    let pids: Vec<_> = processes.iter().map(Process::pid).collect();
+    let pids: Vec<_> = processes.iter().map(|process| process.pid()).collect();
     assert_eq!(pids, [1, 2, 3, 410, 520, 521, 522, 540, 600]);
     assert_eq!(reader.ended(), [], "never read, so never ended");
 }

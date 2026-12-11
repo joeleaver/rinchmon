@@ -6,9 +6,11 @@ use std::time::{Duration, Instant};
 
 use rinchmon_probe::apps::{App, AppKind, Label, UnitKind, label};
 use rinchmon_probe::process::{Process, clock_ticks_per_second};
+use rinchmon_probe::room::make_room;
 use rinchmon_probe::sampler::Processes;
 
-use super::{AppTable, Change, ENDED_FOR, Row, RowId};
+use super::text::Shown;
+use super::{AppTable, Change, Row, RowId, Text};
 
 /// What filling keeps between samples so as not to allocate.
 #[derive(Debug, Default)]
@@ -17,6 +19,9 @@ pub(super) struct Scratch {
     rows_of: Vec<u32>,
     /// Processes waiting to be put in rows, parents before children.
     stack: Vec<usize>,
+    /// The identity of each app's row, in the sample's order of apps,
+    /// then of each process's, in its order of processes.
+    ids: Vec<RowId>,
 }
 
 /// An identity built from `parts`, the same on every sample of a run.
@@ -30,7 +35,7 @@ fn identity(parts: impl Hash) -> RowId {
 
 /// An app's identity: its desktop entry's when it has one, so that its
 /// instances merge into one row, else its unit's or heading process's.
-fn app_id(app: &App, processes: &[Process]) -> RowId {
+fn app_id(app: &App, processes: &[Box<Process>]) -> RowId {
     if let Some(desktop) = app.desktop_id() {
         return identity(("desktop", desktop));
     }
@@ -66,23 +71,31 @@ impl AppTable {
     /// worth). `None` (the processes could not be read) leaves only the
     /// rows that ended lately.
     pub fn fill(&mut self, processes: Option<&Processes<'_>>, at: Instant, change_over: usize) {
-        std::mem::swap(&mut self.rows, &mut self.previous);
-        self.previous_len = self.len;
-        self.len = 0;
+        let mut ids = std::mem::take(&mut self.scratch.ids);
+        ids.clear();
+        if let Some(sample) = processes {
+            make_room(&mut ids, sample.apps.len() + sample.processes.len());
+            ids.extend(sample.apps.iter().map(|app| app_id(app, sample.processes)));
+            ids.extend(sample.processes.iter().map(|process| process_id(process)));
+        }
+        self.set_ended_aside(&ids, at);
+        self.scratch.ids = ids;
+        self.rows.clear();
+        self.text.clear();
         self.first_app = None;
         self.index.clear();
         self.read = processes.is_some();
         self.io_measured = processes.is_some_and(|processes| processes.delay_accounting);
         if let Some(processes) = processes {
             self.fill_apps(processes, at, change_over);
-            for row in &mut self.rows[..self.len] {
+            for row in &mut self.rows {
                 row.memory_age = row
                     .figures
                     .memory_read
                     .map(|read| at.saturating_duration_since(read));
             }
         }
-        self.keep_ended(at);
+        self.add_ended();
     }
 
     fn fill_apps(&mut self, sample: &Processes<'_>, at: Instant, change_over: usize) {
@@ -90,8 +103,8 @@ impl AppTable {
         self.scratch.rows_of.clear();
         self.scratch.rows_of.resize(processes.len(), u32::MAX);
         let ticks = clock_ticks_per_second().max(1);
-        for app in sample.apps {
-            let id = app_id(app, processes);
+        for (at_app, app) in sample.apps.iter().enumerate() {
+            let id = self.scratch.ids[at_app];
             let group = if let Some(&group) = self.index.get(&id) {
                 let row = &mut self.rows[group as usize];
                 row.figures.add(app.totals());
@@ -115,8 +128,8 @@ impl AppTable {
             } else {
                 let group = self.slot(id, None);
                 let row = &mut self.rows[group as usize];
-                set(&mut row.label, app.name());
-                set(&mut row.tag, kind_tag(app.kind()));
+                row.label = whole(&mut self.text, app.name());
+                row.tag = whole(&mut self.text, kind_tag(app.kind()));
                 row.figures = *app.totals();
                 row.change = app_change(app, change_over);
                 row.card.instances = 1;
@@ -125,13 +138,14 @@ impl AppTable {
                 row.card.cache = parts.cache;
                 row.card.unmapped = parts.unmapped;
                 row.card.kernel = parts.kernel;
-                match app.first_root() {
-                    Some(root) => fill_card(&mut row.card, &processes[root], ticks),
-                    None => clear_card(&mut row.card),
-                }
-                if let Some(cgroup) = app.cgroup_path() {
-                    set_cgroup(&mut row.card, cgroup);
-                }
+                let root = app.first_root().map(|root| &*processes[root]);
+                fill_card(
+                    &mut row.card,
+                    &mut self.text,
+                    root,
+                    app.cgroup_path(),
+                    ticks,
+                );
                 group
             };
             self.fill_processes(sample, app, group, at, ticks);
@@ -161,7 +175,8 @@ impl AppTable {
             let parent_row = node
                 .parent
                 .map_or(group, |parent| self.scratch.rows_of[parent]);
-            let row_at = self.slot(process_id(process), Some(parent_row));
+            let id = self.scratch.ids[sample.apps.len() + at];
+            let row_at = self.slot(id, Some(parent_row));
             self.scratch.rows_of[at] = row_at;
             let row = &mut self.rows[row_at as usize];
             row.process = Some(process.id());
@@ -170,9 +185,9 @@ impl AppTable {
                 bytes: change.bytes,
                 full: change.is_full(),
             });
-            let parent = node.parent.map(|parent| &processes[parent]);
-            write_label(row, label(process, parent));
-            fill_card(&mut row.card, process, ticks);
+            let parent = node.parent.map(|parent| &*processes[parent]);
+            write_label(row, &mut self.text, label(process, parent));
+            fill_card(&mut row.card, &mut self.text, Some(process), None, ticks);
             row.card.charged = None;
             row.card.cache = None;
             row.card.unmapped = None;
@@ -183,44 +198,6 @@ impl AppTable {
                 self.scratch.stack.push(at);
                 child = nodes[at].next_sibling;
             }
-        }
-    }
-
-    /// Keeps the last sample's rows that are gone from this one, for
-    /// [`ENDED_FOR`] after they ended, marked.
-    fn keep_ended(&mut self, at: Instant) {
-        for old in 0..self.previous_len {
-            let row = &self.previous[old];
-            if self.index.contains_key(&row.id) {
-                continue;
-            }
-            let ended = row.ended.unwrap_or(at);
-            if at.saturating_duration_since(ended) >= ENDED_FOR {
-                continue;
-            }
-            // Its parent is kept or still running, or it goes too: rows
-            // come parents first, so a kept parent is already in.
-            let parent = match row.parent {
-                None => None,
-                Some(parent) => {
-                    let parent_id = self.previous[parent as usize].id;
-                    match self.index.get(&parent_id) {
-                        Some(&parent) => Some(parent),
-                        None => continue,
-                    }
-                }
-            };
-            let id = row.id;
-            let new = self.slot(id, parent);
-            let (row, slot) = (&self.previous[old], &mut self.rows[new as usize]);
-            slot.process = row.process;
-            slot.label.clone_from(&row.label);
-            slot.tag.clone_from(&row.tag);
-            slot.figures = row.figures;
-            slot.change = row.change;
-            slot.memory_age = row.memory_age;
-            slot.card.clone_from(&row.card);
-            slot.ended = Some(ended);
         }
     }
 
@@ -241,7 +218,7 @@ impl AppTable {
     #[cfg(test)]
     pub(crate) fn set_label(&mut self, id: RowId, label: &str) {
         let index = self.index[&id];
-        set(&mut self.rows[index as usize].label, label);
+        self.rows[index as usize].label = whole(&mut self.text, label);
     }
 
     /// Makes the row `id` the process `pid`, run by `command`.
@@ -250,7 +227,9 @@ impl AppTable {
         let index = self.index[&id];
         let row = &mut self.rows[index as usize];
         row.process = Some((pid, 0));
-        set_shown(&mut row.card.command, command);
+        let mut shown = Shown::new(&mut self.text);
+        shown.push(command);
+        row.card.command = shown.end();
     }
 
     /// Ends the row `id` at `at`, as a process that is gone.
@@ -263,19 +242,16 @@ impl AppTable {
     /// Empties the table, as a fill does before adding rows.
     #[cfg(test)]
     pub(crate) fn clear_rows(&mut self) {
-        self.len = 0;
+        self.rows.clear();
+        self.text.clear();
         self.first_app = None;
         self.index.clear();
     }
 
     /// A row for `id` under `parent` (or among the apps), linked in and
-    /// indexed, its links and end cleared; the caller fills the rest.
-    fn slot(&mut self, id: RowId, parent: Option<u32>) -> u32 {
-        if self.len == self.rows.len() {
-            self.rows.push(Row::default());
-        }
-        let at = u32::try_from(self.len).unwrap_or(u32::MAX);
-        self.len += 1;
+    /// indexed, and otherwise empty: the caller fills the rest.
+    pub(super) fn slot(&mut self, id: RowId, parent: Option<u32>) -> u32 {
+        let at = u32::try_from(self.rows.len()).unwrap_or(u32::MAX);
         let depth = parent.map_or(0, |parent| {
             self.rows[parent as usize].depth.saturating_add(1)
         });
@@ -287,15 +263,15 @@ impl AppTable {
             }
             None => self.first_app.replace(at),
         };
-        let row = &mut self.rows[at as usize];
-        row.id = id;
-        row.parent = parent;
-        row.depth = depth;
-        row.first_child = None;
-        row.next_sibling = next_sibling;
-        row.children = 0;
-        row.process = None;
-        row.ended = None;
+        let len = self.rows.len();
+        make_room(&mut self.rows, len + 1);
+        self.rows.push(Row {
+            id,
+            parent,
+            depth,
+            next_sibling,
+            ..Row::default()
+        });
         self.index.insert(id, at);
         at
     }
@@ -340,99 +316,91 @@ fn sum<T: std::ops::Add<Output = T>>(a: Option<T>, b: Option<T>) -> Option<T> {
     }
 }
 
-/// Sets `into` to `text`, keeping its buffer.
-fn set(into: &mut String, text: &str) {
-    into.clear();
-    into.push_str(text);
+/// Writes `piece` whole at the end of `text`, the table's: a row's label
+/// or tag.
+fn whole(text: &mut String, piece: &str) -> Text {
+    Text::written(text, |text| text.push_str(piece))
 }
 
-/// Writes a process's label and tag into `row`.
-fn write_label(row: &mut Row, label: Label<'_>) {
-    row.label.clear();
-    row.tag.clear();
-    // Writing to a `String` cannot fail.
-    let _ = match label {
+/// Writes a process's label and tag at the end of `text`, the table's,
+/// pointing `row` at them.
+fn write_label(row: &mut Row, text: &mut String, label: Label<'_>) {
+    match label {
         Label::Session { project, runs } => {
-            row.label.push_str(&project.name);
-            if let Some(worktree) = &project.worktree {
-                row.label.push_str(" › ");
-                row.label.push_str(worktree);
-            }
-            write!(row.tag, "{runs}")
+            row.label = Text::written(text, |text| {
+                text.push_str(&project.name);
+                if let Some(worktree) = &project.worktree {
+                    text.push_str(" › ");
+                    text.push_str(worktree);
+                }
+            });
+            row.tag = Text::written(text, |text| {
+                // Writing to a `String` cannot fail.
+                let _ = write!(text, "{runs}");
+            });
         }
         Label::Program { name, role } => {
-            row.label.push_str(name);
-            row.tag.push_str(role.unwrap_or(""));
-            Ok(())
+            row.label = whole(text, name);
+            row.tag = whole(text, role.unwrap_or(""));
         }
         Label::Kernel { name, tag } => {
-            row.label.push_str(name);
-            row.tag.push_str(tag);
-            Ok(())
+            row.label = whole(text, name);
+            row.tag = whole(text, tag);
         }
-    };
+    }
 }
 
-/// Fills a name card's folder, command, start and priority from `process`.
-fn fill_card(card: &mut super::Card, process: &Process, ticks: u64) {
-    set_shown(&mut card.folder, process.cwd().unwrap_or(""));
-    card.command.clear();
-    for (at, arg) in process.args().enumerate() {
+/// Fills a name card's text, start and priority from `process` (an app's
+/// first), writing its text into `text`, the table's: its cgroup is
+/// `cgroup`'s when given (an app's unit), else the process's. With no
+/// process, only the cgroup given is known.
+fn fill_card(
+    card: &mut super::Card,
+    text: &mut String,
+    process: Option<&Process>,
+    cgroup: Option<&str>,
+    ticks: u64,
+) {
+    let Some(process) = process else {
+        card.folder = Text::default();
+        card.command = Text::default();
+        card.started = None;
+        card.nice = None;
+        card.cgroup = shown(text, last_part(cgroup.unwrap_or("")));
+        return;
+    };
+    card.folder = shown(text, process.cwd().unwrap_or(""));
+    let mut command = Shown::new(text);
+    for (at, arg) in process.cmdline().unwrap_or("").split('\0').enumerate() {
         if at > 0 {
-            push_shown(&mut card.command, " ");
+            command.push(" ");
         }
-        push_shown(&mut card.command, arg);
+        command.push(arg);
     }
+    if process.cmdline_cut() {
+        command.mark();
+    }
+    card.command = command.end();
     let start = process.stat().start_ticks;
     card.started = Some(Duration::from_secs(start / ticks) + tick_part(start % ticks, ticks));
     card.nice = Some(process.stat().nice);
-    let cgroup = process
-        .cgroup()
-        .ok()
-        .flatten()
-        .map_or("", |cgroup| cgroup.path);
-    set_cgroup(card, cgroup);
+    let own = process.cgroup().ok().flatten().map(|cgroup| cgroup.path);
+    card.cgroup = shown(text, last_part(cgroup.or(own).unwrap_or("")));
 }
 
-/// Writes the last part of the cgroup path `path`, the one a card shows,
-/// into `card`.
-fn set_cgroup(card: &mut super::Card, path: &str) {
-    set_shown(&mut card.cgroup, path.rsplit('/').next().unwrap_or(""));
+/// The last part of the cgroup path `path`, the one a card shows.
+fn last_part(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or("")
 }
 
-/// Sets the card text `into` to as much of `text` as it keeps
-/// ([`push_shown`]).
-fn set_shown(into: &mut String, text: &str) {
-    into.clear();
-    push_shown(into, text);
-}
-
-/// Adds as much of `text` to the card text `into` as keeps it within
-/// [`CARD_TEXT`](super::CARD_TEXT) bytes, cut between characters. The
-/// buffer is made that size once, so it never grows past it, whatever a
-/// process's command line holds.
-fn push_shown(into: &mut String, text: &str) {
-    if into.capacity() < super::CARD_TEXT {
-        into.reserve_exact(super::CARD_TEXT - into.len());
-    }
-    let room = super::CARD_TEXT.saturating_sub(into.len());
-    let mut end = text.len().min(room);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    into.push_str(&text[..end]);
+/// Writes as much of `piece` as a card keeps at the end of `text`.
+fn shown(text: &mut String, piece: &str) -> Text {
+    let mut shown = Shown::new(text);
+    shown.push(piece);
+    shown.end()
 }
 
 /// `ticks` of a second that has `per_second` of them.
 fn tick_part(ticks: u64, per_second: u64) -> Duration {
     Duration::from_nanos(ticks.saturating_mul(1_000_000_000) / per_second)
-}
-
-/// Empties a name card's text.
-fn clear_card(card: &mut super::Card) {
-    card.folder.clear();
-    card.command.clear();
-    card.started = None;
-    card.nice = None;
-    card.cgroup.clear();
 }

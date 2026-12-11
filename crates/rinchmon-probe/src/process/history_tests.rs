@@ -111,12 +111,7 @@ fn a_point_is_the_average_over_its_span() {
         Unread::default(),
         "its memory and I/O are read"
     );
-    let points: Vec<Point> = histories
-        .of((10, 1_000))
-        .expect("running")
-        .iter()
-        .copied()
-        .collect();
+    let points: Vec<Point> = histories.of((10, 1_000)).expect("running").iter().collect();
     assert_eq!(
         points,
         [Point {
@@ -143,7 +138,7 @@ fn what_cannot_be_read_is_not_known() {
     let start = Instant::now();
     step(&mut reader, &mut histories, start);
     step(&mut reader, &mut histories, start + Duration::from_secs(1));
-    let point = *histories
+    let point = histories
         .of((10, 1_000))
         .and_then(|points| points.iter().next_back())
         .expect("a point");
@@ -187,7 +182,7 @@ fn a_kernel_threads_io_is_read_as_any_processs() {
     step(&mut reader, &mut histories, start);
     io(&dir, 10, 8_192, 4_096);
     step(&mut reader, &mut histories, start + Duration::from_secs(1));
-    let point = *histories
+    let point = histories
         .of((10, 1_000))
         .and_then(|points| points.iter().next_back())
         .expect("a point");

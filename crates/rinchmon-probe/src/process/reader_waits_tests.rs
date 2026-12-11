@@ -9,7 +9,7 @@ use crate::test_support::{FakeProcess, desktop, fake_process, scratch, write};
 const SESSION: u32 = 2_537_086;
 const DESKTOP_APP: u32 = 1_507_891;
 
-fn find(processes: &[Process], pid: u32) -> &Process {
+fn find(processes: &[Box<Process>], pid: u32) -> &Process {
     processes
         .iter()
         .find(|process| process.pid() == pid)

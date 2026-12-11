@@ -47,7 +47,7 @@ impl Action {
             Self::History => {
                 let opening = tree.data.latest.with(|frame| {
                     let (_, row) = frame.apps.find(id)?;
-                    Some((row.process?, row.label.clone()))
+                    Some((row.process?, frame.apps.text(row.label).to_owned()))
                 });
                 if let Some((process, label)) = opening {
                     tree.open.open(process, label);
