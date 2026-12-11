@@ -1,0 +1,163 @@
+//! A tree's filter field, in its panel's header in Advanced mode: what is
+//! typed into it, how many processes match, and the keys the panel hands
+//! it. Typing anywhere in the panel goes into the field; Esc clears it.
+
+use std::fmt;
+
+use rinch::prelude::*;
+use rinch::reactive::{Effect, untracked};
+
+use super::TreeKind;
+use crate::settings::Detail;
+use crate::ui::Choices;
+
+/// A tree's filter, shared by its panel's header and the tree: one each
+/// for Load and Memory.
+#[derive(Debug, Clone, Copy)]
+pub(in crate::ui) struct TreeFilter {
+    /// The text in the field.
+    pub(super) text: Signal<String>,
+    /// How many running processes match; `None` while no filter is on.
+    pub(super) matching: Signal<Option<u32>>,
+    /// Whether the tree is in Simple mode, which has no filter.
+    simple: Memo<bool>,
+}
+
+impl TreeFilter {
+    /// The filter of the tree of `kind`: emptied whenever the tree is in
+    /// Simple mode.
+    pub(in crate::ui) fn new(kind: TreeKind) -> Self {
+        let choices = use_context::<Choices>();
+        let simple = Memo::new(move || {
+            choices.settings.with(|settings| kind.detail(settings)) == Detail::Simple
+        });
+        let filter = Self {
+            text: Signal::new(String::new()),
+            matching: Signal::new(None),
+            simple,
+        };
+        Effect::new(move || {
+            if simple.get() && !untracked(|| filter.text.with(String::is_empty)) {
+                filter.text.set(String::new());
+            }
+        });
+        filter
+    }
+
+    /// Whether a filter is on: there is text other than spaces.
+    pub(super) fn is_on(self) -> bool {
+        self.text.with(|text| !text.trim().is_empty())
+    }
+}
+
+/// How many processes match, as the header says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Matching(Option<u32>);
+
+impl fmt::Display for Matching {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            None => Ok(()),
+            Some(0) => f.write_str("no match"),
+            Some(1) => f.write_str("1 process"),
+            Some(count) => write!(f, "{count} processes"),
+        }
+    }
+}
+
+/// The filter field of a panel, for its header, and what the panel does
+/// with a key: hands typing to the field, and clears it on Esc.
+pub(in crate::ui) fn filter_field(
+    filter: TreeFilter,
+    scope: &mut RenderScope,
+) -> (NodeHandle, impl Fn(&KeyEventData) -> bool + 'static) {
+    let __scope = scope;
+    let simple = filter.simple;
+    let text = filter.text;
+    let field = rsx! {
+        input {
+            class: "rinchmon-filter-field",
+            placeholder: "Filter",
+            "aria-label": "Filter apps and processes",
+            spellcheck: "false",
+            value: {move || text.get()},
+            oninput: move |typed: String| text.set(typed),
+        }
+    };
+    let keys = {
+        let field = field.clone();
+        move |key: &KeyEventData| on_key(filter, &field, key)
+    };
+    let header = rsx! {
+        div {
+            class: "rinchmon-filter",
+            "data-shown": {move || if simple.get() { "false" } else { "true" }},
+            {field}
+            span { class: "rinchmon-filter-count", {move || Matching(filter.matching.get())} }
+        }
+    };
+    (header, keys)
+}
+
+/// What the panel does with `key`, given to it or to anything in it;
+/// whether it took the key. Esc clears the filter; a character typed
+/// anywhere else in the panel goes on the end of the filter, and the
+/// field takes the keys after it.
+fn on_key(filter: TreeFilter, field: &NodeHandle, key: &KeyEventData) -> bool {
+    if !key.is_down() || filter.simple.get() {
+        return false;
+    }
+    if key.key == "Escape" {
+        if filter.text.with(String::is_empty) {
+            return false;
+        }
+        filter.text.set(String::new());
+        return true;
+    }
+    if key.ctrl || key.alt || key.meta || key.target == Some(field.node_id()) {
+        return false;
+    }
+    let Some(typed) = typed(&key.key) else {
+        return false;
+    };
+    filter.text.update(|text| text.push(typed));
+    let end = filter.text.with(|text| text.encode_utf16().count());
+    field.focus();
+    field.set_selection_range(end, end, SelectionDirection::Forward);
+    true
+}
+
+/// The character a key types, when it types one that can start a filter:
+/// not a named key (`Enter`, `ArrowDown`), nor a space, which activates
+/// what has the focus.
+fn typed(key: &str) -> Option<char> {
+    let mut chars = key.chars();
+    let typed = chars.next()?;
+    let one = chars.next().is_none();
+    (one && !typed.is_control() && !typed.is_whitespace()).then_some(typed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Matching, typed};
+
+    #[test]
+    fn the_count_says_how_many_processes_match() {
+        assert_eq!(Matching(None).to_string(), "");
+        assert_eq!(Matching(Some(0)).to_string(), "no match");
+        assert_eq!(Matching(Some(1)).to_string(), "1 process");
+        assert_eq!(Matching(Some(12)).to_string(), "12 processes");
+    }
+
+    #[test]
+    fn only_a_typed_character_starts_a_filter() {
+        assert_eq!(typed("a"), Some('a'));
+        assert_eq!(typed("É"), Some('É'));
+        assert_eq!(typed("7"), Some('7'));
+        assert_eq!(typed(" "), None);
+        assert_eq!(typed("Enter"), None);
+        assert_eq!(typed("ArrowDown"), None);
+        assert_eq!(typed("\u{8}"), None);
+        assert_eq!(typed(""), None);
+    }
+}

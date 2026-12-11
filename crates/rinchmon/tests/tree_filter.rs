@@ -1,0 +1,124 @@
+//! Typing to filter a tree, in the window: in Advanced mode a panel's keys
+//! go to its filter field, its tree shows what matches and says how many
+//! processes do, Esc clears it, and Simple mode has none.
+
+#[expect(
+    dead_code,
+    reason = "this test samples the desktop as it is, so copying a fixture goes unused here"
+)]
+mod fixture;
+mod support;
+
+use std::path::Path;
+
+use fixture::DESKTOP;
+use rinch::testing::TestApp;
+use support::{attributes, has_rates, mount, texts, wait_for};
+
+/// Load's rows' names.
+const LOAD_LABELS: &str = "[data-area=load] .rinchmon-apptree-label";
+
+/// Each panel's filter field.
+const LOAD_FIELD: &str = "[data-area=load] .rinchmon-filter-field";
+const MEM_FIELD: &str = "[data-area=mem] .rinchmon-filter-field";
+
+/// Load's count of the processes that match.
+const LOAD_COUNT: &str = "[data-area=load] .rinchmon-filter-count";
+
+/// The desktop's window, once Load's tree shows its apps.
+fn mounted() -> TestApp {
+    let mut app = mount(&Path::new(DESKTOP).to_string_lossy());
+    wait_for(&mut app, "rates", has_rates);
+    wait_for(&mut app, "the app trees' rows", |app| {
+        !texts(app, LOAD_LABELS).is_empty()
+    });
+    app
+}
+
+/// Switches Load's tree to `mode` (`simple` or `advanced`).
+fn switch(app: &mut TestApp, mode: &str) {
+    let option = if mode == "simple" {
+        "[data-area=load] .rinchmon-mode-option:first-child"
+    } else {
+        "[data-area=load] .rinchmon-mode-option:last-child"
+    };
+    app.click_on(option);
+    wait_for(app, mode, |app| {
+        attributes(app, "[data-area=load] .rinchmon-apptree", "data-mode")
+            == [Some(mode.to_owned())]
+    });
+}
+
+/// What `field` holds.
+fn value(app: &TestApp, field: &str) -> String {
+    app.query(field)
+        .and_then(|field| field.live_value())
+        .unwrap_or_default()
+}
+
+/// Whether Load's filter field shows.
+fn field_shown(app: &TestApp) -> bool {
+    attributes(app, "[data-area=load] .rinchmon-filter", "data-shown") == [Some("true".to_owned())]
+}
+
+#[test]
+fn typing_in_a_panel_filters_its_tree_and_esc_clears_it() {
+    let mut app = mounted();
+    // Simple mode has no filter: typing in the panel does nothing.
+    assert!(!field_shown(&app));
+    app.click_on("[data-area=load] .rinchmon-panel-title");
+    app.type_text("konsole");
+    app.settle();
+    assert_eq!(value(&app, LOAD_FIELD), "");
+
+    switch(&mut app, "advanced");
+    assert!(field_shown(&app));
+    let everything = texts(&app, LOAD_LABELS);
+    // Typed anywhere in the panel, the keys go to the field, the first
+    // with the rest.
+    app.click_on("[data-area=load] .rinchmon-panel-title");
+    app.type_text("KONSOLE");
+    assert_eq!(value(&app, LOAD_FIELD), "KONSOLE");
+    assert_eq!(value(&app, MEM_FIELD), "", "each panel has its own filter");
+    wait_for(&mut app, "the tree to filter", |app| {
+        texts(app, LOAD_LABELS).len() < everything.len()
+    });
+    let labels = texts(&app, LOAD_LABELS);
+    assert!(
+        labels.iter().any(|label| label == "Konsole"),
+        "the app, opened to show what matches: {labels:?}"
+    );
+    assert!(
+        labels.iter().any(|label| label.contains("konsole")),
+        "its process: {labels:?}"
+    );
+    let count = app.text(LOAD_COUNT);
+    assert!(
+        count.ends_with("process") || count.ends_with("processes"),
+        "{count:?}"
+    );
+
+    // Esc clears it, and the tree shows everything again.
+    app.press_key("Escape");
+    assert_eq!(value(&app, LOAD_FIELD), "");
+    wait_for(&mut app, "the whole tree", |app| {
+        texts(app, LOAD_LABELS).len() == everything.len()
+    });
+    assert_eq!(app.text(LOAD_COUNT), "");
+
+    // Nothing matching says so.
+    app.click_on("[data-area=load] .rinchmon-panel-title");
+    app.type_text("no such thing");
+    wait_for(&mut app, "no rows", |app| {
+        texts(app, LOAD_LABELS).is_empty()
+    });
+    assert_eq!(app.text(LOAD_COUNT), "no match");
+
+    // Simple clears the filter and hides the field.
+    switch(&mut app, "simple");
+    assert!(!field_shown(&app));
+    assert_eq!(value(&app, LOAD_FIELD), "");
+    wait_for(&mut app, "the apps again", |app| {
+        !texts(app, LOAD_LABELS).is_empty()
+    });
+}

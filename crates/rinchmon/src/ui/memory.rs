@@ -7,7 +7,7 @@ use std::fmt;
 use rinch::prelude::*;
 
 use super::Data;
-use super::apptree::{self, TreeKind};
+use super::apptree::{self, TreeFilter, TreeKind};
 use super::cards::{Legend, heads, legend};
 use super::text::{Segment, Why, Width, share};
 use rinchmon_probe::Unavailable;
@@ -222,10 +222,14 @@ pub(super) fn panel(data: Data) -> NodeHandle {
     };
     let rows = legend_rows(latest, split);
 
+    let filter = TreeFilter::new(TreeKind::Memory);
+    let (field, keys) = apptree::filter_field(filter, __scope);
+
     rsx! {
-        section { class: "rinchmon-panel", "data-area": "mem",
+        section { class: "rinchmon-panel", "data-area": "mem", tabindex: "-1", onkeydown: keys,
             header { class: "rinchmon-panel-head",
                 h2 { class: "rinchmon-panel-title", "Memory" }
+                {field}
                 {apptree::mode_switch(__scope, TreeKind::Memory)}
             }
             div { class: "rinchmon-panel-body",
@@ -246,7 +250,7 @@ pub(super) fn panel(data: Data) -> NodeHandle {
                     }
                     {plot(__scope, &spec, store, top, Memo::new(move || total.get()))}
                 }
-                {apptree::tree(__scope, data, TreeKind::Memory)}
+                {apptree::tree(__scope, data, TreeKind::Memory, filter)}
             }
         }
     }

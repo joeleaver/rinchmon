@@ -244,6 +244,15 @@ impl AppTable {
         set(&mut self.rows[index as usize].label, label);
     }
 
+    /// Makes the row `id` the process `pid`, run by `command`.
+    #[cfg(test)]
+    pub(crate) fn set_process(&mut self, id: RowId, pid: u32, command: &str) {
+        let index = self.index[&id];
+        let row = &mut self.rows[index as usize];
+        row.process = Some((pid, 0));
+        set_shown(&mut row.card.command, command);
+    }
+
     /// Ends the row `id` at `at`, as a process that is gone.
     #[cfg(test)]
     pub(crate) fn end_row(&mut self, id: RowId, at: Instant) {

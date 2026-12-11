@@ -7,8 +7,12 @@
 //! or was opened. A virtual list draws the lines on screen, each bound to
 //! its row by identity. When lines come or go above the top of the view,
 //! the tree scrolls by as much, so what is at the top stays there.
+//!
+//! In Advanced mode a filter, typed into the panel's header, shows only
+//! the rows it keeps ([`Filter`]); the rows' figures stay the whole app's.
 
 mod card;
+mod filter;
 mod menu;
 mod row;
 mod text;
@@ -21,10 +25,12 @@ use rinch::prelude::*;
 use rinch::reactive::{Effect, untracked};
 use rinchmon_probe::sampler::SharedDemand;
 
+pub(super) use filter::{TreeFilter, filter_field};
+
 use super::process::Open;
 use super::{Choices, Data};
 use crate::apptable::{AppTable, Row, RowId};
-use crate::apptree::{Line, Order, Shown, SortBy, anchor};
+use crate::apptree::{Filter, Line, Order, Shown, SortBy, anchor};
 use crate::settings::{Detail, Settings};
 
 /// A line's height, in pixels: the stylesheet gives every row this height.
@@ -135,12 +141,16 @@ pub(super) struct Tree {
     menu: Signal<Option<RowId>>,
     /// The process whose history is open.
     open: Open,
+    /// What is typed to filter it.
+    filter: TreeFilter,
 }
 
 /// What a tree keeps between samples, outside the reactive graph.
 #[derive(Default)]
 struct State {
     order: Order,
+    /// The filter, as the text last set it and as it marked this sample.
+    filter: Filter,
     /// The lines as this sample makes them, before they are compared.
     next: Vec<Line>,
     /// The list's scroll container.
@@ -171,9 +181,9 @@ pub(super) fn mode_switch(kind: TreeKind) -> NodeHandle {
     }
 }
 
-/// The tree of `kind` for the samples in `data`.
+/// The tree of `kind` for the samples in `data`, filtered by `filter`.
 #[component]
-pub(super) fn tree(data: Data, kind: TreeKind) -> NodeHandle {
+pub(super) fn tree(data: Data, kind: TreeKind, filter: TreeFilter) -> NodeHandle {
     let choices = use_context::<Choices>();
     let demand = use_context::<SharedDemand>();
     let detail = Memo::new(move || choices.settings.with(|settings| kind.detail(settings)));
@@ -194,6 +204,7 @@ pub(super) fn tree(data: Data, kind: TreeKind) -> NodeHandle {
         lines,
         menu: Signal::new(None),
         open: use_context::<Open>(),
+        filter,
     };
     // Held still while the pointer is over it.
     let held = Signal::new(false);
@@ -208,27 +219,7 @@ pub(super) fn tree(data: Data, kind: TreeKind) -> NodeHandle {
         move |line, scope| row::line(tree, line, scope),
     );
     state.borrow_mut().list = Some(list.clone());
-    Effect::new(move || {
-        let apps_only = simple.get();
-        let gone = tree.shown.with(|shown| {
-            latest.with(|frame| {
-                let held = untracked(|| held.get());
-                let mut state = state.borrow_mut();
-                follow(&mut state, &frame.apps, shown, apps_only, held, kind, lines);
-                untracked(|| {
-                    lines.with(|lines| ask(&mut state, &frame.apps, kind, lines, &demand));
-                });
-                shown
-                    .expanded
-                    .iter()
-                    .chain(&shown.all)
-                    .any(|&id| frame.apps.find(id).is_none())
-            })
-        });
-        if gone {
-            latest.with(|frame| tree.shown.update(|shown| shown.forget_gone(&frame.apps)));
-        }
-    });
+    Effect::new(move || on_sample(tree, &state, held, &demand));
     let beside = beside(tree, lines, list.clone(), __scope);
     let (first, simple_headers, advanced_headers) = kind.headers();
     let io = tree.io;
@@ -274,6 +265,51 @@ pub(super) fn tree(data: Data, kind: TreeKind) -> NodeHandle {
                 {beside}
             }
         }
+    }
+}
+
+/// What `tree` does on a sample, or when what it shows changes: filters
+/// it, makes its lines, says how many processes match, and asks the
+/// sampler for what is in view. Held still while `held`.
+fn on_sample(tree: Tree, state: &RefCell<State>, held: Signal<bool>, demand: &SharedDemand) {
+    let Tree {
+        data,
+        kind,
+        simple,
+        lines,
+        filter,
+        ..
+    } = tree;
+    let latest = data.latest;
+    let apps_only = simple.get();
+    let changed = filter.text.with(|text| state.borrow_mut().filter.set(text));
+    if changed {
+        // Rows the last filter opened and the reader closed open again for
+        // the new one.
+        untracked(|| tree.shown.update(|shown| shown.closed.clear()));
+    }
+    let gone = tree.shown.with(|shown| {
+        latest.with(|frame| {
+            let held = untracked(|| held.get());
+            let mut state = state.borrow_mut();
+            follow(&mut state, &frame.apps, shown, apps_only, held, kind, lines);
+            let matching = state.filter.matching();
+            if untracked(|| filter.matching.get()) != matching {
+                filter.matching.set(matching);
+            }
+            untracked(|| {
+                lines.with(|lines| ask(&mut state, &frame.apps, kind, lines, demand));
+            });
+            shown
+                .expanded
+                .iter()
+                .chain(&shown.all)
+                .chain(&shown.closed)
+                .any(|&id| frame.apps.find(id).is_none())
+        })
+    });
+    if gone {
+        latest.with(|frame| tree.shown.update(|shown| shown.forget_gone(&frame.apps)));
     }
 }
 
@@ -337,10 +373,15 @@ fn follow(
     lines: Signal<Vec<Line>>,
 ) {
     let State {
-        order, next, list, ..
+        order,
+        filter,
+        next,
+        list,
+        ..
     } = state;
     order.resort_if_due(table, kind.sort_by(), Instant::now(), held);
-    order.lines(table, shown, apps_only, next);
+    filter.mark(table);
+    order.lines(table, shown, apps_only, filter, next);
     if untracked(|| lines.with(|now| now == next)) {
         return;
     }

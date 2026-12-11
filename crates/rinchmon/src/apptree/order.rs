@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use super::{EVERYTHING, Line, SHOWN, Shown, SortBy};
+use super::{EVERYTHING, Filter, Line, SHOWN, Shown, SortBy};
 use crate::apptable::{AppTable, RowId};
 
 /// How often a tree re-sorts its rows, unless it is held still.
@@ -123,75 +123,81 @@ impl Order {
 
     /// Writes into `lines` what the tree shows of `table`: the apps, and
     /// under each row `shown` expands its children, in their order; only
-    /// the apps when `apps_only` (the tree's Simple mode).
+    /// the apps when `apps_only` (the tree's Simple mode). While `filter`
+    /// is on, as it marked `table`, only the rows it keeps show, all of
+    /// them, and a row with a match below it opens unless closed since.
     pub fn lines(
         &mut self,
         table: &AppTable,
         shown: &Shown,
         apps_only: bool,
+        filter: &Filter,
         lines: &mut Vec<Line>,
     ) {
         lines.clear();
-        self.level(table, shown, apps_only, None, lines);
+        let view = View {
+            table,
+            shown,
+            apps_only,
+            filter,
+        };
+        self.level(&view, None, lines);
     }
 
     /// Writes the lines of the children of `parent` (or the apps), and of
     /// those below them that show.
-    fn level(
-        &mut self,
-        table: &AppTable,
-        shown: &Shown,
-        apps_only: bool,
-        parent: Option<u32>,
-        lines: &mut Vec<Line>,
-    ) {
+    fn level(&mut self, view: &View<'_>, parent: Option<u32>, lines: &mut Vec<Line>) {
+        let (table, shown) = (view.table, view.shown);
+        let filtering = view.filter.is_on();
         let start = self.scratch.len();
         let siblings = match parent {
             Some(parent) => table.children(parent),
             None => table.apps(),
         };
         for (at, row) in siblings {
+            if filtering && !view.filter.mark_of(at).shows() {
+                continue;
+            }
             let rank = self.rank_of(row.id);
             self.scratch.push((rank, at));
         }
         self.scratch[start..].sort_unstable();
         let count = self.scratch.len() - start;
+        // A filter shows every row it keeps: they are few, and what was
+        // looked for is not hidden behind a count.
+        let first = if filtering { count } else { count.min(SHOWN) };
         let parent_row = parent.and_then(|parent| table.row(parent));
-        let rest = u32::try_from(count.saturating_sub(SHOWN)).unwrap_or(u32::MAX);
+        let rest = u32::try_from(count - first).unwrap_or(u32::MAX);
         if let Some(parent) = parent_row {
             // A group past its first children: a line counting the rest,
             // which opens them for good.
-            let showing = if shown.all.contains(&parent.id) || count <= SHOWN {
+            let showing = if shown.all.contains(&parent.id) {
                 count
             } else {
-                SHOWN
+                first
             };
-            self.rows(table, shown, apps_only, start..start + showing, lines);
+            self.rows(view, start..start + showing, lines);
             if showing < count {
                 lines.push(Line {
                     id: parent.id,
                     depth: parent.depth.saturating_add(1),
                     more: Some(rest),
+                    open: false,
                 });
             }
         } else {
             // The apps past the first: "Everything else", which opens and
             // closes them below it.
-            self.rows(
-                table,
-                shown,
-                apps_only,
-                start..start + count.min(SHOWN),
-                lines,
-            );
-            if count > SHOWN {
+            self.rows(view, start..start + first, lines);
+            if first < count {
                 lines.push(Line {
                     id: EVERYTHING,
                     depth: 0,
                     more: Some(rest),
+                    open: shown.everything,
                 });
                 if shown.everything {
-                    self.rows(table, shown, apps_only, start + SHOWN..start + count, lines);
+                    self.rows(view, start + first..start + count, lines);
                 }
             }
         }
@@ -200,29 +206,33 @@ impl Order {
 
     /// Writes the lines of the ranked rows at `ranked` in the scratch, and
     /// of those below each that show.
-    fn rows(
-        &mut self,
-        table: &AppTable,
-        shown: &Shown,
-        apps_only: bool,
-        ranked: std::ops::Range<usize>,
-        lines: &mut Vec<Line>,
-    ) {
+    fn rows(&mut self, view: &View<'_>, ranked: std::ops::Range<usize>, lines: &mut Vec<Line>) {
         for at in ranked {
             let (_, index) = self.scratch[at];
-            let Some(row) = table.row(index) else {
+            let Some(row) = view.table.row(index) else {
                 continue;
             };
+            let opened = view.filter.is_on() && view.filter.mark_of(index).above;
+            let open = !view.apps_only && row.children > 0 && view.shown.is_open(row.id, opened);
             lines.push(Line {
                 id: row.id,
                 depth: row.depth,
                 more: None,
+                open,
             });
-            if !apps_only && row.children > 0 && shown.expanded.contains(&row.id) {
-                self.level(table, shown, apps_only, Some(index), lines);
+            if open {
+                self.level(view, Some(index), lines);
             }
         }
     }
+}
+
+/// What a tree's lines are made from.
+struct View<'a> {
+    table: &'a AppTable,
+    shown: &'a Shown,
+    apps_only: bool,
+    filter: &'a Filter,
 }
 
 /// Where the top of a list scrolled to `top` (a line's index in `old`)
