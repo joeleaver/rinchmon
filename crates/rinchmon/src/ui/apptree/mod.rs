@@ -32,9 +32,13 @@ const ROW_HEIGHT: f64 = 24.0;
 /// already made.
 const OVERSCAN: usize = 4;
 
-/// The most processes whose memory a Memory tree asks to be read on every
-/// sample: its visible process rows, up to this many. Reading a large
-/// process's memory map takes milliseconds.
+/// The most processes a Memory tree names as on screen: its visible process
+/// rows, up to this many. Their proportional memory is read again when it
+/// has moved or is ten seconds old, whichever comes first, and before any
+/// other's ([`MemoryPlan::shown_max_age`]); reading a large process's
+/// memory map takes milliseconds, so this many at most.
+///
+/// [`MemoryPlan::shown_max_age`]: rinchmon_probe::process::MemoryPlan::shown_max_age
 const MEMORY_ASKED: usize = 16;
 
 /// Which panel's tree.

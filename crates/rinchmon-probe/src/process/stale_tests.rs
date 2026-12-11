@@ -21,6 +21,7 @@ fn plan(per_sample: usize) -> MemoryPlan {
         moved_percent: 10,
         max_age: Duration::from_secs(60),
         wait: Duration::from_secs(10),
+        shown_max_age: Duration::from_secs(10),
         reread_percent: 50,
     }
 }
@@ -29,6 +30,7 @@ fn stale(processes: &[Process], at: Instant, plan: &MemoryPlan) -> Vec<u32> {
     let mut out = Vec::new();
     stale_memory(
         processes,
+        &[],
         at,
         plan,
         &mut MemoryCredit::default(),
@@ -177,7 +179,7 @@ fn a_big_read_is_paid_for_after_it_and_a_newcomer_cannot_delay_it() {
         };
         at += Duration::from_secs(1);
         let processes = reader.sample(at, &reads).expect("lists");
-        stale_memory(processes, at, &plan, credit, &mut scratch, &mut chosen);
+        stale_memory(processes, &[], at, &plan, credit, &mut scratch, &mut chosen);
         chosen.clone()
     };
     // The 8 MiB one is chosen at once, though it is four samples' worth,
@@ -256,7 +258,15 @@ fn new_processes_cannot_starve_reading_again() {
     let at = found + Duration::from_secs(60);
     let processes = reader.sample(at, &Reads::default()).expect("lists");
     let (mut credit, mut scratch, mut chosen) = (MemoryCredit::default(), Vec::new(), Vec::new());
-    stale_memory(processes, at, &plan, &mut credit, &mut scratch, &mut chosen);
+    stale_memory(
+        processes,
+        &[],
+        at,
+        &plan,
+        &mut credit,
+        &mut scratch,
+        &mut chosen,
+    );
     // Half the four reads go to the old ones, with half the bytes: a new
     // one's cost cannot use up what theirs need. The first new one spends
     // the other half, and more, so the fourth waits.
@@ -268,7 +278,15 @@ fn new_processes_cannot_starve_reading_again() {
     assert!(chosen[2] >= 100, "{chosen:?}");
     // On the next sample the new ones are still paying for that read, and
     // the old ones are read all the same.
-    stale_memory(processes, at, &plan, &mut credit, &mut scratch, &mut chosen);
+    stale_memory(
+        processes,
+        &[],
+        at,
+        &plan,
+        &mut credit,
+        &mut scratch,
+        &mut chosen,
+    );
     assert_eq!(chosen.len(), 2, "{chosen:?}");
     assert!(
         chosen.iter().all(|pid| [10, 11, 12].contains(pid)),
@@ -281,6 +299,7 @@ fn new_processes_cannot_starve_reading_again() {
     };
     stale_memory(
         processes,
+        &[],
         at,
         &waiting,
         &mut MemoryCredit::default(),
@@ -323,7 +342,15 @@ fn a_big_re_read_cannot_starve_new_processes() {
     for second in 10..20 {
         let at = start + Duration::from_secs(second);
         let processes = reader.sample(at, &Reads::default()).expect("lists");
-        stale_memory(processes, at, &plan, &mut credit, &mut scratch, &mut chosen);
+        stale_memory(
+            processes,
+            &[],
+            at,
+            &plan,
+            &mut credit,
+            &mut scratch,
+            &mut chosen,
+        );
         // The new ones are chosen on every sample, whatever the big one's
         // read left owing.
         assert!(chosen.ends_with(&[12, 11]), "{second} s: {chosen:?}");
@@ -399,4 +426,61 @@ fn moving_is_measured_against_stat_at_the_read_not_the_rollup() {
     );
     let processes = reader.sample(at, &Reads::default()).expect("lists");
     assert_eq!(stale(processes, at, &plan(4)), [10]);
+}
+
+#[test]
+fn processes_on_screen_are_read_again_sooner_and_first() {
+    let (dir, source) = scratch();
+    for pid in [10, 11, 12] {
+        readable(&dir, pid, 1_024);
+    }
+    let mut reader = ProcessReader::new(&source);
+    let start = Instant::now();
+    let reads = Reads {
+        memory_of: &[10, 11, 12],
+        ..Reads::default()
+    };
+    reader.sample(start, &reads).expect("lists");
+    let plan = MemoryPlan {
+        per_sample: 1,
+        ..plan(1)
+    };
+    // Nothing on screen is out of date before ten seconds, unless it moved.
+    let at = start + Duration::from_secs(9);
+    let processes = reader.sample(at, &Reads::default()).expect("lists");
+    let mut chosen = Vec::new();
+    let mut choose = |processes: &[Process], at: Instant, on_screen: &[u32]| {
+        stale_memory(
+            processes,
+            on_screen,
+            at,
+            &plan,
+            &mut MemoryCredit::default(),
+            &mut Vec::new(),
+            &mut chosen,
+        );
+        chosen.clone()
+    };
+    assert_eq!(choose(processes, at, &[11]), Vec::<u32>::new());
+    // At ten seconds it is, while those off screen wait for the minute.
+    let at = start + Duration::from_secs(10);
+    let processes = reader.sample(at, &Reads::default()).expect("lists");
+    assert_eq!(choose(processes, at, &[11]), [11]);
+    assert_eq!(choose(processes, at, &[]), Vec::<u32>::new());
+    // Past the minute every one is old, and the one on screen goes first,
+    // though the others are older.
+    let at = start + Duration::from_secs(70);
+    let processes = reader.sample(at, &Reads::default()).expect("lists");
+    assert_eq!(choose(processes, at, &[12]), [12]);
+    // One on screen that moved is read at once, before any old one.
+    fake_process(
+        &dir,
+        &FakeProcess {
+            pid: 10,
+            rss_kib: 8_192,
+            ..FakeProcess::default()
+        },
+    );
+    let processes = reader.sample(at, &Reads::default()).expect("lists");
+    assert_eq!(choose(processes, at, &[10]), [10]);
 }

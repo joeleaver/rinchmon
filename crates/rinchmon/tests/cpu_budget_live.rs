@@ -15,6 +15,12 @@
 //! cargo test --release -p rinchmon --test cpu_budget_live -- --ignored --nocapture
 //! ```
 //!
+//! It measures the worst case a user meets: the Memory tree open, its apps
+//! expanded until at least [`SHOWN`] process rows are on screen, whose
+//! proportional memory is read again every ten seconds or when it moves.
+//! The pointer is then moved off the tree, so it re-sorts as it does when
+//! nobody touches it.
+//!
 //! It counts the whole process's CPU time (the sampler's thread and the
 //! window's) less what the test spends reading the window, over five
 //! minutes of wall time, after a warm-up long enough for the first reads of
@@ -40,6 +46,17 @@ const CPU_BUDGET: f64 = 0.02;
 
 /// Where the Load card shows its figure, which changes with every sample.
 const LOAD_FIGURE: &str = "[data-area=load] .rinchmon-figure";
+
+/// The Memory tree's app names, where a click opens an app to its processes.
+const MEMORY_APPS: &str =
+    "[data-area=memory] .rinchmon-apptree-row[data-depth=\"0\"] .rinchmon-apptree-name";
+
+/// The Memory tree's process rows.
+const MEMORY_PROCESSES: &str = "[data-area=memory] .rinchmon-apptree-row[data-depth=\"1\"]";
+
+/// The process rows opened before measuring: the most a Memory tree names
+/// as on screen.
+const SHOWN: usize = 16;
 
 /// Seconds before measuring: the first reads of every process's
 /// proportional memory, a few a second, are done well within it, and the
@@ -71,6 +88,29 @@ fn cpu_stays_within_budget_on_this_machine() {
     .window_props(window_props(&settings))
     .theme(ThemeProviderProps::default())
     .mount();
+
+    // A few samples, for the apps to be there to open.
+    let start = Instant::now();
+    for second in 1..=3 {
+        thread::sleep(
+            (start + Duration::from_secs(second)).saturating_duration_since(Instant::now()),
+        );
+        app.settle();
+    }
+    let mut opened = 0;
+    for name in app.query_all(MEMORY_APPS) {
+        if opened >= SHOWN {
+            break;
+        }
+        app.click_on(&name);
+        app.settle();
+        opened = app.query_all(MEMORY_PROCESSES).len();
+    }
+    app.mouse_move(0.0, 0.0);
+    assert!(
+        opened >= SHOWN,
+        "only {opened} process rows to open in the Memory tree"
+    );
 
     let start = Instant::now();
     let mut figure = String::new();

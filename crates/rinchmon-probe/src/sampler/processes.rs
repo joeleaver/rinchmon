@@ -23,8 +23,8 @@ pub struct ProcessPlan {
     /// Every this many samples, each app's cgroup files are read again
     /// (they are read when it appears in any case).
     pub cgroups_every: u32,
-    /// Which processes' proportional memory to read on each sample, beside
-    /// those [`Demand::memory_of`] asks for.
+    /// Which processes' proportional memory to read on each sample, those
+    /// on screen ([`Demand::memory_of`]) sooner.
     pub memory: MemoryPlan,
     /// The samples an app's history holds.
     pub history: usize,
@@ -65,8 +65,9 @@ pub struct Demand {
     /// screen. A process's waiting is known from the second sample that
     /// reads it.
     pub waiting_of: Vec<u32>,
-    /// Read the proportional memory of these processes on every sample:
-    /// the rows expanded to single processes.
+    /// The processes on screen as rows of their own: their proportional
+    /// memory is read again sooner ([`MemoryPlan::shown_max_age`]), and
+    /// before any other's.
     pub memory_of: Vec<u32>,
 }
 
@@ -149,9 +150,7 @@ pub(super) struct ProcessCollector {
     demand: SharedDemand,
     /// The demand as copied for this sample.
     asked: Demand,
-    /// The processes whose memory this sample reads: the stale ones, then
-    /// those asked for.
-    memory_of: Vec<u32>,
+    /// The processes whose memory this sample reads: those out of date.
     stale: Vec<u32>,
     scratch: Vec<(Staleness, u32, u64)>,
     /// The resident memory the next samples may read through.
@@ -168,7 +167,6 @@ impl ProcessCollector {
             plan,
             demand,
             asked: Demand::default(),
-            memory_of: Vec::new(),
             stale: Vec::new(),
             scratch: Vec::new(),
             memory_credit: MemoryCredit::default(),
@@ -179,24 +177,20 @@ impl ProcessCollector {
     /// Reads every process at `at`.
     pub(super) fn take(&mut self, at: Instant) -> Result<Processes<'_>, Unavailable> {
         self.demand.copy_into(&mut self.asked);
-        // What was out of date at the last sample: it is read on this one.
+        // What was out of date at the last sample is read on this one. The
+        // rows on screen go in increasing order, as the plan searches them.
+        self.asked.memory_of.sort_unstable();
         stale_memory(
             self.reader.processes(),
+            &self.asked.memory_of,
             at,
             &self.plan.memory,
             &mut self.memory_credit,
             &mut self.scratch,
             &mut self.stale,
         );
-        self.memory_of.clear();
-        // Room for the most a sample reads, so that a steady one does not
-        // grow it as more turn stale.
-        self.memory_of
-            .reserve(self.plan.memory.per_sample + self.asked.memory_of.len());
-        self.memory_of.extend_from_slice(&self.stale);
-        self.memory_of.extend_from_slice(&self.asked.memory_of);
         // The reader searches both lists by halves.
-        self.memory_of.sort_unstable();
+        self.stale.sort_unstable();
         self.asked.waiting_of.sort_unstable();
         let waiting = waits_part(
             self.reader.processes(),
@@ -220,7 +214,7 @@ impl ProcessCollector {
             waiting_of: &self.asked.waiting_of,
             waiting,
             memory: None,
-            memory_of: &self.memory_of,
+            memory_of: &self.stale,
             refresh,
         };
         self.reader

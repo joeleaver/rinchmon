@@ -400,12 +400,12 @@ fn processes_are_read_only_when_asked_for() {
     };
     assert_eq!(read(processes.processes), 0, "nothing was stale before");
 
-    // The two biggest unread are read on the next sample, and the
-    // processes asked for besides.
+    // Two are read on the next sample, the one on screen first: it takes
+    // one of the two reads, not a third.
     demand.set(|demand| demand.memory_of.push(2_537_082));
     let sample = collectors.take(at + Duration::from_secs(1), false);
     let processes = sample.processes.expect("asked for").expect("read");
-    assert_eq!(read(processes.processes), 3);
+    assert_eq!(read(processes.processes), 2);
     assert!(
         processes
             .processes

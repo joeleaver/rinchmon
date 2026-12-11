@@ -40,8 +40,9 @@ pub struct Reads<'a> {
     /// sample, so the cost of reading them all is spread over several.
     pub memory: Option<Part>,
     /// Read the proportional memory of these processes, by pid, even when
-    /// [`memory`](Self::memory) is off: the rows the user has expanded. In
-    /// increasing order, as [`waiting_of`](Self::waiting_of) is.
+    /// [`memory`](Self::memory) is off: those out of date, as
+    /// [`stale_memory`](super::stale_memory) chooses them. In increasing
+    /// order, as [`waiting_of`](Self::waiting_of) is.
     pub memory_of: &'a [u32],
     /// Read every process's working folder again: it changes as it runs.
     /// Its cgroup and `status` (its user, the parts of its resident memory,

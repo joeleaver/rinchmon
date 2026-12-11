@@ -47,6 +47,11 @@ pub struct MemoryPlan {
     /// been seen this long. One already running at the first sample is
     /// read at once.
     pub wait: Duration,
+    /// A process on screen is read again this soon, or when it has moved
+    /// (as [`moved_bytes`](Self::moved_bytes) and
+    /// [`moved_percent`](Self::moved_percent) say), whichever comes first,
+    /// and before any other is read again.
+    pub shown_max_age: Duration,
     /// The share of [`per_sample`](Self::per_sample), in hundredths and
     /// rounded up, kept for processes read before whose figure has moved
     /// or aged, whenever there are any. What they leave goes to processes
@@ -69,15 +74,19 @@ impl Default for MemoryPlan {
             moved_percent: 5,
             max_age: Duration::from_secs(60),
             wait: Duration::from_secs(10),
+            shown_max_age: Duration::from_secs(10),
             reread_percent: 50,
         }
     }
 }
 
-/// How out of date a process's proportional memory is: the larger, the
-/// sooner it is read. Opaque: [`stale_memory`] keeps these in its scratch.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Staleness(Kind);
+/// How out of date a process's proportional memory is, and whether it is
+/// on screen. Opaque: [`stale_memory`] keeps these in its scratch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Staleness {
+    kind: Kind,
+    shown: bool,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
@@ -117,6 +126,7 @@ pub struct MemoryCredit {
 /// nothing. Kernel threads have no memory and are left out.
 pub fn stale_memory(
     processes: &[Process],
+    on_screen: &[u32],
     at: Instant,
     plan: &MemoryPlan,
     credit: &mut MemoryCredit,
@@ -125,16 +135,22 @@ pub fn stale_memory(
 ) {
     scratch.clear();
     scratch.extend(processes.iter().filter_map(|process| {
-        staleness_of(process, at, plan)
+        let shown = on_screen.binary_search(&process.pid()).is_ok();
+        staleness_of(process, shown, at, plan)
             .map(|staleness| (staleness, process.pid(), process.resident()))
     }));
-    // Those read before, then the unread, each the most out of date first.
-    let order = |&(Staleness(kind), ..): &(Staleness, u32, u64)| {
-        (matches!(kind, Kind::Unread(_)), std::cmp::Reverse(kind))
+    // Those read before, those on screen first, then the unread, each the
+    // most out of date first.
+    let order = |&(Staleness { kind, shown }, ..): &(Staleness, u32, u64)| {
+        (
+            matches!(kind, Kind::Unread(_)),
+            !shown,
+            std::cmp::Reverse(kind),
+        )
     };
     scratch.sort_unstable_by_key(order);
     let rereads =
-        scratch.partition_point(|&(Staleness(kind), ..)| !matches!(kind, Kind::Unread(_)));
+        scratch.partition_point(|&(Staleness { kind, .. }, ..)| !matches!(kind, Kind::Unread(_)));
     let unread = scratch.len() - rereads;
     let kept = (plan.per_sample * plan.reread_percent.min(100)).div_ceil(100);
     let reread = rereads.min(kept.max(plan.per_sample.saturating_sub(unread)));
@@ -176,9 +192,15 @@ pub fn stale_memory(
     }
 }
 
-/// How out of date `process`'s proportional memory is at `at`; `None` when
-/// it is not.
-fn staleness_of(process: &Process, at: Instant, plan: &MemoryPlan) -> Option<Staleness> {
+/// How out of date `process`'s proportional memory is at `at`, as one on
+/// screen when `shown`; `None` when it is not.
+fn staleness_of(
+    process: &Process,
+    shown: bool,
+    at: Instant,
+    plan: &MemoryPlan,
+) -> Option<Staleness> {
+    let stale = |kind| Some(Staleness { kind, shown });
     if process.stat().kernel_thread {
         return None;
     }
@@ -187,7 +209,11 @@ fn staleness_of(process: &Process, at: Instant, plan: &MemoryPlan) -> Option<Sta
         let waited = process
             .appeared()
             .is_none_or(|appeared| at.saturating_duration_since(appeared) >= plan.wait);
-        return waited.then_some(Staleness(Kind::Unread(resident)));
+        return if waited {
+            stale(Kind::Unread(resident))
+        } else {
+            None
+        };
     };
     // Only a read that worked is read again for moving: a failed one
     // waits to be old.
@@ -198,15 +224,21 @@ fn staleness_of(process: &Process, at: Instant, plan: &MemoryPlan) -> Option<Sta
         let moved = resident.abs_diff(then);
         let allowed = plan.moved_bytes.max(then / 100 * plan.moved_percent);
         if moved > allowed {
-            return Some(Staleness(Kind::Moved(moved)));
+            return stale(Kind::Moved(moved));
         }
     }
     let age = at.saturating_duration_since(read_at);
-    (age >= plan.max_age).then(|| {
-        Staleness(Kind::Old(
-            u64::try_from(age.as_millis()).unwrap_or(u64::MAX),
-        ))
-    })
+    let max_age = if shown {
+        plan.shown_max_age
+    } else {
+        plan.max_age
+    };
+    if age < max_age {
+        return None;
+    }
+    stale(Kind::Old(
+        u64::try_from(age.as_millis()).unwrap_or(u64::MAX),
+    ))
 }
 
 #[cfg(test)]
