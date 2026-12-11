@@ -37,6 +37,7 @@
 //! [`ProcessReader::ended`].
 
 mod files;
+mod kept;
 pub(crate) mod listing;
 mod load;
 mod minutes;

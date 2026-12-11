@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::error::Unavailable;
+use crate::process::kept::live_budget;
 use crate::test_support::{FakeProcess, desktop, fake_process, scratch, write};
 
 const SESSION: u32 = 2_537_086;
@@ -464,4 +465,40 @@ fn the_project_of_a_session_in_a_worktree() {
     let processes = reader.sample(Instant::now(), &refresh).expect("lists");
     assert_eq!(processes[0].cwd(), Ok("/home/user"));
     assert_eq!(processes[0].project(), None);
+}
+
+#[test]
+fn a_reader_keeps_one_file_for_each_process_it_read_and_no_more() {
+    let source = Source::live();
+    // The budget a reader of the live system has, which raises this
+    // process's limit to make room for it, as the app's does.
+    for budget in [live_budget(), 5, 0] {
+        let mut reader = ProcessReader::keeping(&source, budget);
+        let mut child = std::process::Command::new("sleep")
+            .arg("600")
+            .spawn()
+            .expect("sleep runs");
+        for _ in 0..2 {
+            let count = reader
+                .sample(Instant::now(), &Reads::default())
+                .expect("lists")
+                .len();
+            assert_eq!(reader.files.kept.open(), count.min(budget));
+            assert!(count > 5, "{count} processes");
+        }
+        // An ended process's file is closed on the sample after.
+        let pid = child.id();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let processes = reader
+            .sample(Instant::now(), &Reads::default())
+            .expect("lists");
+        assert!(processes.iter().all(|process| process.pid() != pid));
+        let count = processes.len();
+        assert_eq!(reader.files.kept.open(), count.min(budget));
+        assert_eq!(
+            reader.stat_files.iter().flatten().count(),
+            reader.files.kept.open()
+        );
+    }
 }

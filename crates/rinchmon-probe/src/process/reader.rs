@@ -1,11 +1,13 @@
 //! Reading every process's files on each sample, into buffers that are
 //! kept and reused.
 
+use std::fs::File;
 use std::path::PathBuf;
 use std::time::Instant;
 
 use super::Process;
 use super::files::{Files, Gone};
+use super::kept::{KeptFiles, live_budget};
 use super::listing::Lister;
 use crate::error::ProbeError;
 use crate::source::Source;
@@ -111,6 +113,10 @@ pub struct ProcessReader {
     pids: Vec<u32>,
     processes: Vec<Process>,
     next: Vec<Process>,
+    /// Each process's `stat` kept open, beside it in `processes`.
+    stat_files: Vec<Option<File>>,
+    /// The same for `next`.
+    next_files: Vec<Option<File>>,
     spare: Vec<Process>,
     ended: Vec<Ended>,
 }
@@ -118,7 +124,18 @@ pub struct ProcessReader {
 impl ProcessReader {
     /// A reader of `source`'s `proc/`.
     #[must_use]
+    ///
+    /// Reading the live system, each process's `stat` is kept open between
+    /// samples, and the first reader made raises the process's soft limit
+    /// on open files to make room for them (see the `kept` module).
     pub fn new(source: &Source) -> Self {
+        let budget = if source.is_live() { live_budget() } else { 0 };
+        Self::keeping(source, budget)
+    }
+
+    /// A reader of `source`'s `proc/` that keeps at most `budget` files
+    /// open between samples.
+    fn keeping(source: &Source, budget: usize) -> Self {
         let proc_dir = source.proc_path("");
         let mut reader = Self {
             source: source.clone(),
@@ -133,11 +150,14 @@ impl ProcessReader {
                 page_size: rustix::param::page_size() as u64,
                 delay_accounting: false,
                 sampled: false,
+                kept: KeptFiles::new(budget),
             },
             proc_dir,
             pids: Vec::new(),
             processes: Vec::new(),
             next: Vec::new(),
+            stat_files: Vec::new(),
+            next_files: Vec::new(),
             spare: Vec::new(),
             ended: Vec::new(),
         };
@@ -173,31 +193,46 @@ impl ProcessReader {
         if reads.refresh {
             self.files.read_delay_accounting();
         }
-        let mut old = self.processes.drain(..).peekable();
+        let mut old = self
+            .processes
+            .drain(..)
+            .zip(self.stat_files.drain(..))
+            .peekable();
         for &pid in &self.pids {
-            while let Some(gone) = old.next_if(|process| process.pid < pid) {
-                retire(gone, &mut self.ended, &mut self.spare);
+            while let Some(gone) = old.next_if(|(process, _)| process.pid < pid) {
+                retire(gone, &mut self.files.kept, &mut self.ended, &mut self.spare);
             }
-            let mut process = match old.next_if(|process| process.pid == pid) {
-                Some(process) => process,
-                None => fresh(&mut self.spare, pid),
+            let (mut process, mut file) = match old.next_if(|(process, _)| process.pid == pid) {
+                Some(kept) => kept,
+                None => (fresh(&mut self.spare, pid), None),
             };
-            match self.files.read(&mut process, at, reads, &self.source) {
+            match self
+                .files
+                .read(&mut process, &mut file, at, reads, &self.source)
+            {
                 Ok(replaced) => {
                     self.ended.extend(replaced);
                     self.next.push(process);
+                    self.next_files.push(file);
                 }
-                Err(Gone) => retire(process, &mut self.ended, &mut self.spare),
+                Err(Gone) => retire(
+                    (process, file),
+                    &mut self.files.kept,
+                    &mut self.ended,
+                    &mut self.spare,
+                ),
             }
         }
         for gone in old {
-            retire(gone, &mut self.ended, &mut self.spare);
+            retire(gone, &mut self.files.kept, &mut self.ended, &mut self.spare);
         }
         self.files.sampled = true;
         std::mem::swap(&mut self.processes, &mut self.next);
+        std::mem::swap(&mut self.stat_files, &mut self.next_files);
         // The two lists take turns; the one the next sample fills is grown
         // now, so that sample need not grow it while the count is steady.
         self.next.reserve(self.processes.len());
+        self.next_files.reserve(self.stat_files.len());
         Ok(&self.processes)
     }
 
@@ -225,9 +260,16 @@ impl ProcessReader {
     }
 }
 
-/// A process seen on an earlier sample is gone: it is listed as ended
-/// (when it had been read), and kept to stand for a new one.
-fn retire(process: Process, ended: &mut Vec<Ended>, spare: &mut Vec<Process>) {
+/// A process seen on an earlier sample is gone: its kept `stat` is closed,
+/// it is listed as ended (when it had been read), and kept to stand for a
+/// new one.
+fn retire(
+    (process, mut stat_file): (Process, Option<File>),
+    kept: &mut KeptFiles,
+    ended: &mut Vec<Ended>,
+    spare: &mut Vec<Process>,
+) {
+    kept.close(&mut stat_file);
     if process.read {
         ended.push(process.id());
     }

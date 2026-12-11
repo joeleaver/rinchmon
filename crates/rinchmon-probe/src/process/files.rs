@@ -2,11 +2,13 @@
 //! samples.
 
 use std::fmt::Write as _;
+use std::fs::File;
 use std::io::{ErrorKind, Read as _};
 use std::path::Path;
 use std::time::Instant;
 
 use super::Process;
+use super::kept::KeptFiles;
 use super::listing::Lister;
 use super::load::Waits;
 use super::parse::{
@@ -39,6 +41,8 @@ pub(super) struct Files {
     /// Whether a sample has listed the processes before: a process found
     /// after that started while the reader was sampling.
     pub(super) sampled: bool,
+    /// The processes' `stat` files kept open between samples.
+    pub(super) kept: KeptFiles,
 }
 
 /// The process ended before its `stat` could be read.
@@ -51,13 +55,16 @@ impl Files {
     pub(super) fn read(
         &mut self,
         process: &mut Process,
+        stat_file: &mut Option<File>,
         at: Instant,
         reads: &Reads<'_>,
         source: &Source,
     ) -> Result<Option<Ended>, Gone> {
         let pid = process.pid;
         self.set_path(pid, "stat");
-        Source::read_raw(Path::new(&self.path), &mut self.buf).map_err(|_| Gone)?;
+        self.kept
+            .read(stat_file, Path::new(&self.path), &mut self.buf)
+            .map_err(|_| Gone)?;
         // A malformed `stat` is not what the kernel writes; the process is
         // left out rather than shown with nothing known of it.
         let (stat, comm) = parse_stat(&self.buf).map_err(|_| Gone)?;
@@ -181,7 +188,7 @@ impl Files {
     fn read_cmdline(&mut self, process: &mut Process) {
         self.set_path(process.pid, "cmdline");
         self.bytes.clear();
-        let read = std::fs::File::open(Path::new(&self.path))
+        let read = File::open(Path::new(&self.path))
             .and_then(|mut file| file.read_to_end(&mut self.bytes));
         process.cmdline_read = read.map(drop).map_err(|error| Unavailable::from(&error));
         process.cmdline.clear();

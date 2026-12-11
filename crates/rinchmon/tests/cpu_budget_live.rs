@@ -16,9 +16,10 @@
 //! ```
 //!
 //! It measures the worst case a user meets: both trees in their advanced
-//! view, the Memory tree's apps
-//! expanded until at least [`SHOWN`] process rows are on screen, whose
-//! proportional memory is read again every ten seconds or when it moves.
+//! view, the Memory tree's apps opened one by one until at least
+//! [`SHOWN`] process rows are on screen (or every app is open, on a
+//! machine with fewer), whose proportional memory is read again every ten
+//! seconds or when it moves.
 //! The pointer is then moved off the tree, so it re-sorts as it does when
 //! nobody touches it.
 //!
@@ -29,6 +30,7 @@
 //! presenting each frame to the compositor, about 0.16 % of a core on the
 //! machine measured; the running app is measured from `/proc/<pid>/stat`.
 
+use std::collections::HashSet;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -52,8 +54,16 @@ const LOAD_FIGURE: &str = "[data-area=load] .rinchmon-figure";
 const MEMORY_APPS: &str =
     "[data-area=mem] .rinchmon-apptree-row[data-depth=\"0\"] .rinchmon-apptree-name";
 
-/// The Memory tree's process rows.
+/// Their labels, in the same order.
+const MEMORY_LABELS: &str =
+    "[data-area=mem] .rinchmon-apptree-row[data-depth=\"0\"] .rinchmon-apptree-label";
+
+/// The Memory tree's rows under an app: its processes, and the row saying
+/// how many more there are.
 const MEMORY_PROCESSES: &str = "[data-area=mem] .rinchmon-apptree-row[data-depth=\"1\"]";
+
+/// The rows saying how many more processes an app has.
+const MEMORY_MORE: &str = "[data-area=mem] .rinchmon-apptree-row[data-depth=\"1\"][data-more]";
 
 /// The process rows opened before measuring: the most a Memory tree names
 /// as on screen.
@@ -103,19 +113,30 @@ fn cpu_stays_within_budget_on_this_machine() {
         );
         app.settle();
     }
-    let mut opened = 0;
-    for name in app.query_all(MEMORY_APPS) {
-        if opened >= SHOWN {
+    // Each app is opened once, found by its label: the apps re-sort as
+    // samples come, so a row's place is not its app's.
+    let mut tried = HashSet::new();
+    let shown =
+        |app: &TestApp| app.query_all(MEMORY_PROCESSES).len() - app.query_all(MEMORY_MORE).len();
+    while shown(&app) < SHOWN {
+        let labels = app.query_all(MEMORY_LABELS);
+        let Some(next) = labels
+            .iter()
+            .map(|label| app.text(label))
+            .position(|label| !tried.contains(&label))
+        else {
             break;
-        }
-        app.click_on(&name);
+        };
+        tried.insert(app.text(&labels[next]));
+        app.click_on(&app.query_all(MEMORY_APPS)[next]);
         app.settle();
-        opened = app.query_all(MEMORY_PROCESSES).len();
     }
     app.mouse_move(0.0, 0.0);
-    assert!(
-        opened >= SHOWN,
-        "only {opened} process rows to open in the Memory tree"
+    let opened = shown(&app);
+    assert!(opened > 0, "no process rows to open in the Memory tree");
+    println!(
+        "{opened} process rows open in the Memory tree, of {} apps",
+        tried.len()
     );
 
     let start = Instant::now();

@@ -67,18 +67,21 @@ pub struct MemoryPlan {
 
 impl Default for MemoryPlan {
     /// Up to eight a sample, about 512 MiB of them, half kept for
-    /// reading again; out of date after moving 4 MiB or 5 %, or after a
-    /// minute; a new process read after ten seconds (one slow cycle of the
-    /// sampler's). Measured on a desktop of about 730 user processes
-    /// (2026-12-10, ten minutes at one sample a second): ages of 48 s at
-    /// the median and 96 s at the 95th percentile.
+    /// reading again; out of date after moving 4 MiB or 5 %, or after ten
+    /// seconds on screen and five minutes off it; a new process read
+    /// after ten seconds (one slow cycle of the sampler's). Reading those
+    /// off screen after a minute rather than five cost a tenth of a
+    /// percent of a core more on a desktop of about 730 user processes
+    /// (2026-12-10, ten minutes at one sample a second), for ages of 48 s
+    /// at the median rather than 210 s; those on screen are the ones
+    /// looked at.
     fn default() -> Self {
         Self {
             per_sample: 8,
             bytes_per_sample: 512 << 20,
             moved_bytes: 4 << 20,
             moved_percent: 5,
-            max_age: Duration::from_secs(60),
+            max_age: Duration::from_secs(300),
             wait: Duration::from_secs(10),
             shown_max_age: Duration::from_secs(10),
             reread_percent: 50,
