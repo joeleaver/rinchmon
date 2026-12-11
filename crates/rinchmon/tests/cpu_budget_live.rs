@@ -15,7 +15,8 @@
 //! cargo test --release -p rinchmon --test cpu_budget_live -- --ignored --nocapture
 //! ```
 //!
-//! It measures the worst case a user meets: the Memory tree open, its apps
+//! It measures the worst case a user meets: both trees in their advanced
+//! view, the Memory tree's apps
 //! expanded until at least [`SHOWN`] process rows are on screen, whose
 //! proportional memory is read again every ten seconds or when it moves.
 //! The pointer is then moved off the tree, so it re-sorts as it does when
@@ -34,7 +35,7 @@ use std::time::{Duration, Instant};
 use rinch::prelude::*;
 use rinch::testing::TestApp;
 use rinchmon::app::window_props;
-use rinchmon::settings::Settings;
+use rinchmon::settings::{Detail, Settings};
 use rinchmon::ui::window;
 use rinchmon_probe::Source;
 use rinchmon_probe::sampler::Config;
@@ -80,7 +81,12 @@ fn cpu_stays_within_budget_on_this_machine() {
         !cfg!(debug_assertions),
         "CPU time means something only in a release build: run with --release"
     );
-    let settings = Settings::default();
+    // Both trees in their advanced view, where processes can be opened.
+    let settings = Settings {
+        load_detail: Detail::Advanced,
+        memory_detail: Detail::Advanced,
+        ..Settings::default()
+    };
     let source = Source::live();
     let mut app = TestApp::builder(move |scope| {
         window(scope, &source, settings, Some(Config::default()), None)
