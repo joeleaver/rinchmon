@@ -83,6 +83,14 @@ pub struct Process {
     stat: ProcStat,
     /// Its resident memory in bytes, from `stat` on every sample.
     resident: u64,
+    /// [`resident`](Self::resident) when its proportional memory was last
+    /// read, to tell whether it has moved since. `stat`'s figure is
+    /// compared with `stat`'s, never with `smaps_rollup`'s `Rss`: the
+    /// kernel keeps resident memory in per-CPU counters, and `stat` gives
+    /// their quick, approximate sum (`get_mm_counter`) where
+    /// `smaps_rollup` counts the pages, so the two can differ by megabytes
+    /// on a machine with many CPUs while nothing moves.
+    resident_when_read: u64,
     status: Result<Status, Unavailable>,
     cmdline: String,
     cmdline_read: Result<(), Unavailable>,
@@ -116,6 +124,7 @@ impl Process {
             comm: String::new(),
             stat: ProcStat::default(),
             resident: 0,
+            resident_when_read: 0,
             status: Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound)),
             cmdline: String::new(),
             cmdline_read: UNREAD,
@@ -143,6 +152,7 @@ impl Process {
         self.comm.clear();
         self.stat = ProcStat::default();
         self.resident = 0;
+        self.resident_when_read = 0;
         self.status = Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound));
         self.cmdline.clear();
         self.cmdline_read = UNREAD;

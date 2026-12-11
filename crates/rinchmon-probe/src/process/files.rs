@@ -250,6 +250,7 @@ impl Files {
             })
         };
         process.memory = Some((at, detail));
+        process.resident_when_read = process.resident;
     }
 
     /// Sums the waits of every thread of `process`. A process with one

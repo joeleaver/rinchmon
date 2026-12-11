@@ -293,8 +293,16 @@ fn new_processes_cannot_starve_reading_again() {
 #[test]
 fn a_big_re_read_cannot_starve_new_processes() {
     let (dir, source) = scratch();
-    // 4 GiB resident, its last read 1 GiB: it has moved, and stays moved
-    // while it is not read again.
+    // Read at 1 GiB, then grown to 4: it has moved, and stays moved while
+    // it is not read again.
+    readable(&dir, 10, 1 << 20);
+    let mut reader = ProcessReader::new(&source);
+    let start = Instant::now();
+    let reads = Reads {
+        memory_of: &[10],
+        ..Reads::default()
+    };
+    reader.sample(start, &reads).expect("lists");
     fake_process(
         &dir,
         &FakeProcess {
@@ -303,14 +311,6 @@ fn a_big_re_read_cannot_starve_new_processes() {
             ..FakeProcess::default()
         },
     );
-    rollup(&dir, 10, 1 << 20);
-    let mut reader = ProcessReader::new(&source);
-    let start = Instant::now();
-    let reads = Reads {
-        memory_of: &[10],
-        ..Reads::default()
-    };
-    reader.sample(start, &reads).expect("lists");
     readable(&dir, 11, 1_024);
     readable(&dir, 12, 2_048);
     reader.sample(start, &Reads::default()).expect("lists");
@@ -363,4 +363,40 @@ fn a_process_new_under_an_asked_pid_waits_its_turn() {
     // Asked for again on a later sample, it is read.
     let processes = reader.sample(at, &reads).expect("lists");
     assert!(processes[0].memory().is_some());
+}
+
+#[test]
+fn moving_is_measured_against_stat_at_the_read_not_the_rollup() {
+    let (dir, source) = scratch();
+    // `stat` says 40 MiB where `smaps_rollup` counts 20: the kernel's
+    // per-CPU counters, summed approximately for `stat`.
+    let process = FakeProcess {
+        pid: 10,
+        rss_kib: 40 << 10,
+        ..FakeProcess::default()
+    };
+    fake_process(&dir, &process);
+    rollup(&dir, 10, 20 << 10);
+    let mut reader = ProcessReader::new(&source);
+    let at = Instant::now();
+    let reads = Reads {
+        memory_of: &[10],
+        ..Reads::default()
+    };
+    reader.sample(at, &reads).expect("lists");
+    // Read, and nothing has moved: not out of date, however far apart the
+    // two figures are.
+    let at = at + Duration::from_secs(1);
+    let processes = reader.sample(at, &Reads::default()).expect("lists");
+    assert_eq!(stale(processes, at, &plan(4)), Vec::<u32>::new());
+    // `stat` moving by more than the plan allows is.
+    fake_process(
+        &dir,
+        &FakeProcess {
+            rss_kib: 46 << 10,
+            ..process
+        },
+    );
+    let processes = reader.sample(at, &Reads::default()).expect("lists");
+    assert_eq!(stale(processes, at, &plan(4)), [10]);
 }

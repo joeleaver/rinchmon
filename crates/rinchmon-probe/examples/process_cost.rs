@@ -8,7 +8,9 @@
 //! 0 leaves it out), the third how many of the biggest processes stand for
 //! the rows on screen, whose waiting is read (default 20), the fourth how
 //! many MiB of resident memory the plan reads proportional memory through
-//! a sample (default [`MemoryPlan`]'s).
+//! a sample, the fifth after how many seconds a process's proportional
+//! memory is read again however little it moved (both default
+//! [`MemoryPlan`]'s).
 
 use std::time::{Duration, Instant};
 
@@ -29,8 +31,10 @@ fn main() -> Result<(), ProbeError> {
     let rows = arg(3, 20) as usize;
     let default_mib =
         u32::try_from(MemoryPlan::default().bytes_per_sample >> 20).unwrap_or(u32::MAX);
+    let default_age = u32::try_from(MemoryPlan::default().max_age.as_secs()).unwrap_or(u32::MAX);
     let memory = MemoryPlan {
         bytes_per_sample: u64::from(arg(4, default_mib)) << 20,
+        max_age: Duration::from_secs(u64::from(arg(5, default_age))),
         ..MemoryPlan::default()
     };
     let source = Source::live();

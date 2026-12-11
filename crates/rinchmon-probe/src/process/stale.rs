@@ -187,9 +187,14 @@ fn staleness_of(process: &Process, at: Instant, plan: &MemoryPlan) -> Option<Sta
             .is_none_or(|appeared| at.saturating_duration_since(appeared) >= plan.wait);
         return waited.then_some(Staleness(Kind::Unread(resident)));
     };
-    if let Ok(detail) = detail {
-        let moved = resident.abs_diff(detail.rss);
-        let allowed = plan.moved_bytes.max(detail.rss / 100 * plan.moved_percent);
+    // Only a read that worked is read again for moving: a failed one
+    // waits to be old.
+    if detail.is_ok() {
+        // Against `stat`'s figure at the read, not the read's `Rss`: the
+        // two are counted differently (see `Process::resident_when_read`).
+        let then = process.resident_when_read;
+        let moved = resident.abs_diff(then);
+        let allowed = plan.moved_bytes.max(then / 100 * plan.moved_percent);
         if moved > allowed {
             return Some(Staleness(Kind::Moved(moved)));
         }
