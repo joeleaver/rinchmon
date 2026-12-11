@@ -118,15 +118,26 @@ fn out_of_descriptors_no_more_are_kept() {
     let mut buf = String::new();
     kept.read(&mut a, Path::new(&stat_of(&first)), &mut buf)
         .expect("reads");
-    kept.note_open_error(&io::Error::from_raw_os_error(Errno::MFILE.raw_os_error()));
-    // The one kept stays; the next is read and closed.
+    // An open refused for want of descriptors fails that read…
+    kept.refuse = Some(Errno::MFILE);
+    assert!(
+        kept.read(&mut b, Path::new(&stat_of(&second)), &mut buf)
+            .is_err()
+    );
+    kept.refuse = None;
+    // …and from then the one kept stays, the next is read and closed.
     kept.read(&mut b, Path::new(&stat_of(&second)), &mut buf)
         .expect("reads");
     assert_eq!(pid_in(&buf), second.id());
     assert!(a.is_some() && b.is_none());
     assert_eq!(kept.open(), 1);
     // Another error leaves the budget alone.
-    kept.note_open_error(&io::Error::from(ErrorKind::NotFound));
+    kept.refuse = Some(Errno::NOENT);
+    assert!(
+        kept.read(&mut b, Path::new(&stat_of(&second)), &mut buf)
+            .is_err()
+    );
+    kept.refuse = None;
     kept.close(&mut a);
     kept.read(&mut b, Path::new(&stat_of(&second)), &mut buf)
         .expect("reads");

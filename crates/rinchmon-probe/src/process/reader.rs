@@ -123,11 +123,11 @@ pub struct ProcessReader {
 
 impl ProcessReader {
     /// A reader of `source`'s `proc/`.
-    #[must_use]
     ///
     /// Reading the live system, each process's `stat` is kept open between
     /// samples, and the first reader made raises the process's soft limit
     /// on open files to make room for them (see the `kept` module).
+    #[must_use]
     pub fn new(source: &Source) -> Self {
         let budget = if source.is_live() { live_budget() } else { 0 };
         Self::keeping(source, budget)

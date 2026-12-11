@@ -17,7 +17,13 @@
 //! hard limit or [`LIMIT_CAP`], whichever is lower; files beyond what that
 //! gained over [`RESERVED`] are not kept. Where it cannot be raised, or
 //! descriptors run out, no more are kept, and each `stat` is opened, read
-//! and closed on each sample as before.
+//! and closed on each sample as before. Those already kept stay open:
+//! the [`RESERVED`] descriptors left for everything else make running out
+//! a sign of something else holding them.
+//!
+//! The budget is a reader's: the app makes one reader of the live system.
+//! A raised soft limit is also what any process started from this one
+//! begins with.
 
 use std::fs::File;
 use std::io::{self, ErrorKind};
@@ -50,7 +56,8 @@ pub(super) fn budget_for(soft: Option<u64>, hard: Option<u64>) -> (u64, usize) {
 }
 
 /// How many files a reader of the live system may keep, raising the soft
-/// limit on file descriptors the first time it is asked. None when the limit cannot be raised past [`RESERVED`].
+/// limit on file descriptors the first time it is asked: 0 when the limit
+/// cannot be raised past [`RESERVED`].
 pub(super) fn live_budget() -> usize {
     static BUDGET: OnceLock<usize> = OnceLock::new();
     *BUDGET.get_or_init(|| {
@@ -78,6 +85,10 @@ pub(super) struct KeptFiles {
     open: usize,
     /// A file's bytes, read before they are taken as text.
     bytes: Vec<u8>,
+    /// An error to give in place of opening a file, to test what running
+    /// out of descriptors does.
+    #[cfg(test)]
+    refuse: Option<Errno>,
 }
 
 impl KeptFiles {
@@ -87,6 +98,8 @@ impl KeptFiles {
             budget,
             open: 0,
             bytes: Vec::new(),
+            #[cfg(test)]
+            refuse: None,
         }
     }
 
@@ -118,7 +131,9 @@ impl KeptFiles {
                 Err(_) => self.close(kept),
             }
         }
-        let file = File::open(path).inspect_err(|error| self.note_open_error(error))?;
+        let file = self
+            .open_file(path)
+            .inspect_err(|error| self.note_open_error(error))?;
         let len = read_from_start(&file, &mut self.bytes)?;
         text(&self.bytes[..len], buf)?;
         if self.open < self.budget {
@@ -126,6 +141,19 @@ impl KeptFiles {
             self.open += 1;
         }
         Ok(())
+    }
+
+    /// Opens the file at `path`.
+    #[cfg_attr(
+        not(test),
+        expect(clippy::unused_self, reason = "tests have it refuse to open")
+    )]
+    fn open_file(&self, path: &Path) -> io::Result<File> {
+        #[cfg(test)]
+        if let Some(errno) = self.refuse {
+            return Err(io::Error::from_raw_os_error(errno.raw_os_error()));
+        }
+        File::open(path)
     }
 
     /// Closes the file `kept` holds, if any.
