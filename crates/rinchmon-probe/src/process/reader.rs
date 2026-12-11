@@ -154,7 +154,7 @@ impl ProcessReader {
     /// [`ProbeError::Read`] when `/proc` cannot be listed. A process whose
     /// `stat` cannot be read has ended, and is left out; any other file of
     /// a process that cannot be read makes that value
-    /// [`Unavailable`].
+    /// [`Unavailable`](crate::error::Unavailable).
     pub fn sample(&mut self, at: Instant, reads: &Reads<'_>) -> Result<&[Process], ProbeError> {
         // A failed sample has seen nothing end.
         self.ended.clear();
