@@ -1,53 +1,23 @@
-name: CI
+name: Tree soak noise diagnostic
 
+# A diagnostic branch, never merged: it records the tree soak's live heap,
+# process rows and nodes every round on CI's runners, to see where the
+# floors' scatter comes from.
 on:
   pull_request:
-  push:
-    branches: [main]
 
-# Every job only reads the repository.
 permissions:
   contents: read
 
-# A newer push to the same pull request or branch supersedes a running check.
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
-env:
-  CARGO_TERM_COLOR: always
-
-# The whole suite runs on every pull request: it takes minutes, so pull
-# requests merge straight to `main` (CLAUDE.md, "How changes land").
-# Third-party actions are pinned to a full commit SHA, with the release in the
-# comment beside it.
 jobs:
-  fmt:
-    name: Formatting
+  diag:
+    name: Tree soak trace (${{ matrix.run }})
     runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/rust-toolchain
-      - run: cargo fmt --all --check
-
-  file-sizes:
-    name: File sizes
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/rust-toolchain
-      - run: cargo --locked xtask check-file-sizes
-
-  clippy:
-    name: Clippy
-    runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,65 +25,12 @@ jobs:
       - uses: ./.github/actions/rust-toolchain
       - uses: ./.github/actions/system-packages
       - uses: ./.github/actions/build-cache
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-  test:
-    name: Tests
-    runs-on: ubuntu-26.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/rust-toolchain
-      - uses: ./.github/actions/system-packages
-      - uses: ./.github/actions/build-cache
-      - run: cargo test --workspace --locked
-
-  # The memory soak: minutes of sampling, so it is ignored by the Tests job
-  # and runs here, in release, on its own timeout (tests/soak.rs).
-  soak:
-    name: Soak
-    runs-on: ubuntu-26.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/rust-toolchain
-      - uses: ./.github/actions/system-packages
-      - uses: ./.github/actions/build-cache
-      - run: cargo test --release --locked -p rinchmon --test soak --test tree_soak -- --ignored --nocapture
-
-  docs:
-    name: Docs
-    runs-on: ubuntu-26.04
-    timeout-minutes: 30
-    env:
-      RUSTDOCFLAGS: -D warnings
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/rust-toolchain
-      - uses: ./.github/actions/system-packages
-      - uses: ./.github/actions/build-cache
-      - run: cargo doc --workspace --no-deps --locked
-
-  # The one check branch protection requires. GitHub counts a skipped job as
-  # passing, so this fails unless every job above succeeded.
-  ci-passed:
-    name: CI passed
-    if: always()
-    needs: [fmt, file-sizes, clippy, test, soak, docs]
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    steps:
-      - name: Every job succeeded
-        env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+      - name: Trace 6,000 rounds
         run: |
-          echo "$RESULTS"
-          for result in $RESULTS; do
-            [ "$result" = success ] || { echo "::error::a job ended $result"; exit 1; }
-          done
+          ROUNDS=6000 OUT="$RUNNER_TEMP/trace-${{ matrix.run }}.txt" \
+            cargo test --release --locked -p rinchmon --test tree_soak_dump -- --ignored --nocapture 2>&1 | grep "test result"
+          wc -l "$RUNNER_TEMP/trace-${{ matrix.run }}.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trace-${{ matrix.run }}
+          path: ${{ runner.temp }}/trace-*.txt
