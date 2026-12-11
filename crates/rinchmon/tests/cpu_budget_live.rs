@@ -17,9 +17,11 @@
 //!
 //! It measures the worst case a user meets: both trees in their advanced
 //! view, the Memory tree's apps opened one by one until at least
-//! [`SHOWN`] process rows are on screen (or every app is open, on a
-//! machine with fewer), whose proportional memory is read again every ten
-//! seconds or when it moves.
+//! [`SHOWN`] process rows are on screen, or no app is left in view to
+//! open: the tree draws only the rows in its view, so at the window's
+//! size the processes of the first app or two fill it. The proportional
+//! memory of those on screen is read again every ten seconds or when it
+//! moves.
 //! The pointer is then moved off the tree, so it re-sorts as it does when
 //! nobody touches it.
 //!
@@ -65,8 +67,8 @@ const MEMORY_PROCESSES: &str = "[data-area=mem] .rinchmon-apptree-row[data-depth
 /// The rows saying how many more processes an app has.
 const MEMORY_MORE: &str = "[data-area=mem] .rinchmon-apptree-row[data-depth=\"1\"][data-more]";
 
-/// The process rows opened before measuring: the most a Memory tree names
-/// as on screen.
+/// The process rows opened before measuring, at most: the most a Memory
+/// tree names as on screen.
 const SHOWN: usize = 16;
 
 /// Seconds before measuring: the first reads of every process's
@@ -113,8 +115,9 @@ fn cpu_stays_within_budget_on_this_machine() {
         );
         app.settle();
     }
-    // Each app is opened once, found by its label: the apps re-sort as
-    // samples come, so a row's place is not its app's.
+    // Each app in view is opened once, found by its label: the apps
+    // re-sort as samples come, so a row's place is not its app's. Those
+    // opened push the rest out of view.
     let mut tried = HashSet::new();
     let shown =
         |app: &TestApp| app.query_all(MEMORY_PROCESSES).len() - app.query_all(MEMORY_MORE).len();
