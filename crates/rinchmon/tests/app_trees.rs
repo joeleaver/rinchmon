@@ -3,12 +3,14 @@
 //! in cgroups of its own, a handful of processes, and the kernel's delay
 //! accounting off; and a systemd desktop, whose apps are its scopes.
 
+mod fixture;
 mod support;
 
 use std::path::Path;
 
+use fixture::{DESKTOP, copy_tree};
 use rinch::testing::TestApp;
-use support::{DESKTOP, attributes, copy_tree, has_rates, mount, texts, wait_for};
+use support::{attributes, has_rates, mount, texts, wait_for};
 
 /// The 2-thread virtual machine's fixture.
 const SMALL_VM: &str = concat!(

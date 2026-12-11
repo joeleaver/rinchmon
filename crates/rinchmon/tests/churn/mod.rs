@@ -8,10 +8,10 @@
 //!
 //! Each kind of reading is moved by a [`Mover`] of its own: [`Counters`]
 //! for the system's counters, [`Memory`] for its memory gauges and
-//! [`Sensors`] for the hardware's readings. A kind the fixture lacks (no
-//! GPU, no pressure stall information) has nothing to move, so any fixture
-//! machine can churn.
-//! Another kind of churn (processes starting and exiting, say) is another
+//! [`Sensors`] for the hardware's readings, and [`Processes`] for processes
+//! starting, ending and using CPU time. A kind the fixture lacks (no GPU,
+//! no pressure stall information, no processes) has nothing to move, so
+//! any fixture machine can churn. Another kind of churn is another
 //! `Mover`, added to the list in [`Churn::new`].
 //!
 //! Each file is written whole to a temporary name and renamed over the old
@@ -22,6 +22,7 @@
 mod counters;
 mod files;
 mod memory;
+mod processes;
 mod random;
 mod sensors;
 
@@ -30,6 +31,7 @@ use std::path::Path;
 
 pub(crate) use counters::Counters;
 pub(crate) use memory::Memory;
+pub(crate) use processes::Processes;
 pub(crate) use random::Random;
 pub(crate) use sensors::Sensors;
 
@@ -56,6 +58,7 @@ impl Churn {
             Box::new(Counters),
             Box::new(Memory::capture(dir.path())?),
             Box::new(Sensors::find(dir.path())?),
+            Box::new(Processes::capture(dir.path())?),
         ];
         Ok(Self {
             dir,

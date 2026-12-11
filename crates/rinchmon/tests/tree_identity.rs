@@ -2,6 +2,7 @@
 //! changes what a row shows, and a re-sort moves it, without making a new
 //! node for it.
 
+mod fixture;
 #[expect(
     dead_code,
     reason = "this test samples slower than `mount`'s quick pace, so the helpers built on it go unused here"
@@ -16,8 +17,9 @@ use std::time::Duration;
 
 use rinchmon_probe::sampler::Config;
 
+use fixture::{DESKTOP, copy_tree};
 use rinch::testing::TestApp;
-use support::{DESKTOP, attributes, copy_tree, has_rates, mount_with, texts, wait_for};
+use support::{attributes, has_rates, mount_with, texts, wait_for};
 
 /// Load's rows' names.
 const LOAD_LABELS: &str = "[data-area=load] .rinchmon-apptree-label";
