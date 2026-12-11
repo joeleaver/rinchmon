@@ -1,0 +1,241 @@
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use rinchmon_probe::Source;
+use rinchmon_probe::sampler::{Collectors, ProcessPlan, SharedDemand};
+
+use super::{AppTable, CARD_TEXT, ENDED_FOR, Row};
+
+/// Writes a process under `root`'s `proc/`, in the cgroup `cgroup`, as the
+/// kernel writes its files.
+fn process(root: &Path, pid: u32, parent: u32, comm: &str, cgroup: &str) {
+    let dir = root.join(format!("proc/{pid}"));
+    std::fs::create_dir_all(&dir).expect("a process directory");
+    let mut fields = vec![String::from("0"); 50];
+    fields[0] = "S".into();
+    fields[1] = parent.to_string();
+    fields[6] = "4194304".into();
+    fields[17] = "2".into();
+    fields[19] = (1_000 + pid).to_string();
+    fields[21] = "256".into();
+    let write = |name: &str, text: String| std::fs::write(dir.join(name), text).expect("written");
+    write("stat", format!("{pid} ({comm}) {}\n", fields.join(" ")));
+    write(
+        "status",
+        "Uid:\t1000\t1000\t1000\t1000\nVmRSS:\t1024 kB\n".into(),
+    );
+    write("cmdline", format!("{comm}\0--flag\0"));
+    write("cgroup", format!("0::{cgroup}\n"));
+}
+
+const FIREFOX: &str = "/user.slice/user-1000.slice/user@1000.service/app.slice";
+
+/// Two Firefox windows, each its own scope, and a shell outside any.
+fn machine() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("a scratch directory");
+    std::fs::create_dir_all(dir.path().join("proc")).expect("proc");
+    process(dir.path(), 1, 0, "init", "/init.scope");
+    for (pid, scope) in [(900, "900"), (950, "950")] {
+        let cgroup = format!("{FIREFOX}/app-org.mozilla.firefox-{scope}.scope");
+        process(dir.path(), pid, 1, "firefox", &cgroup);
+        process(dir.path(), pid + 1, pid, "Isolated Web Co", &cgroup);
+    }
+    dir
+}
+
+/// Fills a table from `collectors` at `at`.
+fn fill(table: &mut AppTable, collectors: &mut Collectors, at: Instant) {
+    let sample = collectors.take(at, false);
+    let processes = sample.processes.and_then(Result::ok);
+    table.fill(processes.as_ref(), at, 600);
+}
+
+fn collectors(root: &Path) -> Collectors {
+    let source = Source::at(root.to_path_buf());
+    Collectors::new(&source).with_processes(
+        &source,
+        ProcessPlan::default(),
+        SharedDemand::default(),
+    )
+}
+
+fn app<'a>(table: &'a AppTable, name: &str) -> (u32, &'a Row) {
+    table
+        .apps()
+        .find(|(_, row)| row.label == name)
+        .unwrap_or_else(|| panic!("an app named {name}"))
+}
+
+#[test]
+fn instances_merge_by_desktop_entry_down_to_processes() {
+    let dir = machine();
+    let mut collectors = collectors(dir.path());
+    let mut table = AppTable::default();
+    fill(&mut table, &mut collectors, Instant::now());
+    assert!(table.is_read());
+    let (at, firefox) = app(&table, "firefox");
+    assert_eq!(firefox.card.instances, 2);
+    assert_eq!(firefox.figures.processes, 4);
+    assert_eq!(firefox.depth, 0);
+    assert_eq!(firefox.tag, "app");
+    let mut heads: Vec<u32> = table
+        .children(at)
+        .map(|(_, row)| row.pid.expect("a process"))
+        .collect();
+    heads.sort_unstable();
+    assert_eq!(heads, [900, 950]);
+    let (head, row) = table
+        .children(at)
+        .find(|(_, row)| row.pid == Some(900))
+        .expect("the first window");
+    assert_eq!(row.depth, 1);
+    assert_eq!(row.figures.processes, 2, "it and its child");
+    assert_eq!(row.card.command, "firefox --flag");
+    assert_eq!(row.card.nice, Some(0));
+    assert_eq!(row.card.cgroup, "app-org.mozilla.firefox-900.scope");
+    let child: Vec<_> = table.children(head).map(|(_, row)| row.pid).collect();
+    assert_eq!(child, [Some(901)]);
+}
+
+#[test]
+fn rows_keep_their_identity_from_one_sample_to_the_next() {
+    let dir = machine();
+    let mut collectors = collectors(dir.path());
+    let mut table = AppTable::default();
+    let at = Instant::now();
+    fill(&mut table, &mut collectors, at);
+    let ids: Vec<u64> = table.rows().iter().map(|row| row.id).collect();
+    fill(&mut table, &mut collectors, at + Duration::from_secs(1));
+    let mut again: Vec<u64> = table.rows().iter().map(|row| row.id).collect();
+    let mut ids = ids;
+    ids.sort_unstable();
+    again.sort_unstable();
+    assert_eq!(ids, again);
+    for row in table.rows() {
+        assert_eq!(table.find(row.id).map(|(_, found)| found), Some(row));
+    }
+}
+
+#[test]
+fn an_ended_process_stays_greyed_for_a_while() {
+    let dir = machine();
+    let mut collectors = collectors(dir.path());
+    let mut table = AppTable::default();
+    let at = Instant::now();
+    fill(&mut table, &mut collectors, at);
+    let rows = table.rows().len();
+    std::fs::remove_dir_all(dir.path().join("proc/951")).expect("removed");
+    let later = at + Duration::from_secs(1);
+    fill(&mut table, &mut collectors, later);
+    assert_eq!(table.rows().len(), rows, "kept, marked");
+    let ended: Vec<_> = table
+        .rows()
+        .iter()
+        .filter(|row| row.ended.is_some())
+        .map(|row| (row.pid, row.ended))
+        .collect();
+    assert_eq!(ended, [(Some(951), Some(later))]);
+    let parent = table
+        .rows()
+        .iter()
+        .find(|row| row.pid == Some(951))
+        .and_then(|row| row.parent)
+        .and_then(|parent| table.row(parent))
+        .expect("still under its parent");
+    assert_eq!(parent.pid, Some(950));
+
+    fill(&mut table, &mut collectors, later + ENDED_FOR / 2);
+    assert_eq!(table.rows().len(), rows, "still kept");
+    fill(&mut table, &mut collectors, later + ENDED_FOR);
+    assert_eq!(table.rows().len(), rows - 1, "gone");
+}
+
+#[test]
+fn a_copy_is_the_same_table() {
+    let dir = machine();
+    let mut collectors = collectors(dir.path());
+    let mut table = AppTable::default();
+    fill(&mut table, &mut collectors, Instant::now());
+    let mut copy = AppTable::default();
+    copy.clone_from(&table);
+    assert_eq!(copy, table);
+    assert_eq!(copy.apps().count(), table.apps().count());
+}
+
+#[test]
+fn processes_that_cannot_be_read_leave_no_rows() {
+    let mut table = AppTable::default();
+    table.fill(None, Instant::now(), 600);
+    assert!(!table.is_read());
+    assert_eq!(table.rows().len(), 0);
+}
+
+#[test]
+fn a_process_row_shows_its_memory_change_marked_while_young() {
+    let dir = machine();
+    let mut collectors = collectors(dir.path());
+    let mut table = AppTable::default();
+    let start = Instant::now();
+    let row_of = |table: &AppTable| {
+        let (at, _) = app(table, "firefox");
+        table
+            .children(at)
+            .find(|(_, row)| row.pid == Some(900))
+            .map(|(_, row)| (row.change, row.figures.ram))
+            .expect("the first window")
+    };
+    fill(&mut table, &mut collectors, start);
+    let (first, before) = row_of(&table);
+    let first = first.expect("known from its first sample");
+    assert_eq!((first.bytes, first.full), (0, false));
+
+    // Its resident pages double, from 256 to 512.
+    let stat_file = dir.path().join("proc/900/stat");
+    let text = std::fs::read_to_string(&stat_file).expect("stat");
+    std::fs::write(&stat_file, text.replace(" 256 ", " 512 ")).expect("written");
+    fill(&mut table, &mut collectors, start + Duration::from_secs(30));
+    let (young, after) = row_of(&table);
+    let grown = i64::try_from(after - before).expect("a small change");
+    assert!(grown > 0);
+    let young = young.expect("known");
+    assert_eq!(
+        (young.bytes, young.full),
+        (grown, false),
+        "since it was seen"
+    );
+    for minute in 1..=10 {
+        fill(
+            &mut table,
+            &mut collectors,
+            start + Duration::from_secs(60 * minute),
+        );
+    }
+    let full = row_of(&table).0.expect("known");
+    assert_eq!((full.bytes, full.full), (grown, true), "over ten minutes");
+}
+
+#[test]
+fn a_long_command_line_is_kept_to_what_a_card_shows() {
+    let dir = machine();
+    // Two-byte characters, so the cut falls inside one unless it is made
+    // between them.
+    let long = format!("/opt/app/bin/app\0--x={}\0", "é".repeat(4_000));
+    std::fs::write(dir.path().join("proc/900/cmdline"), &long).expect("written");
+    let mut collectors = collectors(dir.path());
+    let mut table = AppTable::default();
+    fill(&mut table, &mut collectors, Instant::now());
+    let (firefox, _) = app(&table, "firefox");
+    let (_, row) = table
+        .children(firefox)
+        .find(|(_, row)| row.pid == Some(900))
+        .expect("the long process");
+    let command = &row.card.command;
+    assert!(command.len() <= CARD_TEXT && command.len() > CARD_TEXT - 2);
+    assert!(command.starts_with("/opt/app/bin/app --x=éé"));
+    assert_eq!(
+        command.capacity(),
+        CARD_TEXT,
+        "the buffer is made its size once"
+    );
+    assert_eq!(row.card.cgroup, "app-org.mozilla.firefox-900.scope");
+}

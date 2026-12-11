@@ -8,6 +8,7 @@ use crate::test_support::{FakeProcess, fake_process, scratch, write};
 
 const REFRESH: Reads<'static> = Reads {
     waiting_of: &[],
+    waiting: Part::ALL,
     memory: None,
     memory_of: &[],
     refresh: true,

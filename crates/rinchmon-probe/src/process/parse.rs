@@ -71,6 +71,11 @@ pub struct ProcStat {
     /// When it started, in clock ticks after boot. With the pid, this tells
     /// a process apart from a later one that reuses its pid.
     pub start_ticks: u64,
+    /// Its resident memory, in pages, shared pages counted in full: the
+    /// quick, approximate sum of the kernel's per-CPU counters, so it can
+    /// differ from `VmRSS` in `status` and `Rss` in `smaps_rollup`, which
+    /// count exactly, by megabytes on a machine with many CPUs.
+    pub rss_pages: u64,
     /// Clock ticks it spent blocked on block I/O, counted only while the
     /// kernel's delay accounting is on (`kernel.task_delayacct`, off by
     /// default). In a process's own file this counts its main thread
@@ -130,6 +135,7 @@ pub fn parse_stat(text: &str) -> Result<(ProcStat, &str), ParseError> {
     let nice = signed(field(19), "nice")?;
     let threads = counter(field(20), 1, "num_threads")?;
     let start_ticks = counter(field(22), 1, "starttime")?;
+    let rss_pages = counter(field(24), 1, "rss")?;
     let blkio_ticks = match field(42) {
         None => 0,
         blkio => counter(blkio, 1, "delayacct_blkio_ticks")?,
@@ -143,6 +149,7 @@ pub fn parse_stat(text: &str) -> Result<(ProcStat, &str), ParseError> {
         nice: i8::try_from(nice).map_err(|_| ParseError::new(1, "`nice` is out of range"))?,
         threads: narrow(threads, "num_threads")?,
         start_ticks,
+        rss_pages,
         blkio_ticks,
     };
     Ok((stat, name))

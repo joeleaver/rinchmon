@@ -9,6 +9,7 @@
 
 mod collect;
 mod previous;
+mod processes;
 mod sample;
 
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -16,6 +17,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 pub use collect::Collectors;
+pub use processes::{Demand, ProcessPlan, Processes, SharedDemand};
 pub use sample::{Cpu, Paging, Sample, WithRates};
 
 use crate::source::Source;
@@ -72,7 +74,20 @@ impl Sampler {
         config: Config,
         on_sample: impl FnMut(&Sample<'_>) + Send + 'static,
     ) -> std::io::Result<Self> {
-        let collectors = Collectors::new(source);
+        Self::start_with(Collectors::new(source), config, on_sample)
+    }
+
+    /// Starts sampling with `collectors`, made by the caller (to read
+    /// processes too, say), as [`start`](Self::start) does.
+    ///
+    /// # Errors
+    ///
+    /// The system's error when the thread cannot be started.
+    pub fn start_with(
+        collectors: Collectors,
+        config: Config,
+        on_sample: impl FnMut(&Sample<'_>) + Send + 'static,
+    ) -> std::io::Result<Self> {
         let stop = Arc::new(Stop::default());
         let thread = std::thread::Builder::new()
             .name("rinchmon-sampler".to_owned())

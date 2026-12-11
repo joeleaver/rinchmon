@@ -370,3 +370,46 @@ fn a_gpus_hwmon_chip_is_left_alone_when_the_gpu_reader_fails() {
             .all(|s| s.value().is_some())
     );
 }
+
+#[test]
+fn processes_are_read_only_when_asked_for() {
+    let source = desktop();
+    let mut collectors = Collectors::new(&source);
+    assert!(collectors.take(Instant::now(), false).processes.is_none());
+
+    let demand = SharedDemand::default();
+    let plan = ProcessPlan {
+        memory: crate::process::MemoryPlan {
+            per_sample: 2,
+            bytes_per_sample: u64::MAX,
+            ..crate::process::MemoryPlan::default()
+        },
+        ..ProcessPlan::default()
+    };
+    let mut collectors = Collectors::new(&source).with_processes(&source, plan, demand.clone());
+    let at = Instant::now();
+    let sample = collectors.take(at, false);
+    let processes = sample.processes.expect("asked for").expect("read");
+    assert!(processes.apps.iter().any(|app| app.name() == "Claude"));
+    assert_eq!(processes.nodes.len(), processes.processes.len());
+    let read = |processes: &[crate::process::Process]| {
+        processes
+            .iter()
+            .filter(|process| process.memory().is_some())
+            .count()
+    };
+    assert_eq!(read(processes.processes), 0, "nothing was stale before");
+
+    // Two are read on the next sample, the one on screen first: it takes
+    // one of the two reads, not a third.
+    demand.set(|demand| demand.memory_of.push(2_537_082));
+    let sample = collectors.take(at + Duration::from_secs(1), false);
+    let processes = sample.processes.expect("asked for").expect("read");
+    assert_eq!(read(processes.processes), 2);
+    assert!(
+        processes
+            .processes
+            .iter()
+            .any(|process| process.pid() == 2_537_082 && process.memory().is_some())
+    );
+}

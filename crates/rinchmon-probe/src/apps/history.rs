@@ -2,7 +2,9 @@
 //! app goes away.
 
 /// The last `capacity` values pushed, oldest dropped first. Its storage is
-/// allocated once, when it is made.
+/// allocated once, when it is made, except for the placeholder the tracker
+/// gives a new app, which has none and is replaced by a ring with storage
+/// before anything is pushed to it.
 #[derive(Debug, Clone)]
 pub struct Ring<T> {
     values: Vec<T>,
@@ -22,8 +24,20 @@ impl<T: Copy + Default> Ring<T> {
         }
     }
 
-    /// Adds `value`, dropping the oldest when full.
+    /// A ring that holds nothing and has no storage: an app's until the
+    /// tracker gives it one (`capacity` 0). It allocates nothing.
+    pub(super) const fn unallocated() -> Self {
+        Self {
+            values: Vec::new(),
+            next: 0,
+            len: 0,
+        }
+    }
+
+    /// Adds `value`, dropping the oldest when full. Not for the tracker's
+    /// placeholder, which has nowhere to put it.
     pub fn push(&mut self, value: T) {
+        debug_assert!(!self.values.is_empty(), "pushed to an unallocated ring");
         self.values[self.next] = value;
         self.next = (self.next + 1) % self.values.len();
         self.len = (self.len + 1).min(self.values.len());
@@ -86,6 +100,21 @@ impl History {
         }
     }
 
+    /// A history with no storage, which allocates nothing: a new app's
+    /// until the tracker gives it one.
+    pub(super) const fn unallocated() -> Self {
+        Self {
+            ram: Ring::unallocated(),
+            swap: Ring::unallocated(),
+            using: Ring::unallocated(),
+        }
+    }
+
+    /// Whether it has storage: not [`unallocated`](Self::unallocated).
+    pub(super) fn is_allocated(&self) -> bool {
+        self.ram.capacity() > 0
+    }
+
     pub(super) fn clear(&mut self) {
         self.ram.clear();
         self.swap.clear();
@@ -107,6 +136,14 @@ impl History {
             i64::try_from(total).ok()
         };
         Some(total(0)? - total(back)?)
+    }
+
+    /// Whether it holds a value `samples` samples back, so that
+    /// [`memory_change`](Self::memory_change) over them spans them all
+    /// rather than the app's life so far.
+    #[must_use]
+    pub fn holds(&self, samples: usize) -> bool {
+        self.ram.len().min(self.swap.len()) > samples
     }
 }
 
@@ -144,5 +181,7 @@ mod tests {
         assert_eq!(history.memory_change(1), Some(310));
         assert_eq!(history.memory_change(600), Some(310));
         assert_eq!(history.memory_change(2), Some(250));
+        assert!(history.holds(3));
+        assert!(!history.holds(4), "four values hold three samples back");
     }
 }

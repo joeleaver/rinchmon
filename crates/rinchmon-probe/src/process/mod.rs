@@ -5,8 +5,11 @@
 //! process's files. What is cheap is read on every sample; what is not is
 //! read when the caller asks, through [`Reads`]:
 //!
-//! - every sample: `stat` (CPU time, threads, nice, state, start time) and
-//!   `status` (user, resident memory, swap);
+//! - every sample: `stat` (CPU time, threads, nice, state, start time,
+//!   resident memory);
+//! - when a process first appears and on [`Reads::refresh`]: `status`
+//!   (user, the parts of its resident memory, swap), which a kernel thread
+//!   has nothing in and is not read for;
 //! - [`Reads::waiting_of`]: each thread's `schedstat` and, with the
 //!   kernel's delay accounting on, its `stat`, for the time spent waiting
 //!   for a CPU and for I/O, of the processes asked for.
@@ -33,19 +36,32 @@
 //! event: it is left out of the sample, and listed in
 //! [`ProcessReader::ended`].
 
+mod files;
+mod kept;
 pub(crate) mod listing;
 mod load;
+mod minutes;
 mod parse;
 mod project;
 mod reader;
+mod stale;
 
 pub use load::ProcessLoad;
+pub use minutes::MemoryChange;
 pub use parse::{
     CgroupHierarchy, CgroupPath, MemoryDetail, ProcStat, ProcessState, SchedStat, Status,
     parse_cgroup, parse_schedstat, parse_smaps_rollup, parse_stat, parse_status,
 };
 pub use project::{Project, RepoRoot, project_of};
 pub use reader::{Ended, Part, ProcessReader, Reads};
+pub use stale::{MemoryCredit, MemoryPlan, Staleness, stale_memory};
+
+/// The kernel's clock ticks a second, which `stat`'s times count in
+/// ([`ProcStat::start_ticks`] and the CPU times).
+#[must_use]
+pub fn clock_ticks_per_second() -> u64 {
+    rustix::param::clock_ticks_per_second()
+}
 
 use std::time::Instant;
 
@@ -58,8 +74,26 @@ pub struct Process {
     /// Whether a sample has read it: a process kept to stand for a new
     /// one has not.
     read: bool,
+    /// Whether the last sample was the first to read it.
+    new: bool,
+    /// When a sample first found it, if it started while the reader was
+    /// sampling; `None` for one already running at the reader's first
+    /// sample.
+    appeared: Option<Instant>,
     comm: String,
     stat: ProcStat,
+    /// Its resident memory in bytes, from `stat` on every sample.
+    resident: u64,
+    /// [`resident`](Self::resident) when its proportional memory was last
+    /// read, to tell whether it has moved since. `stat`'s figure is
+    /// compared with `stat`'s, never with `smaps_rollup`'s `Rss`: the
+    /// kernel keeps resident memory in per-CPU counters, and `stat` gives
+    /// their quick, approximate sum (`get_mm_counter`) where
+    /// `smaps_rollup` counts the pages, so the two can differ by megabytes
+    /// on a machine with many CPUs while nothing moves. The approximate
+    /// sum can still jump when the per-CPU parts are folded in: that costs
+    /// one read, which takes a new figure to compare with.
+    resident_when_read: u64,
     status: Result<Status, Unavailable>,
     cmdline: String,
     cmdline_read: Result<(), Unavailable>,
@@ -75,6 +109,9 @@ pub struct Process {
     memory: Option<(Instant, Result<MemoryDetail, Unavailable>)>,
     load: ProcessLoad,
     counters: load::Counters,
+    /// Its memory once a minute, for its change over ten minutes. Held in
+    /// the process, so it costs nothing to keep and goes when it does.
+    minutes: minutes::Minutes,
 }
 
 /// Nothing read yet.
@@ -85,8 +122,12 @@ impl Process {
         Self {
             pid,
             read: false,
+            new: false,
+            appeared: None,
             comm: String::new(),
             stat: ProcStat::default(),
+            resident: 0,
+            resident_when_read: 0,
             status: Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound)),
             cmdline: String::new(),
             cmdline_read: UNREAD,
@@ -100,6 +141,7 @@ impl Process {
             memory: None,
             load: ProcessLoad::default(),
             counters: load::Counters::default(),
+            minutes: minutes::Minutes::default(),
         }
     }
 
@@ -108,8 +150,12 @@ impl Process {
     fn reset(&mut self, pid: u32) {
         self.pid = pid;
         self.read = false;
+        self.new = false;
+        self.appeared = None;
         self.comm.clear();
         self.stat = ProcStat::default();
+        self.resident = 0;
+        self.resident_when_read = 0;
         self.status = Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound));
         self.cmdline.clear();
         self.cmdline_read = UNREAD;
@@ -123,6 +169,23 @@ impl Process {
         self.memory = None;
         self.load = ProcessLoad::default();
         self.counters = load::Counters::default();
+        self.minutes.clear();
+    }
+
+    /// When a sample first found it, for a process that started while the
+    /// reader was sampling: it started at most a sampling interval before.
+    /// `None` for one already running when the reader first sampled, whose
+    /// age the reader does not know.
+    #[must_use]
+    pub fn appeared(&self) -> Option<Instant> {
+        self.appeared
+    }
+
+    /// Whether the last sample was the first to read it: it started since
+    /// the sample before (or the pid was taken by a new process).
+    #[must_use]
+    pub fn is_new(&self) -> bool {
+        self.new
     }
 
     /// Its process id.
@@ -152,7 +215,10 @@ impl Process {
         &self.stat
     }
 
-    /// What `/proc/<pid>/status` said: its user and resident memory.
+    /// What `/proc/<pid>/status` said when last read (when the process
+    /// appeared, and on each [`Reads::refresh`]): its user, the parts of
+    /// its resident memory, and its swap. A kernel thread's is empty, as
+    /// the kernel writes it, and not read.
     ///
     /// # Errors
     ///
@@ -233,26 +299,47 @@ impl Process {
     /// read of `smaps_rollup`, which divides each shared page among the
     /// processes that map it, so that sums count it once. Until one has
     /// been read (or when it could not be), its resident memory (RSS) from
-    /// `status`, which counts shared pages in full, and
-    /// [`proportional`](Self::proportional) says so; 0 when neither could
-    /// be read.
+    /// this sample's `stat`, which counts shared pages in full, and
+    /// [`proportional`](Self::proportional) says so.
     #[must_use]
     pub fn ram(&self) -> u64 {
         match self.proportional_memory() {
             Some(detail) => detail.pss,
-            None => self.status.as_ref().map_or(0, |status| status.rss),
+            None => self.resident,
         }
     }
 
+    /// Its resident memory (RSS) in bytes, from this sample's `stat`:
+    /// shared pages counted in full, in every process that maps them.
+    #[must_use]
+    pub fn resident(&self) -> u64 {
+        self.resident
+    }
+
     /// Its swapped-out memory in bytes, as [`ram`](Self::ram) is:
-    /// `SwapPss` once `smaps_rollup` has been read, `VmSwap` from `status`
-    /// until then.
+    /// `SwapPss` once `smaps_rollup` has been read, `VmSwap` from the last
+    /// read of `status` until then.
     #[must_use]
     pub fn swap(&self) -> u64 {
         match self.proportional_memory() {
             Some(detail) => detail.swap_pss,
             None => self.status.as_ref().map_or(0, |status| status.swap),
         }
+    }
+
+    /// How much its memory ([`ram`](Self::ram) and [`swap`](Self::swap))
+    /// changed over the last ten minutes, as of `at`, or since it was first
+    /// seen, for a process seen less than ten minutes ago: `None` until a
+    /// sample has read it. When its proportional memory is first read the
+    /// count starts again (the resident figure before it is not compared),
+    /// so on that sample, as on its first, it is no change over no time.
+    #[must_use]
+    pub fn memory_change(&self, at: Instant) -> Option<MemoryChange> {
+        self.minutes.change(
+            at,
+            self.ram().saturating_add(self.swap()),
+            self.proportional(),
+        )
     }
 
     /// Whether [`ram`](Self::ram) and [`swap`](Self::swap) are the

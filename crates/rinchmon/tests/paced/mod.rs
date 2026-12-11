@@ -29,7 +29,9 @@ const LOAD_FIGURE: &str = "[data-area=load] .rinchmon-figure";
 
 /// The overview of a moving machine, driven a round at a time.
 pub(crate) struct Paced {
-    app: TestApp,
+    /// The window, for a test to act on between rounds (open a row, move
+    /// the pointer).
+    pub(crate) app: TestApp,
     churn: Churn,
     pause: Duration,
     figure: String,

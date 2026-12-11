@@ -47,7 +47,8 @@ on CI.
   project manager), or a small fix is pushed straight to `main`.
 - A change that touches the window or the samplers also passes the memory
   soak locally: `cargo test --release -p rinchmon --test soak -- --ignored`
-  (a minute or two). It is ignored by plain `cargo test` because it is slow.
+  (a minute or two); one that touches the app trees, the trees' soak
+  (`--test tree_soak`) as well. It is ignored by plain `cargo test` because it is slow.
   The CPU budget (`--test cpu_budget -- --ignored`, release, on a quiet
   machine) is run by hand when a change may cost CPU.
 - CI (formatting, file sizes, clippy, tests, the memory soak in release,

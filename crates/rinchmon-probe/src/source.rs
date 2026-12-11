@@ -88,7 +88,7 @@ impl Source {
     pub(crate) fn read_bytes_into(path: &Path, buf: &mut Vec<u8>) -> Result<(), ProbeError> {
         buf.clear();
         File::open(path)
-            .and_then(|mut file| file.read_to_end(buf))
+            .and_then(|file| Unsized(file).read_to_end(buf))
             .map(drop)
             .map_err(|source| ProbeError::Read {
                 path: path.to_path_buf(),
@@ -119,8 +119,24 @@ impl Source {
     pub(crate) fn read_raw(path: &Path, buf: &mut String) -> std::io::Result<()> {
         buf.clear();
         File::open(path)
-            .and_then(|mut file| file.read_to_string(buf))
+            .and_then(|file| Unsized(file).read_to_string(buf))
             .map(drop)
+    }
+}
+
+/// A file read to its end without first asking its size.
+///
+/// `File`'s own `read_to_end` asks (`statx`, then `lseek` for the
+/// position) to size its buffer, but a file in `/proc` or `/sys` reports a
+/// size of 0 or a page whatever it holds, so the two system calls learn
+/// nothing: they were a fifth of the time spent reading every process's
+/// files. Read through this, a file costs an open, two reads (the second
+/// finding the end) and a close, into a buffer the caller keeps.
+struct Unsized(File);
+
+impl Read for Unsized {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(buf)
     }
 }
 

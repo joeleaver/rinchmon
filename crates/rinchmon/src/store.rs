@@ -9,6 +9,7 @@
 
 use std::time::SystemTime;
 
+use crate::biggest::Biggest;
 use crate::frame::{Device, Frame, bytes};
 use crate::graph::Samples;
 use crate::history::History;
@@ -69,6 +70,8 @@ pub struct Store {
     /// Which kinds of device had a line in the Temperatures graph at each
     /// sample ([`Frame::sensed`]), as bits in series order.
     pub temperatures_had: History<u8>,
+    /// The biggest apps at each sample, for the Load and Memory readouts.
+    pub biggest: Biggest,
 }
 
 impl Clone for GpuHistory {
@@ -108,6 +111,7 @@ impl Clone for Store {
         self.memory_had.clone_from(&source.memory_had);
         self.load_had.clone_from(&source.load_had);
         self.temperatures_had.clone_from(&source.temperatures_had);
+        self.biggest.copy_from(&source.biggest);
     }
 }
 
@@ -128,6 +132,7 @@ impl Store {
             memory_had: History::new(capacity),
             load_had: History::new(capacity),
             temperatures_had: History::new(capacity),
+            biggest: Biggest::new(capacity),
         }
     }
 
@@ -182,6 +187,7 @@ impl Store {
         push(&mut self.temperatures, Some(&hottest));
 
         self.record_gpus(frame);
+        self.biggest.record(&frame.apps);
     }
 
     /// Adds each GPU's busy share to its ring, first making a ring for a

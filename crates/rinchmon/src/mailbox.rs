@@ -29,11 +29,15 @@ pub struct Mailbox {
 }
 
 impl Mailbox {
-    /// An empty mailbox whose histories keep `capacity` samples.
+    /// An empty mailbox whose histories keep `capacity` samples, and
+    /// whose apps' memory change is taken over `change_over` samples.
     #[must_use]
-    pub fn new(capacity: usize) -> Self {
+    pub fn new(capacity: usize, change_over: usize) -> Self {
         Self {
-            frame: Frame::default(),
+            frame: Frame {
+                change_over,
+                ..Frame::default()
+            },
             store: Store::new(capacity),
             posted: 0,
         }
@@ -76,11 +80,12 @@ pub struct Handoff {
 }
 
 impl Handoff {
-    /// An empty hand-off whose histories keep `capacity` samples.
+    /// An empty hand-off whose histories keep `capacity` samples, and
+    /// whose apps' memory change is taken over `change_over` samples.
     #[must_use]
-    pub fn new(capacity: usize) -> Self {
+    pub fn new(capacity: usize, change_over: usize) -> Self {
         Self {
-            mailbox: Mutex::new(Mailbox::new(capacity)),
+            mailbox: Mutex::new(Mailbox::new(capacity, change_over)),
             rung: AtomicBool::new(false),
         }
     }

@@ -1,13 +1,15 @@
+use std::io::ErrorKind;
 use std::time::Duration;
 
 use super::*;
+use crate::error::Unavailable;
+use crate::process::kept::live_budget;
 use crate::test_support::{FakeProcess, desktop, fake_process, scratch, write};
 
 const SESSION: u32 = 2_537_086;
 const WRAPPER: u32 = 2_537_082;
 const KTHREADD: u32 = 2;
 const USER_MANAGER: u32 = 2_514;
-const DESKTOP_APP: u32 = 1_507_891;
 
 fn find(processes: &[Process], pid: u32) -> &Process {
     processes
@@ -90,11 +92,10 @@ fn what_a_kernel_thread_reads() {
     );
     assert_eq!(
         kthreadd.cgroup(),
-        Ok(Some(super::super::CgroupPath {
-            path: "/",
-            hierarchy: super::super::CgroupHierarchy::Unified,
-        }))
+        Err(Unavailable::Unreadable(ErrorKind::NotFound)),
+        "a kernel thread's cgroup is not read: it stays where it started"
     );
+    assert!(kthreadd.status().is_ok_and(|status| status.uid == 0));
     let memory = kthreadd.memory().expect("asked for").1;
     assert_eq!(memory, Ok(&super::super::MemoryDetail::default()));
     assert_eq!((kthreadd.ram(), kthreadd.swap()), (0, 0));
@@ -134,103 +135,6 @@ fn memory_is_read_only_for_the_rows_asked_for() {
             .filter(|process| process.pid() != SESSION)
             .all(|process| process.memory().is_none())
     );
-}
-
-#[test]
-fn waiting_sums_every_thread() {
-    let mut reader = ProcessReader::new(&desktop());
-    let reads = Reads {
-        waiting_of: &[DESKTOP_APP],
-        ..Reads::default()
-    };
-    let at = Instant::now();
-    reader.sample(at, &reads).expect("lists");
-    let processes = reader
-        .sample(at + Duration::from_secs(1), &reads)
-        .expect("lists");
-    let app = find(processes, DESKTOP_APP);
-    assert_eq!(app.load().waiting, Some(0.0), "the same files twice");
-    assert_eq!(app.load().io, None, "delay accounting is off");
-    assert_eq!(app.load().using, Some(0.0));
-    assert_eq!(
-        find(processes, SESSION).load().waiting,
-        None,
-        "only the processes asked for"
-    );
-}
-
-#[test]
-fn waiting_and_using_as_threads_worth() {
-    let (dir, source) = scratch();
-    let busy = FakeProcess {
-        pid: 300,
-        threads: 2,
-        ..FakeProcess::default()
-    };
-    fake_process(&dir, &busy);
-    write(&dir, "proc/300/task/300/schedstat", "0 1000000000 1\n");
-    write(&dir, "proc/300/task/301/schedstat", "0 0 1\n");
-    write(&dir, "proc/sys/kernel/task_delayacct", "0\n");
-    let mut reader = ProcessReader::new(&source);
-    let reads = Reads {
-        waiting_of: &[300],
-        ..Reads::default()
-    };
-    let at = Instant::now();
-    reader.sample(at, &reads).expect("lists");
-    // In two seconds: 2 s of CPU (one thread's worth), and the two threads
-    // waited 1 s and 2 s for a CPU (one and a half threads' worth).
-    let ticks = rustix::param::clock_ticks_per_second() * 2;
-    fake_process(
-        &dir,
-        &FakeProcess {
-            cpu_ticks: ticks,
-            ..busy
-        },
-    );
-    write(&dir, "proc/300/task/300/schedstat", "0 2000000000 2\n");
-    write(&dir, "proc/300/task/301/schedstat", "0 2000000000 2\n");
-    let processes = reader
-        .sample(at + Duration::from_secs(2), &reads)
-        .expect("lists");
-    let load = processes[0].load();
-    assert_eq!(load.using, Some(1.0));
-    assert_eq!(load.waiting, Some(1.5));
-
-    // Waits that cannot be read are unknown, not zero.
-    std::fs::remove_dir_all(dir.path().join("proc/300/task")).expect("removed");
-    let processes = reader
-        .sample(at + Duration::from_secs(3), &reads)
-        .expect("lists");
-    assert_eq!(processes[0].load().waiting, None);
-}
-
-#[test]
-fn io_waits_with_delay_accounting_on() {
-    let (dir, source) = scratch();
-    let process = FakeProcess {
-        pid: 300,
-        ..FakeProcess::default()
-    };
-    fake_process(&dir, &process);
-    write(&dir, "proc/sys/kernel/task_delayacct", "1\n");
-    let mut reader = ProcessReader::new(&source);
-    let reads = Reads {
-        waiting_of: &[300],
-        ..Reads::default()
-    };
-    let at = Instant::now();
-    reader.sample(at, &reads).expect("lists");
-    // Field 42 of `stat`: blocked on I/O for a second.
-    let stat_path = dir.path().join("proc/300/stat");
-    let stat = std::fs::read_to_string(&stat_path).expect("written");
-    let mut fields: Vec<String> = stat.split(' ').map(str::to_owned).collect();
-    fields[41] = rustix::param::clock_ticks_per_second().to_string();
-    std::fs::write(&stat_path, fields.join(" ")).expect("written");
-    let processes = reader
-        .sample(at + Duration::from_secs(1), &reads)
-        .expect("lists");
-    assert_eq!(processes[0].load().io, Some(1.0));
 }
 
 #[test]
@@ -320,7 +224,102 @@ fn a_reused_pid_is_a_new_process() {
 }
 
 #[test]
-fn a_new_program_reads_its_command_line_again() {
+fn resident_memory_every_sample_and_status_with_proportional_memory() {
+    let (dir, source) = scratch();
+    let shell = FakeProcess {
+        pid: 50,
+        rss_kib: 4_096,
+        ..FakeProcess::default()
+    };
+    fake_process(&dir, &shell);
+    let rollup = "Rss: 4096 kB\nPss: 2048 kB\n";
+    write(&dir, "proc/50/smaps_rollup", rollup);
+    let mut reader = ProcessReader::new(&source);
+    let memory = Reads {
+        memory_of: &[50],
+        ..Reads::default()
+    };
+    let processes = reader.sample(Instant::now(), &memory).expect("lists");
+    assert_eq!(processes[0].resident(), 4 << 20);
+    assert_eq!(processes[0].status().map(|status| status.rss), Ok(4 << 20));
+    let grown = |rss_kib| {
+        fake_process(&dir, &FakeProcess { rss_kib, ..shell });
+        write(&dir, "proc/50/smaps_rollup", rollup);
+    };
+    grown(8_192);
+    let processes = reader
+        .sample(Instant::now(), &Reads::default())
+        .expect("lists");
+    assert_eq!(processes[0].resident(), 8 << 20, "from `stat`");
+    assert_eq!(
+        processes[0].status().map(|status| status.rss),
+        Ok(4 << 20),
+        "`status` is not read again on every sample"
+    );
+    let refresh = Reads {
+        refresh: true,
+        ..Reads::default()
+    };
+    let processes = reader.sample(Instant::now(), &refresh).expect("lists");
+    assert_eq!(
+        processes[0].status().map(|status| status.rss),
+        Ok(4 << 20),
+        "nor when the folders are, for a process measured"
+    );
+    let processes = reader.sample(Instant::now(), &memory).expect("lists");
+    assert_eq!(
+        processes[0].status().map(|status| status.rss),
+        Ok(8 << 20),
+        "but with its proportional memory"
+    );
+}
+
+#[test]
+fn a_process_whose_proportional_memory_cannot_be_read_has_its_swap_refreshed() {
+    let (dir, source) = scratch();
+    // No `smaps_rollup`: another user's process, without privilege.
+    let daemon = FakeProcess {
+        pid: 60,
+        rss_kib: 4_096,
+        ..FakeProcess::default()
+    };
+    fake_process(&dir, &daemon);
+    let mut reader = ProcessReader::new(&source);
+    let memory = Reads {
+        memory_of: &[60],
+        ..Reads::default()
+    };
+    let processes = reader.sample(Instant::now(), &memory).expect("lists");
+    assert!(
+        processes[0]
+            .memory()
+            .is_some_and(|(_, detail)| detail.is_err())
+    );
+    fake_process(
+        &dir,
+        &FakeProcess {
+            rss_kib: 8_192,
+            ..daemon
+        },
+    );
+    let processes = reader
+        .sample(Instant::now(), &Reads::default())
+        .expect("lists");
+    assert_eq!(processes[0].status().map(|status| status.rss), Ok(4 << 20));
+    let refresh = Reads {
+        refresh: true,
+        ..Reads::default()
+    };
+    let processes = reader.sample(Instant::now(), &refresh).expect("lists");
+    assert_eq!(
+        processes[0].status().map(|status| status.rss),
+        Ok(8 << 20),
+        "its swap and memory parts come from `status` alone, so a refresh reads it"
+    );
+}
+
+#[test]
+fn a_new_program_reads_its_command_line_and_status_again() {
     let (dir, source) = scratch();
     let shell = FakeProcess {
         pid: 50,
@@ -333,12 +332,15 @@ fn a_new_program_reads_its_command_line_again() {
     reader
         .sample(Instant::now(), &Reads::default())
         .expect("lists");
-    // It ran `exec cargo build`: the same pid and start, a new name.
+    assert!(reader.processes()[0].is_new(), "first read");
+    // It ran `exec cargo build`: the same pid and start, a new name, and
+    // more memory.
     fake_process(
         &dir,
         &FakeProcess {
             comm: "cargo",
             args: &["cargo", "build"],
+            rss_kib: 8_192,
             ..shell
         },
     );
@@ -346,6 +348,15 @@ fn a_new_program_reads_its_command_line_again() {
         .sample(Instant::now(), &Reads::default())
         .expect("lists");
     assert_eq!(processes[0].args().collect::<Vec<_>>(), ["cargo", "build"]);
+    assert_eq!(
+        processes[0].status().map(|status| status.rss),
+        Ok(8 << 20),
+        "its `status` is read again too"
+    );
+    assert!(
+        !processes[0].is_new(),
+        "the same process, running another program"
+    );
     assert_eq!(reader.ended(), []);
 }
 
@@ -375,7 +386,7 @@ fn unreadable_files_make_their_values_unavailable() {
     assert_eq!(process.cgroup().map(|_| ()), missing);
     assert_eq!(process.cwd().map(|_| ()), missing);
     assert_eq!(process.memory().expect("asked for").1.map(|_| ()), missing);
-    assert_eq!(process.ram(), 0);
+    assert_eq!(process.ram(), 1 << 20, "the resident memory in `stat`");
 }
 
 #[test]
@@ -457,39 +468,37 @@ fn the_project_of_a_session_in_a_worktree() {
 }
 
 #[test]
-fn waiting_not_asked_for_is_forgotten() {
-    let mut reader = ProcessReader::new(&desktop());
-    let asked = Reads {
-        waiting_of: &[DESKTOP_APP],
-        ..Reads::default()
-    };
-    let at = Instant::now();
-    for second in [0, 1] {
-        reader
-            .sample(at + Duration::from_secs(second), &asked)
+fn a_reader_keeps_one_file_for_each_process_it_read_and_no_more() {
+    let source = Source::live();
+    // The budget a reader of the live system has, which raises this
+    // process's limit to make room for it, as the app's does.
+    for budget in [live_budget(), 5, 0] {
+        let mut reader = ProcessReader::keeping(&source, budget);
+        let mut child = std::process::Command::new("sleep")
+            .arg("600")
+            .spawn()
+            .expect("sleep runs");
+        for _ in 0..2 {
+            let count = reader
+                .sample(Instant::now(), &Reads::default())
+                .expect("lists")
+                .len();
+            assert_eq!(reader.files.kept.open(), count.min(budget));
+            assert!(count > 5, "{count} processes");
+        }
+        // An ended process's file is closed on the sample after.
+        let pid = child.id();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let processes = reader
+            .sample(Instant::now(), &Reads::default())
             .expect("lists");
+        assert!(processes.iter().all(|process| process.pid() != pid));
+        let count = processes.len();
+        assert_eq!(reader.files.kept.open(), count.min(budget));
+        assert_eq!(
+            reader.stat_files.iter().flatten().count(),
+            reader.files.kept.open()
+        );
     }
-    assert!(
-        find(reader.processes(), DESKTOP_APP)
-            .load()
-            .waiting
-            .is_some(),
-        "known while asked for"
-    );
-    reader
-        .sample(at + Duration::from_secs(2), &Reads::default())
-        .expect("lists");
-    assert_eq!(
-        find(reader.processes(), DESKTOP_APP).load().waiting,
-        None,
-        "not left standing"
-    );
-    reader
-        .sample(at + Duration::from_secs(3), &asked)
-        .expect("lists");
-    assert_eq!(
-        find(reader.processes(), DESKTOP_APP).load().waiting,
-        None,
-        "nothing current to take the next read against"
-    );
 }

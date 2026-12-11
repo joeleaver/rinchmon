@@ -13,7 +13,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use rinchmon_probe::Source;
-use rinchmon_probe::apps::{AppKind, AppTracker, UnitKind};
+use rinchmon_probe::apps::{AppKind, AppTracker, CgroupReads, UnitKind};
 use rinchmon_probe::process::{Process, ProcessReader, Reads};
 
 /// Every pid in any of the fixtures, to read the waiting of all of them.
@@ -43,12 +43,12 @@ fn apps(source: &Source) -> (Vec<(String, AppKind, Vec<u32>)>, AppTracker) {
     for second in 0..2 {
         let at = at + Duration::from_secs(second);
         let processes = reader.sample(at, &reads).expect("lists");
-        tracker.update(processes, at);
+        tracker.update(processes, at, CgroupReads::All);
     }
     let processes = reader
         .sample(at + Duration::from_secs(2), &reads)
         .expect("lists");
-    tracker.update(processes, at + Duration::from_secs(2));
+    tracker.update(processes, at + Duration::from_secs(2), CgroupReads::All);
     let mut apps: Vec<_> = tracker
         .apps()
         .iter()

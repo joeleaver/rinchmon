@@ -18,6 +18,8 @@ mod tests;
 mod totals;
 
 use rinchmon_probe::Unavailable;
+
+use crate::apptable::AppTable;
 use rinchmon_probe::sampler::Sample;
 
 pub use device::{DRIVERS, Device, ZONE_TYPES};
@@ -251,6 +253,11 @@ pub struct Frame {
     pub host: HostNow,
     /// The mounted filesystems, one per device, by mount point.
     pub mounts: Items<MountValues>,
+    /// Every app and process, when the sampler reads them.
+    pub apps: AppTable,
+    /// How many samples make the ten minutes an app's memory change is
+    /// taken over: the store's history.
+    pub change_over: usize,
 }
 
 impl Clone for Frame {
@@ -277,6 +284,8 @@ impl Clone for Frame {
         self.waiting = source.waiting;
         self.host.clone_from(&source.host);
         self.mounts.clone_from(&source.mounts);
+        self.apps.clone_from(&source.apps);
+        self.change_over = source.change_over;
     }
 }
 
@@ -297,6 +306,8 @@ impl Default for Frame {
             waiting: Err(None),
             host: HostNow::default(),
             mounts: Items::default(),
+            apps: AppTable::default(),
+            change_over: 600,
         }
     }
 }
@@ -316,6 +327,11 @@ impl Frame {
         self.waiting = system::waiting(sample);
         system::host(&mut self.host, sample);
         system::mounts(&mut self.mounts, sample);
+        let processes = sample
+            .processes
+            .as_ref()
+            .and_then(|read| read.as_ref().ok());
+        self.apps.fill(processes, sample.taken, self.change_over);
         self.chips_read = sample.sensors.is_some();
         if let Some(chips) = sample.sensors {
             let zones = sample

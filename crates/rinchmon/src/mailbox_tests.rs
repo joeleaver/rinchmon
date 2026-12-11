@@ -23,7 +23,7 @@ fn programs(store: &Store) -> Vec<f64> {
 #[test]
 fn a_stalled_window_is_rung_once_and_loses_no_sample() {
     let mut collectors = Collectors::new(&Source::at(DESKTOP));
-    let handoff = Handoff::new(60);
+    let handoff = Handoff::new(60, 60);
     let mut reader = Reader::default();
     let mut rings = Vec::new();
     let start = Instant::now();
@@ -65,7 +65,7 @@ fn a_stalled_window_is_rung_once_and_loses_no_sample() {
 
 #[test]
 fn a_window_stalled_behind_a_running_sampler_finds_every_sample() {
-    let handoff = Arc::new(Handoff::new(1_000));
+    let handoff = Arc::new(Handoff::new(1_000, 600));
     let rings = Arc::new(AtomicUsize::new(0));
     let sampler = Sampler::start(
         &Source::at(DESKTOP),

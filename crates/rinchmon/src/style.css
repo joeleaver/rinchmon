@@ -17,7 +17,7 @@
   --rinchmon-color-well:#e0e2e4;--rinchmon-panel-border:1px solid #d1d4d7;
   --rinchmon-color-graph:#f7f8f9;--rinchmon-graph-border:1px solid #e1e3e5;--rinchmon-color-grid:#e1e3e5;--rinchmon-color-grid-minor:transparent;
   --rinchmon-color-cpu-user:#1d99f3;--rinchmon-color-cpu-system:#f67400;--rinchmon-color-cpu-iowait:#da4453;--rinchmon-color-cpu-irq:#8e44ad;
-  --rinchmon-color-mem-used:#1d99f3;--rinchmon-color-mem-cache:#1abc9c;--rinchmon-color-mem-free:#bdc3c7;--rinchmon-color-swap:#8e44ad;--rinchmon-color-row-selected:#d4e9f6;--rinchmon-color-danger:#da4453;--rinchmon-color-danger-text:#ffffff;--rinchmon-color-swap-file:#c39bd3;--rinchmon-color-mem-zram:#3b6ea5;
+  --rinchmon-color-mem-used:#1d99f3;--rinchmon-color-mem-cache:#1abc9c;--rinchmon-color-mem-kernel:#fdbc4b;--rinchmon-color-mem-free:#bdc3c7;--rinchmon-color-swap:#8e44ad;--rinchmon-color-row-selected:#d4e9f6;--rinchmon-color-danger:#da4453;--rinchmon-color-danger-text:#ffffff;--rinchmon-color-swap-file:#c39bd3;--rinchmon-color-mem-zram:#3b6ea5;
   --rinchmon-color-psi-cpu:#1d99f3;--rinchmon-color-psi-memory:#f67400;--rinchmon-color-psi-io:#1abc9c;
   --rinchmon-color-io-read:#1d99f3;--rinchmon-color-io-write:#f67400;--rinchmon-color-gpu:#c0392b;--rinchmon-color-sensor:#27ae60;--rinchmon-color-hot:#da4453;
   --rinchmon-color-load-using:#1d99f3;--rinchmon-color-load-waiting:#f67400;--rinchmon-color-load-io:#8e44ad;--rinchmon-color-capacity:#232629;
@@ -27,7 +27,7 @@
   --rinchmon-color-well:#2c3034;--rinchmon-panel-border:1px solid #33373b;
   --rinchmon-color-graph:#1b1d20;--rinchmon-graph-border:1px solid #2c3034;--rinchmon-color-grid:#2c3034;--rinchmon-color-grid-minor:transparent;
   --rinchmon-color-cpu-user:#3daee9;--rinchmon-color-cpu-system:#f67400;--rinchmon-color-cpu-iowait:#ed5565;--rinchmon-color-cpu-irq:#b37fd1;
-  --rinchmon-color-mem-used:#3daee9;--rinchmon-color-mem-cache:#1abc9c;--rinchmon-color-mem-free:#4d5459;--rinchmon-color-swap:#b37fd1;--rinchmon-color-row-selected:#1e4b66;--rinchmon-color-danger:#c0392b;--rinchmon-color-danger-text:#ffffff;--rinchmon-color-swap-file:#6c4a80;--rinchmon-color-mem-zram:#7aa6d6;
+  --rinchmon-color-mem-used:#3daee9;--rinchmon-color-mem-cache:#1abc9c;--rinchmon-color-mem-kernel:#fdbc4b;--rinchmon-color-mem-free:#4d5459;--rinchmon-color-swap:#b37fd1;--rinchmon-color-row-selected:#1e4b66;--rinchmon-color-danger:#c0392b;--rinchmon-color-danger-text:#ffffff;--rinchmon-color-swap-file:#6c4a80;--rinchmon-color-mem-zram:#7aa6d6;
   --rinchmon-color-psi-cpu:#3daee9;--rinchmon-color-psi-memory:#f67400;--rinchmon-color-psi-io:#1abc9c;
   --rinchmon-color-io-read:#3daee9;--rinchmon-color-io-write:#f67400;--rinchmon-color-gpu:#ed5565;--rinchmon-color-sensor:#2ecc71;--rinchmon-color-hot:#ed5565;
   --rinchmon-color-load-using:#3daee9;--rinchmon-color-load-waiting:#f67400;--rinchmon-color-load-io:#b37fd1;--rinchmon-color-capacity:#fcfcfc;
@@ -68,7 +68,7 @@
 .rinchmon-overview[data-gpus=none] .rinchmon-gpus{display:none}
 .rinchmon .rinchmon-panel{min-height:0;overflow:hidden}
 .rinchmon :is([data-area=load],[data-area=mem]) .rinchmon-panel-body{min-height:0}
-.rinchmon .rinchmon-apptree{flex:1 1 150px;height:150px;min-height:150px;overflow-y:auto}
+.rinchmon .rinchmon-apptree{flex:1 1 150px;height:150px;min-height:150px}
 /* The mounts take what room the Disks card has left and scroll past it, so a
    machine with many keeps its disks' row in view. rinch's scrollbar overlays
    the content (6px and a 2px margin): the gutter keeps it off the values */
@@ -127,6 +127,44 @@
 .rinchmon-capbar-line{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-1px;background:var(--rinchmon-color-capacity)}
 .rinchmon-wide-graph{height:var(--rinchmon-graph-height)}
 .rinchmon-apptree{display:flex;flex-direction:column;margin-top:var(--rinch-spacing-xs)}
+/* the app trees: a fixed header, then a virtual list of rows of one height */
+.rinchmon-apptree-body{position:relative;flex:1 1 0;min-height:0}
+.rinchmon-apptree-unavailable{padding:6px 4px;color:var(--rinch-color-dimmed)}
+.rinchmon-apptree-row{display:grid;grid-template-columns:minmax(0,2.4fr) 76px minmax(0,1fr) 44px 52px 40px;gap:10px;align-items:center;
+  box-sizing:border-box;height:24px;padding:0 12px 0 4px;border-top:1px solid var(--rinchmon-color-row-rule);position:relative}
+.rinchmon-apptree[data-kind=load][data-mode=simple] .rinchmon-apptree-row{grid-template-columns:minmax(0,2fr) minmax(0,1fr) 52px}
+.rinchmon-apptree[data-kind=mem][data-mode=simple] .rinchmon-apptree-row{grid-template-columns:minmax(0,2fr) minmax(0,1fr) 64px 64px}
+.rinchmon-apptree[data-kind=load][data-mode=advanced][data-io=false] .rinchmon-apptree-row{grid-template-columns:minmax(0,2.4fr) 76px minmax(0,1fr) 52px 52px}
+.rinchmon-apptree[data-kind=mem][data-mode=advanced] .rinchmon-apptree-row{grid-template-columns:minmax(0,2.4fr) 76px minmax(0,1fr) 64px 64px 64px}
+.rinchmon-apptree-header{color:var(--rinch-color-dimmed);font-size:var(--rinch-font-size-xs);border-top:0;height:20px}
+.rinchmon-apptree-row[data-depth="1"] .rinchmon-apptree-name{padding-left:18px}
+.rinchmon-apptree-row[data-depth="2"] .rinchmon-apptree-name{padding-left:36px}
+.rinchmon-apptree-row[data-depth="3"] .rinchmon-apptree-name{padding-left:54px}
+.rinchmon-apptree-row[data-depth="4"] .rinchmon-apptree-name{padding-left:72px}
+.rinchmon-apptree-row[data-depth="5"] .rinchmon-apptree-name{padding-left:90px}
+.rinchmon-apptree-row[data-depth="6"] .rinchmon-apptree-name{padding-left:108px}
+.rinchmon-apptree[data-mode=simple] .rinchmon-apptree-name{padding-left:4px}
+.rinchmon-apptree-name{display:flex;align-items:center;gap:4px;white-space:nowrap;overflow:hidden}
+.rinchmon-apptree-label{flex:none}
+.rinchmon-apptree-row[data-more] .rinchmon-apptree-label{color:var(--rinch-color-dimmed)}
+.rinchmon-apptree-tag{color:var(--rinch-color-dimmed);font-size:var(--rinch-font-size-xs);margin-left:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rinchmon-chevron{display:block;width:14px;flex:none;text-align:center;color:var(--rinch-color-dimmed)}
+.rinchmon-apptree-procs,.rinchmon-apptree-num{text-align:right;font-family:var(--rinchmon-font-figure);white-space:nowrap}
+.rinchmon-apptree-procs{color:var(--rinch-color-dimmed)}
+.rinchmon-apptree-num[data-young=true]{font-style:italic}
+.rinchmon-apptree-num[data-tone=up]{color:var(--rinchmon-color-load-waiting);font-weight:var(--rinchmon-weight-strong)}
+.rinchmon-apptree-bar{display:flex;height:8px;border-radius:var(--rinchmon-meter-radius);background:var(--rinchmon-color-well);overflow:hidden}
+.rinchmon-apptree-row[data-active=true]{background:var(--rinchmon-color-row-selected)}
+.rinchmon-apptree-row[data-ended=true]{opacity:.45}
+.rinchmon-hover-card.rinchmon-name-card{left:40px;top:auto;min-width:0;width:420px;z-index:2}
+.rinchmon-name-card-row{display:grid;grid-template-columns:62px minmax(0,1fr);gap:8px}
+.rinchmon-name-card-key{color:var(--rinch-color-dimmed)}
+.rinchmon-name-card-value{font-family:var(--rinchmon-font-figure);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Simple / Advanced, in a wide panel's header: quiet until pointed at */
+.rinchmon-panel-head .rinchmon-mode{margin-left:auto}
+.rinchmon-mode{display:flex;gap:2px;font-size:var(--rinch-font-size-xs)}
+.rinchmon-mode-option{font:inherit;color:var(--rinch-color-dimmed);background:none;border:0;border-radius:var(--rinch-radius-sm);padding:2px 8px}
+.rinchmon-mode-option[aria-checked=true]{color:var(--rinch-color-text);background:var(--rinchmon-color-well)}
 /* dialog */
 .rinchmon-scrim{position:absolute;inset:0;background:var(--rinchmon-color-scrim)}
 .rinchmon-dialog{position:absolute;top:120px;left:50%;width:420px;margin-left:-210px;background:var(--rinchmon-color-surface);
@@ -165,9 +203,11 @@
   font-size:var(--rinch-font-size-xs)}
 .rinchmon-hover-time{display:flex;justify-content:space-between;gap:12px;font-weight:var(--rinchmon-weight-strong);margin-bottom:2px}
 .rinchmon-hover-clock{color:var(--rinch-color-dimmed);font-weight:normal}
-.rinchmon-hover-row{display:flex;align-items:center;gap:6px}
+.rinchmon-hover-row,.rinchmon-hover-app{display:flex;align-items:center;gap:6px}
 .rinchmon-hover-label{flex:1;white-space:nowrap}
 .rinchmon-hover-value{font-family:var(--rinchmon-font-figure);font-weight:var(--rinchmon-weight-strong)}
+.rinchmon-hover-apps{display:flex;flex-direction:column;gap:2px;margin-top:3px;padding-top:4px;border-top:1px solid var(--rinchmon-color-row-rule)}
+.rinchmon-hover-subtitle{color:var(--rinch-color-dimmed)}
 .rinchmon-swatch[data-blank]{background:none}
 /* glance strip: one small picture per resource */
 .rinchmon-panel[data-area=glance]{grid-area:glance}

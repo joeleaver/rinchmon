@@ -7,12 +7,13 @@ use std::fmt;
 use rinch::prelude::*;
 
 use super::Data;
+use super::apptree::{self, TreeKind};
 use super::cards::{Legend, heads, legend};
 use super::text::{Segment, Why, Width, share};
 use rinchmon_probe::Unavailable;
 
 use crate::frame::{Frame, MemorySplit, bytes};
-use crate::graph::{Colour, Graphed, PlotKind, PlotSeries, PlotSpec, Scale, Unit, plot};
+use crate::graph::{BiggestBy, Colour, Graphed, PlotKind, PlotSeries, PlotSpec, Scale, Unit, plot};
 
 /// A size in GiB with one decimal, as the panel's figure writes it.
 struct Gib(Option<f64>);
@@ -216,13 +217,17 @@ pub(super) fn panel(data: Data) -> NodeHandle {
         wide: true,
         capped: true,
         interval: data.interval,
+        biggest: Some(BiggestBy::Ram),
         ..PlotSpec::default()
     };
     let rows = legend_rows(latest, split);
 
     rsx! {
         section { class: "rinchmon-panel", "data-area": "mem",
-            header { class: "rinchmon-panel-head", h2 { class: "rinchmon-panel-title", "Memory" } }
+            header { class: "rinchmon-panel-head",
+                h2 { class: "rinchmon-panel-title", "Memory" }
+                {apptree::mode_switch(__scope, TreeKind::Memory)}
+            }
             div { class: "rinchmon-panel-body",
                 div { class: "rinchmon-wide-top",
                     div { class: "rinchmon-wide-summary",
@@ -241,7 +246,7 @@ pub(super) fn panel(data: Data) -> NodeHandle {
                     }
                     {plot(__scope, &spec, store, top, Memo::new(move || total.get()))}
                 }
-                div { class: "rinchmon-apptree", "data-kind": "mem" }
+                {apptree::tree(__scope, data, TreeKind::Memory)}
             }
         }
     }

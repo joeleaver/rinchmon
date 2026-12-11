@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime};
 use rinch::prelude::*;
 
 use super::Stack;
+use super::biggest::biggest_then;
 use super::geometry::{index_to_f64, view_width, x_of, y_of};
 use super::{PlotKind, PlotSeries, PlotSpec, Unit};
 use crate::history::History;
@@ -80,6 +81,8 @@ pub(super) fn readout(
     let shown = move |which: usize| at.get().is_none_or(|at| at.shown[which]);
     let total = spec.total.clone();
     let has_total = !total.is_empty();
+    let biggest = spec.biggest;
+    let index = Memo::new(move || at.get().map(|at| at.index));
 
     rsx! {
         div {
@@ -131,6 +134,9 @@ pub(super) fn readout(
                         }
                     }
                 }
+                if let Some(by) = biggest {
+                    {biggest_then(__scope, by, store, index)}
+                }
             }
         }
     }
@@ -143,6 +149,8 @@ const MOST_SERIES: usize = 5;
 /// following the pointer allocates nothing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct At {
+    /// Its index in the histories, from the oldest held.
+    index: usize,
     /// How many samples ago it was.
     ago: usize,
     /// Its x, in percent of the graph's width.
@@ -171,6 +179,7 @@ impl At {
         let (index, len, ago) = sample_at(series, hover)?;
         let capacity = series[0].capacity();
         let mut at = Self {
+            index,
             ago,
             x: x_of(capacity, len, index) / view_width(capacity) * 100.0,
             count: series.len().min(MOST_SERIES),

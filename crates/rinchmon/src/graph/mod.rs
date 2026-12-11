@@ -7,6 +7,7 @@
 //! nodes. Long histories are drawn in buckets ([`stride`]), so a path never
 //! has more than [`MAX_POINTS`] points however much history is kept.
 
+mod biggest;
 mod geometry;
 mod plot;
 mod readout;
@@ -19,6 +20,7 @@ use std::rc::Rc;
 use crate::history::History;
 use crate::store::Store;
 
+pub use biggest::BiggestBy;
 pub use geometry::{
     Buckets, MAX_POINTS, SPARK_HEIGHT, VIEW_HEIGHT, line_peak, spark_peak, stride, view_box,
     view_width, write_line_path, write_spark_half, write_stacked_area_path, write_stacked_top_path,
@@ -44,6 +46,7 @@ pub enum Colour {
     MemUsed,
     MemZram,
     MemCache,
+    MemKernel,
     MemFree,
     Swap,
     SwapFile,
@@ -76,6 +79,7 @@ impl Colour {
             Self::MemUsed => "var(--rinchmon-color-mem-used)",
             Self::MemZram => "var(--rinchmon-color-mem-zram)",
             Self::MemCache => "var(--rinchmon-color-mem-cache)",
+            Self::MemKernel => "var(--rinchmon-color-mem-kernel)",
             Self::MemFree => "var(--rinchmon-color-mem-free)",
             Self::Swap => "var(--rinchmon-color-swap)",
             Self::SwapFile => "var(--rinchmon-color-swap-file)",
@@ -107,6 +111,7 @@ impl Colour {
             Self::MemUsed => "background: var(--rinchmon-color-mem-used)",
             Self::MemZram => "background: var(--rinchmon-color-mem-zram)",
             Self::MemCache => "background: var(--rinchmon-color-mem-cache)",
+            Self::MemKernel => "background: var(--rinchmon-color-mem-kernel)",
             Self::MemFree => "background: var(--rinchmon-color-mem-free)",
             Self::Swap => "background: var(--rinchmon-color-swap)",
             Self::SwapFile => "background: var(--rinchmon-color-swap-file)",

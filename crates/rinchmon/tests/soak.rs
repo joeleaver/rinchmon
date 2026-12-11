@@ -63,6 +63,7 @@
 
 mod churn;
 mod fixture;
+mod growth;
 mod heap;
 mod paced;
 
@@ -72,7 +73,16 @@ use rinchmon::settings::{Interval, Keep, Settings};
 
 use rinchmon_probe::sampler::Config;
 
+use growth::{MAX_GROWTH, WINDOW, slope};
 use paced::Paced;
+
+/// Windows measured after the warm-up: enough that dips crowding one end
+/// cannot tilt the slope (see the notes above). In the 960 rounds of 12
+/// windows, nothing tried kept false failures well under 1 in 10,000
+/// (Theil–Sen, repeated medians, trimmed least squares, low quantiles of
+/// every round, windows of 40 to 80 rounds), so the soak measures longer:
+/// 640 rounds more.
+const WINDOWS: usize = 20;
 
 /// Sampling every 20 ms, sensors included: quick, so the test runs many
 /// rounds.
@@ -88,29 +98,6 @@ static GLOBAL: heap::Counting = heap::Counting;
 /// what the window keeps reaches its steady size, which takes a few hundred
 /// frames.
 const WARM_UP: usize = 600;
-
-/// Rounds in a window: longer than one tooth of the sawtooth, so each
-/// window's floor is the heap the app keeps. Shorter windows give more of
-/// them in the same rounds, but more often hold no whole tooth: at 40 or 60
-/// rounds the floors are no more reliable than at 80.
-const WINDOW: usize = 80;
-
-/// Windows measured after the warm-up: enough that dips crowding one end
-/// cannot tilt the slope (see the module's notes). In the 960 rounds of 12
-/// windows, nothing tried kept false failures well under 1 in 10,000
-/// (Theil–Sen, repeated medians, trimmed least squares, low quantiles of
-/// every round, windows of 40 to 80 rounds), so the soak measures longer:
-/// 640 rounds more.
-const WINDOWS: usize = 20;
-
-/// The most the heap may grow, in bytes a round, as the floors' slope.
-///
-/// Set between no leak and a leak of 200 bytes a round, the smallest the
-/// soak must catch: over 20 windows the recorded runs give −40 to +72 bytes
-/// a round with no leak, and 151 to 276 with that leak (the module's notes
-/// give the failure rates). A leak at the limit, at the default one sample
-/// a second, would be 11 MB a day.
-const MAX_GROWTH: f64 = 128.0;
 
 #[test]
 #[ignore = "soak: run by the Soak CI job, in release"]
@@ -170,28 +157,4 @@ fn memory_stays_flat_while_sampling() {
         shown(&floors),
         shown(&peaks)
     );
-}
-
-/// The floors' slope in bytes a round: the median of the slopes between
-/// every two windows (Theil–Sen), so outlying floors cannot tilt it unless
-/// they are over about 29% of the windows or crowd one end.
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "window numbers and heap sizes are far below f64's 2^53 exact range"
-)]
-fn slope(floors: &[usize]) -> f64 {
-    let mut slopes = Vec::with_capacity(floors.len() * floors.len() / 2);
-    for (first, low) in floors.iter().enumerate() {
-        for (apart, high) in floors[first + 1..].iter().enumerate() {
-            slopes.push((*high as f64 - *low as f64) / (apart + 1) as f64);
-        }
-    }
-    slopes.sort_by(f64::total_cmp);
-    let middle = slopes.len() / 2;
-    let median = if slopes.len() % 2 == 0 {
-        f64::midpoint(slopes[middle - 1], slopes[middle])
-    } else {
-        slopes[middle]
-    };
-    median / WINDOW as f64
 }

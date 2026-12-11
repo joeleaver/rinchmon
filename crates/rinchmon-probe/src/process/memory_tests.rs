@@ -22,7 +22,11 @@ fn ram_is_proportional_once_read() {
         .expect("lists");
     let session = find(processes, SESSION);
     assert!(!session.proportional(), "not read yet");
-    assert_eq!(session.ram(), 192_260 * 1_024, "VmRSS stands in");
+    assert_eq!(
+        session.ram(),
+        47_343 * rustix::param::page_size() as u64,
+        "the resident memory in `stat` stands in"
+    );
     assert_eq!(session.swap(), 11_152 * 1_024, "VmSwap stands in");
 
     let reads = Reads {

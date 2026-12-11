@@ -22,6 +22,7 @@ use crate::vmstat::{VmStat, VmStatReader};
 use crate::zram::ZramReader;
 
 use super::previous::{Last, Previous};
+use super::processes::{ProcessCollector, ProcessPlan, SharedDemand};
 use super::sample::{Cpu, Paging, Sample, WithRates};
 
 /// Every collector, and the readings kept to take rates against.
@@ -50,6 +51,9 @@ pub struct Collectors {
     hostname: HostnameReader,
     uptime: UptimeReader,
     mounts: MountsReader,
+    /// Every process, when asked for with
+    /// [`with_processes`](Self::with_processes).
+    processes: Option<ProcessCollector>,
     /// The run-queue counters at the last sample, and when it was taken.
     /// Kept in place, so a steady sample copies into the same buffer.
     sched: Option<(Instant, SchedStat)>,
@@ -87,6 +91,7 @@ impl Collectors {
             hostname: HostnameReader::new(source),
             uptime: UptimeReader::new(source),
             mounts: MountsReader::new(source),
+            processes: None,
             sched: None,
             cpu_total: Last::new(),
             cores: Previous::new(),
@@ -94,6 +99,19 @@ impl Collectors {
             disk_counters: Previous::new(),
             net_counters: Previous::new(),
         }
+    }
+
+    /// Reads every process too on each sample, by `plan`, and the costly
+    /// figures of those `demand` asks for.
+    #[must_use]
+    pub fn with_processes(
+        mut self,
+        source: &Source,
+        plan: ProcessPlan,
+        demand: SharedDemand,
+    ) -> Self {
+        self.processes = Some(ProcessCollector::new(source, plan, demand));
+        self
     }
 
     /// Reads every collector now, the sensors and thermal zones too when
@@ -174,6 +192,7 @@ impl Collectors {
             }
         };
 
+        let processes = self.processes.as_mut().map(|processes| processes.take(at));
         let gpus = self.gpus.sample(at).map_err(|e| Unavailable::from(&e));
         // A GPU's chip is read by the GPU reader, at its card's pace.
         let owned = gpus.as_deref().unwrap_or_default();
@@ -184,6 +203,7 @@ impl Collectors {
         });
         Sample {
             taken: at,
+            processes,
             cpu,
             memory: self.meminfo.sample().map_err(|e| Unavailable::from(&e)),
             paging,

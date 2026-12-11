@@ -18,6 +18,8 @@ use crate::thermal::ThermalZone;
 use crate::vmstat::{VmRates, VmStat};
 use crate::zram::ZramDevice;
 
+use super::processes::Processes;
+
 /// Every collector's reading at one moment.
 ///
 /// It borrows the collectors' own buffers, so taking one allocates nothing
@@ -69,6 +71,10 @@ pub struct Sample<'a> {
     /// slow to read, so they have a cadence of their own. `None` on the
     /// samples in between.
     pub sensors: Option<Result<&'a [HwmonChip], Unavailable>>,
+    /// Every process and the apps they make up, when the collectors were
+    /// asked to read them
+    /// ([`Collectors::with_processes`](super::Collectors::with_processes)).
+    pub processes: Option<Result<Processes<'a>, Unavailable>>,
     /// Every thermal zone's temperature, read with the sensors and `None`
     /// on the same samples. A zone that is also a hwmon chip's
     /// temperature says so ([`ThermalZone::in_hwmon`]).

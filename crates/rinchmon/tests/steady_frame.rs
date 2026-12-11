@@ -2,7 +2,10 @@
 //! frame, the histories and the window's copies of both have grown to the
 //! machine, posting and recording a sample, copying it out and writing what
 //! the cards draw from it must not touch the heap; nor must the hover
-//! readout's, with the pointer resting on a graph.
+//! readout's, with the pointer resting on a graph; nor the app trees':
+//! filling the app table, ordering its rows, keeping the line at the top,
+//! asking the sampler for what is in view, and writing the rows and the
+//! "biggest then" names.
 //!
 //! The probe proves the same of taking the sample (its
 //! `tests/steady_state.rs`). Sending the tick to the window is rinch's one
@@ -17,6 +20,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
+use rinchmon::apptree::{Line, Order, Shown, SortBy, anchor};
 use rinchmon::frame::{Frame, bytes};
 use rinchmon::graph::{
     Colour, Graphed, PlotKind, PlotSeries, PlotSpec, Unit, line_peak, spark_peak, stride,
@@ -27,7 +31,7 @@ use rinchmon::history::History;
 use rinchmon::mailbox::{Handoff, Reader};
 use rinchmon::store::Store;
 use rinchmon_probe::Source;
-use rinchmon_probe::sampler::Collectors;
+use rinchmon_probe::sampler::{Collectors, ProcessPlan, Sample, SharedDemand};
 
 /// The system allocator, counting every allocation and reallocation.
 struct Counting;
@@ -134,9 +138,88 @@ fn draw(out: &mut Sink, store: &Store, frame: &Frame, readouts: &[PlotSpec; 2]) 
     write!(out, "{:?} {:?}", frame.busiest_disk(), frame.fullest_vram())
 }
 
+/// What the app trees keep between samples.
+#[derive(Default)]
+struct Trees {
+    order: Order,
+    shown: Shown,
+    lines: Vec<Line>,
+    next: Vec<Line>,
+    pids: Vec<u32>,
+}
+
+impl Trees {
+    /// Orders, lays out and writes both trees of `frame` as the window does
+    /// on a sample, and asks `demand` for the processes in view.
+    fn draw(
+        &mut self,
+        out: &mut Sink,
+        store: &Store,
+        frame: &Frame,
+        demand: &SharedDemand,
+        at: Instant,
+    ) -> fmt::Result {
+        let table = &frame.apps;
+        for by in [SortBy::Threads, SortBy::Ram] {
+            self.order.resort(table, by, at);
+            self.order.lines(table, &self.shown, false, &mut self.next);
+            write!(out, "{:?}", anchor(&self.lines, 0, &self.next))?;
+            self.lines.clone_from(&self.next);
+        }
+        self.pids.clear();
+        for line in &self.lines {
+            let Some((_, row)) = table.find(line.id) else {
+                continue;
+            };
+            self.pids.extend(row.pid);
+            write!(
+                out,
+                "{}{}{}{:?}{:?}{:?}",
+                row.label,
+                row.tag,
+                row.figures.threads,
+                row.figures.waiting,
+                row.change,
+                row.card.nice
+            )?;
+        }
+        demand.set(|demand| {
+            demand.waiting_of.clear();
+            demand.waiting_of.extend_from_slice(&self.pids);
+        });
+        for top in [store.biggest.using.latest(), store.biggest.ram.latest()]
+            .into_iter()
+            .flatten()
+        {
+            for entry in top {
+                if let Some((name, value)) = store.biggest.named(entry) {
+                    write!(out, "{name}{value}")?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 /// The first two histories of `series`.
 fn two(series: &[History<f64>]) -> [&History<f64>; 2] {
     [&series[0], &series[1]]
+}
+
+/// Whether every process in `sample` has had its proportional memory read,
+/// or it has none: the plan reads it a few at a time, and the apps'
+/// figures move until it has.
+fn memory_read(sample: &Sample<'_>) -> bool {
+    sample
+        .processes
+        .as_ref()
+        .and_then(|processes| processes.as_ref().ok())
+        .is_none_or(|processes| {
+            processes
+                .processes
+                .iter()
+                .all(|process| process.stat().kernel_thread || process.memory().is_some())
+        })
 }
 
 #[test]
@@ -160,8 +243,15 @@ fn steady_on(machine: &str) {
             .join("../rinchmon-probe/tests/fixtures")
             .join(machine),
     );
-    let mut collectors = Collectors::new(&source);
-    let handoff = Handoff::new(600);
+    let demand = SharedDemand::default();
+    let plan = ProcessPlan {
+        refresh_every: 2,
+        cgroups_every: 2,
+        ..ProcessPlan::default()
+    };
+    let mut collectors = Collectors::new(&source).with_processes(&source, plan, demand.clone());
+    let mut trees = Trees::default();
+    let handoff = Handoff::new(600, 600);
     let mut reader = Reader::default();
     let mut latest = Frame::default();
     // Ten minutes at one a second: drawn in buckets of three.
@@ -192,6 +282,7 @@ fn steady_on(machine: &str) {
     let mut step = || {
         at += Duration::from_secs(1);
         let sample = collectors.take(at, true);
+        let settled = memory_read(&sample);
         handoff.post(&sample, SystemTime::now(), |_| {});
         let mailbox = reader
             .take(&handoff)
@@ -199,18 +290,34 @@ fn steady_on(machine: &str) {
         latest.clone_from(mailbox.frame());
         store.clone_from(mailbox.store());
         drop(mailbox);
+        // Every row that has children is open, as far as a reader can open
+        // them: from the first sample, before the measure.
+        if trees.shown.expanded.is_empty() {
+            let open = latest.apps.rows().iter().filter(|row| row.children > 0);
+            trees.shown.expanded.extend(open.map(|row| row.id));
+        }
         assert!(
             draw(&mut out, &store, &latest, &readouts).is_ok(),
             "a sink takes everything"
         );
+        assert!(
+            trees.draw(&mut out, &store, &latest, &demand, at).is_ok(),
+            "a sink takes everything"
+        );
+        settled
     };
-    // The first samples grow every buffer, and the second has rates.
-    step();
+    // The first samples grow every buffer, the second has rates, and those
+    // until every process's memory is read move the apps' figures.
+    let mut warming = 0;
+    while !step() {
+        warming += 1;
+        assert!(warming < 60, "the plan reads every process's memory");
+    }
     step();
     let before = ALLOCATIONS.load(Ordering::Relaxed);
     assert!(before > 0, "the counting allocator is installed and counts");
     for _ in 0..5 {
-        step();
+        assert!(step(), "memory read once stays read");
     }
     assert_eq!(
         ALLOCATIONS.load(Ordering::Relaxed) - before,
@@ -218,4 +325,23 @@ fn steady_on(machine: &str) {
         "{machine}: a steady sample allocated in the window's data"
     );
     assert!(out.0 > 0, "{machine}: something was drawn");
+    assert!(
+        latest.apps.rows().iter().any(|row| row.pid.is_some()),
+        "{machine}: the fixture's processes are in the table"
+    );
+    assert!(!trees.lines.is_empty(), "{machine}: the trees have lines");
+    let named = |top: Option<[rinchmon::biggest::Entry; 3]>| {
+        top.is_some_and(|top| {
+            top.iter()
+                .any(|&entry| store.biggest.named(entry).is_some())
+        })
+    };
+    // The other machines' fixtures hold no memory, and nothing is the
+    // biggest of nothing.
+    let holds_memory = latest.apps.rows().iter().any(|row| row.figures.ram > 0);
+    assert_eq!(
+        named(store.biggest.ram.latest()),
+        holds_memory,
+        "{machine}: the biggest apps are named, if any hold memory"
+    );
 }

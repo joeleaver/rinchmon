@@ -27,7 +27,8 @@ mod tracker;
 mod tree;
 
 pub use cgroup::{
-    CgroupCpu, CgroupMemory, CgroupStats, cgroup2_mount, parse_cpu_stat, parse_memory_stat,
+    CgroupCpu, CgroupMemory, CgroupReads, CgroupStats, cgroup2_mount, parse_cpu_stat,
+    parse_memory_stat,
 };
 pub use desktop::{desktop_dirs, entry_name, lookup_name};
 pub use group::{Grouping, UnitKind, grouping};

@@ -147,6 +147,8 @@ pub(crate) fn fake_process(dir: &tempfile::TempDir, process: &FakeProcess<'_>) {
     set(18, "20".into());
     set(20, process.threads.to_string());
     set(22, process.start_ticks.to_string());
+    let page_kib = rustix::param::page_size() as u64 / 1024;
+    set(24, (process.rss_kib / page_kib).to_string());
     write(
         dir,
         &format!("proc/{pid}/stat"),

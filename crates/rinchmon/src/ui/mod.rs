@@ -15,6 +15,7 @@
 //! Changing how often to sample or how much history to keep starts the
 //! overview afresh, with a new sampler and histories of the new size.
 
+mod apptree;
 mod bar;
 mod cards;
 mod dialog;
@@ -36,7 +37,7 @@ use std::time::{Duration, SystemTime};
 use rinch::prelude::*;
 use rinch::reactive::{Effect, on_cleanup};
 use rinchmon_probe::Source;
-use rinchmon_probe::sampler::{Config, Sampler};
+use rinchmon_probe::sampler::{Collectors, Config, ProcessPlan, Sampler, SharedDemand};
 
 use crate::STYLESHEET;
 use crate::frame::Frame;
@@ -147,6 +148,8 @@ pub fn window(
     let dialog_open = Signal::new(false);
     // The bar's host facts outlive any one run: each run writes them.
     let host = create_context(bar::Host::new());
+    // The app trees' Simple / Advanced switches are remembered settings.
+    create_context(choices);
     // The stylesheet's tokens follow `data-scheme`; rinch's own components
     // follow its theme.
     Effect::new(move || {
@@ -200,9 +203,19 @@ pub fn Overview(
     let latest = Signal::new(Frame::default());
     let store = Signal::new(Store::new(run.capacity));
     let tick: Signal<u64> = Signal::new(0);
-    let handoff = Arc::new(Handoff::new(run.capacity));
+    // Ten minutes of samples: an app's memory change is taken over them.
+    let ten_minutes = ten_minutes(run.sampling.interval);
+    let handoff = Arc::new(Handoff::new(run.capacity, ten_minutes));
     let posting = Arc::clone(&handoff);
-    let started = Sampler::start(&run.source.0, run.sampling, move |sample| {
+    // What the app trees ask the sampler to read beyond its plan.
+    let demand = create_context(SharedDemand::default());
+    let plan = ProcessPlan {
+        history: ten_minutes,
+        ..ProcessPlan::default()
+    };
+    let source = &run.source.0;
+    let collectors = Collectors::new(source).with_processes(source, plan, demand);
+    let started = Sampler::start_with(collectors, run.sampling, move |sample| {
         posting.post(sample, SystemTime::now(), |posted| tick.send(posted));
     });
     let failure: Option<NodeHandle> = match started {
@@ -262,6 +275,12 @@ pub fn Overview(
 }
 
 /// A duration in seconds.
+/// How many samples `interval` apart make ten minutes.
+fn ten_minutes(interval: Duration) -> usize {
+    let samples = Duration::from_secs(600).as_millis() / interval.as_millis().max(1);
+    usize::try_from(samples).unwrap_or(usize::MAX).max(1)
+}
+
 fn duration_secs(duration: Duration) -> f64 {
     duration.as_secs_f64()
 }

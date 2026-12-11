@@ -46,6 +46,45 @@ pub enum Keep {
     OneHour,
 }
 
+/// How much an app tree shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Detail {
+    /// The apps only, each with one or two figures.
+    #[default]
+    Simple,
+    /// The apps and the processes in them, with every figure.
+    Advanced,
+}
+
+impl Detail {
+    /// Both choices, in the order the switch shows them.
+    pub const ALL: [Self; 2] = [Self::Simple, Self::Advanced];
+
+    /// Its name in the settings file, and the tree's `data-mode`.
+    #[must_use]
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Simple => "simple",
+            Self::Advanced => "advanced",
+        }
+    }
+
+    /// Its name on the switch.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Simple => "Simple",
+            Self::Advanced => "Advanced",
+        }
+    }
+
+    /// The choice called `key`.
+    #[must_use]
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|choice| choice.key() == key)
+    }
+}
+
 /// Every remembered setting.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Settings {
@@ -58,6 +97,10 @@ pub struct Settings {
     /// The zoom the user last left the window at; `None` until they first
     /// zoom, or the window first opens on a screen too small for 100 %.
     pub zoom: Option<f64>,
+    /// How much the Load panel's app tree shows.
+    pub load_detail: Detail,
+    /// How much the Memory panel's app tree shows.
+    pub memory_detail: Detail,
 }
 
 /// Why the settings could not be saved.
@@ -208,6 +251,10 @@ impl Settings {
                 "scheme" => settings.scheme = Scheme::from_key(value).unwrap_or_default(),
                 "interval" => settings.interval = Interval::from_key(value).unwrap_or_default(),
                 "keep" => settings.keep = Keep::from_key(value).unwrap_or_default(),
+                "load_detail" => settings.load_detail = Detail::from_key(value).unwrap_or_default(),
+                "memory_detail" => {
+                    settings.memory_detail = Detail::from_key(value).unwrap_or_default();
+                }
                 "zoom" => {
                     settings.zoom = value
                         .parse::<f64>()
@@ -270,6 +317,8 @@ impl fmt::Display for Settings {
         writeln!(f, "scheme = {}", self.scheme.key())?;
         writeln!(f, "interval = {}", self.interval.key())?;
         writeln!(f, "keep = {}", self.keep.key())?;
+        writeln!(f, "load_detail = {}", self.load_detail.key())?;
+        writeln!(f, "memory_detail = {}", self.memory_detail.key())?;
         if let Some(zoom) = self.zoom {
             writeln!(f, "zoom = {zoom}")?;
         }
@@ -317,6 +366,8 @@ mod tests {
             interval: Interval::HalfSecond,
             keep: Keep::OneHour,
             zoom: Some(0.9),
+            load_detail: Detail::Advanced,
+            memory_detail: Detail::Simple,
         };
         settings.write(&path).unwrap();
         assert_eq!(Settings::read(&path), settings);
@@ -326,12 +377,13 @@ mod tests {
     #[test]
     fn what_cannot_be_read_is_left_at_its_default() {
         let settings = Settings::parse(
-            "scheme = mauve\ninterval=2s\nnonsense\nkeep = forever\nzoom = -1\nfuture = 3\n",
+            "scheme = mauve\ninterval=2s\nnonsense\nkeep = forever\nzoom = -1\nfuture = 3\nload_detail = all\nmemory_detail = advanced\n",
         );
         assert_eq!(
             settings,
             Settings {
                 interval: Interval::TwoSeconds,
+                memory_detail: Detail::Advanced,
                 ..Settings::default()
             }
         );
