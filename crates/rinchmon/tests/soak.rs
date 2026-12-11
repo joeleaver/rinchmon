@@ -73,8 +73,16 @@ use rinchmon::settings::{Interval, Keep, Settings};
 
 use rinchmon_probe::sampler::Config;
 
-use growth::{MAX_GROWTH, WINDOW, WINDOWS, slope};
+use growth::{MAX_GROWTH, WINDOW, slope};
 use paced::Paced;
+
+/// Windows measured after the warm-up: enough that dips crowding one end
+/// cannot tilt the slope (see `soak.rs`'s notes). In the 960 rounds of 12
+/// windows, nothing tried kept false failures well under 1 in 10,000
+/// (Theil–Sen, repeated medians, trimmed least squares, low quantiles of
+/// every round, windows of 40 to 80 rounds), so the soak measures longer:
+/// 640 rounds more.
+const WINDOWS: usize = 20;
 
 /// Sampling every 20 ms, sensors included: quick, so the test runs many
 /// rounds.
