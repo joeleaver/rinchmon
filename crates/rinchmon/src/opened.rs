@@ -9,8 +9,7 @@
 
 use std::time::{Duration, Instant};
 
-use rinchmon_probe::Unavailable;
-use rinchmon_probe::process::Point;
+use rinchmon_probe::process::{Point, Unread};
 use rinchmon_probe::sampler::Processes;
 
 /// The open process's history at one sample.
@@ -29,9 +28,9 @@ pub struct Opened {
     /// How long before the sample the newest point ended; `None` until a
     /// point has.
     pub newest_ago: Option<Duration>,
-    /// Why its I/O could not be read, when it could not: another user's
-    /// process, say.
-    pub io_unavailable: Option<Unavailable>,
+    /// What of it could not be read: another user's process's memory and
+    /// I/O, say.
+    pub unread: Unread,
 }
 
 impl Clone for Opened {
@@ -51,7 +50,7 @@ impl Clone for Opened {
         self.points.extend_from_slice(&source.points);
         self.samples_per_point = source.samples_per_point;
         self.newest_ago = source.newest_ago;
-        self.io_unavailable = source.io_unavailable;
+        self.unread = source.unread;
     }
 }
 
@@ -62,7 +61,7 @@ impl Opened {
         self.points.clear();
         self.running = false;
         self.newest_ago = None;
-        self.io_unavailable = None;
+        self.unread = Unread::default();
         let Some(processes) = processes else {
             self.asked = None;
             return;
@@ -78,7 +77,9 @@ impl Opened {
             // As long as a ring, once, so it never grows as points come.
             self.points.reserve_exact(points.capacity());
             self.points.extend(points.iter().copied());
-            self.io_unavailable = self.asked.and_then(|id| histories.io_unavailable(id));
+            self.unread = self
+                .asked
+                .map_or_else(Unread::default, |id| histories.unread(id));
         }
     }
 }

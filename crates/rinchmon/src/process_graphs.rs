@@ -6,8 +6,7 @@
 
 use std::time::SystemTime;
 
-use rinchmon_probe::Unavailable;
-use rinchmon_probe::process::{HistoryShape, Point};
+use rinchmon_probe::process::{HistoryShape, Point, Unread};
 
 use crate::graph::{MAX_POINTS, Samples};
 use crate::opened::Opened;
@@ -37,9 +36,9 @@ pub struct ProcessGraphs {
     pub samples_per_point: u32,
     /// When its newest point ended.
     pub latest: Option<SystemTime>,
-    /// Why its I/O could not be read, when it could not: its I/O graph is
-    /// then unavailable, never zero.
-    pub io_unavailable: Option<Unavailable>,
+    /// What of it could not be read: its memory or I/O graph is then
+    /// unavailable, never zero.
+    pub unread: Unread,
 }
 
 impl Clone for ProcessGraphs {
@@ -60,7 +59,7 @@ impl Clone for ProcessGraphs {
         self.threads.clone_from(&source.threads);
         self.samples_per_point = source.samples_per_point;
         self.latest = source.latest;
-        self.io_unavailable = source.io_unavailable;
+        self.unread = source.unread;
     }
 }
 
@@ -77,7 +76,7 @@ impl ProcessGraphs {
             threads: Samples::new(1, points),
             samples_per_point: 1,
             latest: None,
-            io_unavailable: None,
+            unread: Unread::default(),
         }
     }
 
@@ -113,7 +112,7 @@ impl ProcessGraphs {
         self.samples_per_point = opened.samples_per_point.max(1);
         self.clear();
         self.latest = opened.newest_ago.and_then(|ago| at.checked_sub(ago));
-        self.io_unavailable = opened.io_unavailable;
+        self.unread = opened.unread;
         for point in &opened.points {
             push(self, point);
         }
@@ -125,7 +124,7 @@ impl ProcessGraphs {
         self.io.clear();
         self.threads.clear();
         self.latest = None;
-        self.io_unavailable = None;
+        self.unread = Unread::default();
     }
 }
 

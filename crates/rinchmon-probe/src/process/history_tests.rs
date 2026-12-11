@@ -107,9 +107,9 @@ fn a_point_is_the_average_over_its_span() {
     step(&mut reader, &mut histories, end_at);
     assert_eq!(histories.newest(), Some(end_at));
     assert_eq!(
-        histories.io_unavailable((10, 1_000)),
-        None,
-        "its I/O is read"
+        histories.unread((10, 1_000)),
+        Unread::default(),
+        "its memory and I/O are read"
     );
     let points: Vec<Point> = histories
         .of((10, 1_000))
@@ -154,11 +154,45 @@ fn what_cannot_be_read_is_not_known() {
         "the resident figure does not stand in: {point:?}"
     );
     assert_eq!(point.threads, 1);
+    let missing = Some(Unavailable::Unreadable(std::io::ErrorKind::NotFound));
     assert_eq!(
-        histories.io_unavailable((10, 1_000)),
-        Some(Unavailable::Unreadable(std::io::ErrorKind::NotFound)),
-        "why its I/O is not known"
+        histories.unread((10, 1_000)),
+        Unread {
+            memory: missing,
+            io: missing,
+        },
+        "why its memory and I/O are not known"
     );
+}
+
+#[test]
+fn a_kernel_threads_io_is_read_as_any_processs() {
+    let (dir, source) = scratch();
+    // The kernel accounts a kernel thread's I/O, and lets it be read as
+    // any other process's: root reads it, and anyone else is refused.
+    fake_process(
+        &dir,
+        &FakeProcess {
+            kernel_thread: true,
+            ..process(10)
+        },
+    );
+    io(&dir, 10, 0, 0);
+    let mut reader = ProcessReader::new(&source);
+    let mut histories = ProcessHistories::new(HistoryShape {
+        samples_per_point: 1,
+        points: 4,
+    });
+    let start = Instant::now();
+    step(&mut reader, &mut histories, start);
+    io(&dir, 10, 8_192, 4_096);
+    step(&mut reader, &mut histories, start + Duration::from_secs(1));
+    let point = *histories
+        .of((10, 1_000))
+        .and_then(|points| points.iter().next_back())
+        .expect("a point");
+    assert_eq!((point.read, point.write), (8_192.0, 4_096.0));
+    assert_eq!(histories.unread((10, 1_000)), Unread::default());
 }
 
 #[test]

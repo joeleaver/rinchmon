@@ -3,7 +3,8 @@
 use std::io::ErrorKind;
 use std::time::{Duration, SystemTime};
 
-use rinchmon_probe::process::Point;
+use rinchmon_probe::Unavailable;
+use rinchmon_probe::process::{Point, Unread};
 
 use super::*;
 
@@ -25,7 +26,7 @@ fn running(id: (u32, u64), points: &[Point]) -> Opened {
         points: points.to_vec(),
         samples_per_point: 3,
         newest_ago: Some(Duration::from_secs(1)),
-        io_unavailable: None,
+        unread: Unread::default(),
     }
 }
 
@@ -47,14 +48,18 @@ fn a_running_process_shows_its_points() {
     );
     assert_eq!(graphs.io.series()[1].latest(), Some(20.0));
 
-    assert_eq!(graphs.io_unavailable, None);
+    assert_eq!(graphs.unread, Unread::default());
 
-    // Another user's process: its I/O is unavailable, and says why.
-    let denied = Unavailable::Unreadable(ErrorKind::PermissionDenied);
+    // Another user's process: its memory and I/O are unavailable, and say
+    // why.
+    let denied = Some(Unavailable::Unreadable(ErrorKind::PermissionDenied));
     let mut theirs = running((10, 5), &[point(0.5, 2)]);
-    theirs.io_unavailable = Some(denied);
+    theirs.unread = Unread {
+        memory: denied,
+        io: denied,
+    };
     graphs.record(&theirs, at);
-    assert_eq!(graphs.io_unavailable, Some(denied));
+    assert_eq!(graphs.unread, theirs.unread);
 
     // The next sample's points replace them.
     graphs.record(&running((10, 5), &[point(2.0, 4)]), at);

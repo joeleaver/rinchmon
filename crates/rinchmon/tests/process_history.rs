@@ -3,15 +3,21 @@
 //! and go when the dialog is closed.
 
 mod fixture;
+#[expect(
+    dead_code,
+    reason = "the window tests' shared support; this one mounts every window with its own sampling, never the default"
+)]
 mod support;
 
 use std::io;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
+use std::time::Duration;
 
 use fixture::{DESKTOP, copy_tree};
 use rinch::testing::TestApp;
-use support::{attributes, has_rates, mount, texts, wait_for};
+use rinchmon_probe::sampler::Config;
+use support::{QUICK, attributes, has_rates, mount_with, texts, wait_for};
 
 /// Load's rows' names.
 const LOAD_LABELS: &str = "[data-area=load] .rinchmon-apptree-label";
@@ -55,12 +61,13 @@ fn dialog_open(app: &TestApp) -> bool {
 /// the Claude app opened to show its first process; `before` changes the
 /// copy before the window opens.
 fn claude_opened(
+    config: Config,
     before: impl FnOnce(&Path) -> io::Result<()>,
 ) -> io::Result<(tempfile::TempDir, TestApp)> {
     let machine = tempfile::tempdir()?;
     copy_tree(Path::new(DESKTOP), machine.path())?;
     before(machine.path())?;
-    let mut app = mount(&machine.path().to_string_lossy());
+    let mut app = mount_with(&machine.path().to_string_lossy(), config);
     wait_for(&mut app, "rates", has_rates);
     app.click_on("[data-area=load] .rinchmon-mode-option:last-child");
     wait_for(&mut app, "Claude's row", |app| row(app, "Claude").is_some());
@@ -99,8 +106,15 @@ fn wait_for_graphs(app: &mut TestApp) {
     });
 }
 
-/// Whether the dialog's disk I/O graph is unavailable.
-fn io_unavailable(app: &TestApp) -> Vec<Option<String>> {
+/// The dialog's loading note's `data-current`: `false` while it shows,
+/// the history not yet come.
+fn loading(app: &TestApp) -> Vec<Option<String>> {
+    attributes(app, ".rinchmon-process-loading", "data-current")
+}
+
+/// Whether the dialog's memory and disk I/O graphs are unavailable, in
+/// that order.
+fn unavailable(app: &TestApp) -> Vec<Option<String>> {
     attributes(
         app,
         ".rinchmon-process-graph[data-unavailable]",
@@ -110,7 +124,7 @@ fn io_unavailable(app: &TestApp) -> Vec<Option<String>> {
 
 #[test]
 fn a_process_history_opens_from_its_row_menu_and_stays_once_it_ends() {
-    let (machine, mut app) = claude_opened(|_| Ok(())).expect("the desktop copied");
+    let (machine, mut app) = claude_opened(QUICK, |_| Ok(())).expect("the desktop copied");
 
     // A process's row has the ⋯ button, an app's has none: the one action,
     // its history, is a process's.
@@ -147,13 +161,20 @@ fn a_process_history_opens_from_its_row_menu_and_stays_once_it_ends() {
             .is_empty(),
         "the menu closes"
     );
-
     // The dialog names the process, and graphs its history as it comes:
     // CPU, memory (stacked), disk I/O and threads. The fixture's process
     // is the reader's own, its I/O readable.
     wait_for_graphs(&mut app);
     assert_eq!(app.query_all(".rinchmon-process .rinchmon-plot").len(), 4);
-    assert_eq!(io_unavailable(&app), [Some("false".to_owned())]);
+    assert_eq!(
+        unavailable(&app),
+        [Some("false".to_owned()), Some("false".to_owned())]
+    );
+    assert_eq!(
+        loading(&app),
+        [Some("true".to_owned())],
+        "loading gives way to the graphs"
+    );
     assert!(!ended(&app), "it is running");
 
     // It ends: its graphs stay, marked ended.
@@ -172,10 +193,19 @@ fn a_process_history_opens_from_its_row_menu_and_stays_once_it_ends() {
 
 #[test]
 fn right_click_opens_a_process_menu_and_esc_closes_its_history() {
-    // Another user's process: its `io` cannot be read.
-    let (_machine, mut app) = claude_opened(|machine| {
-        let io = machine.join("proc").join(PID).join("io");
-        std::fs::set_permissions(io, std::fs::Permissions::from_mode(0o000))
+    // Root reads any file whatever its mode, so it cannot be refused one,
+    // as another user's process's are refused to anyone else.
+    if std::fs::metadata("/proc/self").is_ok_and(|me| me.uid() == 0) {
+        eprintln!("skipped: run as root, which no file mode refuses");
+        return;
+    }
+    // Another user's process: neither its memory nor its I/O can be read.
+    let (_machine, mut app) = claude_opened(QUICK, |machine| {
+        let process = machine.join("proc").join(PID);
+        for file in ["io", "smaps_rollup"] {
+            std::fs::set_permissions(process.join(file), std::fs::Permissions::from_mode(0o000))?;
+        }
+        Ok(())
     })
     .expect("the desktop copied");
     // An app's row has nothing to do with it, so no menu.
@@ -201,13 +231,16 @@ fn right_click_opens_a_process_menu_and_esc_closes_its_history() {
     app.click_on(".rinchmon-row-menu-item[data-action=history]");
     wait_for_graphs(&mut app);
 
-    // Its disk I/O is unavailable, and says why: never zeros.
-    wait_for(&mut app, "its I/O to be unavailable", |app| {
-        io_unavailable(app) == [Some("true".to_owned())]
+    // Its memory and disk I/O are unavailable, and say why: never zeros.
+    wait_for(&mut app, "its memory and I/O to be unavailable", |app| {
+        unavailable(app) == [Some("true".to_owned()), Some("true".to_owned())]
     });
     let why = texts(&app, ".rinchmon-process-unavailable");
-    assert!(why[0].starts_with("Not available: "), "{why:?}");
-    assert!(why[0].contains("permission"), "{why:?}");
+    assert_eq!(why.len(), 2, "{why:?}");
+    for why in &why {
+        assert!(why.starts_with("Not available: "), "{why:?}");
+        assert!(why.contains("permission"), "{why:?}");
+    }
     let note = attributes(&app, ".rinchmon-process-graph-title[title]", "title");
     assert!(
         note.iter()
@@ -218,4 +251,39 @@ fn right_click_opens_a_process_menu_and_esc_closes_its_history() {
 
     app.press_key("Escape");
     wait_for(&mut app, "the dialog to close", |app| !dialog_open(app));
+}
+
+#[test]
+fn the_dialog_says_its_history_is_loading_until_the_next_sample_brings_it() {
+    // A sample every two seconds, as a slow machine's might be: the
+    // history is asked for when the dialog opens, and comes with the
+    // sample after.
+    let slow = Config {
+        interval: Duration::from_secs(2),
+        sensors_interval: Duration::from_secs(2),
+    };
+    let (_machine, mut app) = claude_opened(slow, |_| Ok(())).expect("the desktop copied");
+    point_at_process(&mut app);
+    app.click_on(format!("{ITS_ROW} .rinchmon-apptree-actions").as_str());
+    wait_for(&mut app, "its menu", |app| {
+        !app.query_all(".rinchmon-row-menu").is_empty()
+    });
+    app.click_on(".rinchmon-row-menu-item[data-action=history]");
+    wait_for(&mut app, "the dialog", dialog_open);
+    assert_eq!(
+        loading(&app),
+        [Some("false".to_owned())],
+        "it says its history is loading"
+    );
+    assert_eq!(
+        attributes(&app, ".rinchmon-process-graphs", "data-current"),
+        [Some("false".to_owned())],
+        "no graphs of another process stand in"
+    );
+    wait_for_graphs(&mut app);
+    assert_eq!(
+        loading(&app),
+        [Some("true".to_owned())],
+        "loading gives way to the graphs"
+    );
 }

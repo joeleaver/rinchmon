@@ -1,4 +1,5 @@
 use std::process::{Child, Command};
+use std::time::{Duration, Instant};
 
 use super::*;
 
@@ -34,10 +35,44 @@ fn the_limit_is_raised_to_the_hard_one_or_the_cap() {
     assert_eq!(budget_for(Some(256), Some(512)), (512, 0));
 }
 
+/// The state letter in a `stat`, its third field.
+fn state_in(stat: &str) -> Option<&str> {
+    // The name, in parentheses, may hold spaces: the state follows it.
+    stat.rsplit_once(") ")?.1.split(' ').next()
+}
+
+/// Waits until `child`'s state, read afresh, is `state`: a process just
+/// spawned is still running or loading for a moment before it sleeps.
+fn wait_for_state(child: &Child, state: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let stat = std::fs::read_to_string(stat_of(child)).expect("its stat");
+        if state_in(&stat) == Some(state) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{} is not {state}: {stat}",
+            child.id()
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Sends `signal` (as `kill` names it) to `child`.
+fn signal(child: &Child, signal: &str) {
+    let sent = Command::new("kill")
+        .args([&format!("-{signal}"), &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(sent.success(), "kill -{signal} {}", child.id());
+}
+
 #[test]
 fn a_kept_file_reads_the_process_as_it_is_now() {
     let mut child = sleeper();
     let path = stat_of(&child);
+    wait_for_state(&child, "S");
     let mut kept = KeptFiles::new(4);
     let mut file = None;
     let mut buf = String::new();
@@ -45,11 +80,15 @@ fn a_kept_file_reads_the_process_as_it_is_now() {
         .expect("reads");
     assert!(file.is_some());
     assert_eq!(kept.open(), 1);
-    let first = buf.clone();
+    assert_eq!(state_in(&buf), Some("S"), "asleep: {buf}");
+    // Stopped, it reads as stopped through the same file: what the kernel
+    // says now, not what it said when the file was opened or first read.
+    signal(&child, "STOP");
+    wait_for_state(&child, "T");
     kept.read(&mut file, Path::new(&path), &mut buf)
         .expect("reads again");
     assert_eq!(pid_in(&buf), child.id());
-    assert_eq!(buf.split(' ').nth(2), first.split(' ').nth(2), "its state");
+    assert_eq!(state_in(&buf), Some("T"), "stopped: {buf}");
     assert_eq!(kept.open(), 1, "the same file, read again");
     child.kill().unwrap();
     child.wait().unwrap();

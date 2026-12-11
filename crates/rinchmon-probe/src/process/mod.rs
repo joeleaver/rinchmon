@@ -48,7 +48,7 @@ mod project;
 mod reader;
 mod stale;
 
-pub use history::{HistoryShape, Point, Points, ProcessHistories, SPARE_RINGS};
+pub use history::{HistoryShape, Point, Points, ProcessHistories, SPARE_RINGS, Unread};
 pub use io::{IoCounters, parse_io};
 pub use load::ProcessLoad;
 pub use minutes::MemoryChange;
