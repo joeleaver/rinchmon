@@ -49,10 +49,10 @@ const LOAD_FIGURE: &str = "[data-area=load] .rinchmon-figure";
 
 /// The Memory tree's app names, where a click opens an app to its processes.
 const MEMORY_APPS: &str =
-    "[data-area=memory] .rinchmon-apptree-row[data-depth=\"0\"] .rinchmon-apptree-name";
+    "[data-area=mem] .rinchmon-apptree-row[data-depth=\"0\"] .rinchmon-apptree-name";
 
 /// The Memory tree's process rows.
-const MEMORY_PROCESSES: &str = "[data-area=memory] .rinchmon-apptree-row[data-depth=\"1\"]";
+const MEMORY_PROCESSES: &str = "[data-area=mem] .rinchmon-apptree-row[data-depth=\"1\"]";
 
 /// The process rows opened before measuring: the most a Memory tree names
 /// as on screen.
