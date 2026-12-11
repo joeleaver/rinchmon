@@ -58,13 +58,39 @@ fn a_history_kept_from_the_middle_half_on_fails() {
 }
 
 #[test]
-fn a_leak_of_200_bytes_a_round_fails() {
+fn a_leak_of_200_bytes_a_round_is_measured_in_full_and_fails() {
     for floors in [STEEPEST, LEVEL] {
         let mut leaking = floors;
         for (window, floor) in leaking.iter_mut().enumerate() {
             *floor += 200 * WINDOW * window;
         }
         let growth = slope(&leaking);
+        // A leak raises every pair's slope alike, so their median by
+        // exactly the leak.
+        let added = growth - slope(&floors);
+        assert!(
+            (added - 200.0).abs() < 0.5,
+            "the leak measured as {added:.1} bytes a round"
+        );
         assert!(growth > MAX_GROWTH, "{growth:.1} bytes a round");
+    }
+}
+
+/// How far a dip drops a floor, in bytes: on CI's runners rinch now and
+/// then lets go of its drawing layers and masks for a moment, and a window
+/// that holds that moment has a floor about this much lower (8 floors in
+/// 1,280 recorded).
+const DIP: usize = 4_700_000;
+
+#[test]
+fn dips_crowding_the_start_do_not_tilt_it() {
+    for floors in [STEEPEST, LEVEL] {
+        let mut dipped = floors;
+        for floor in &mut dipped[..4] {
+            *floor -= DIP;
+        }
+        // Least squares would read these four as over 800 bytes a round.
+        let growth = slope(&dipped);
+        assert!(growth <= MAX_GROWTH, "{growth:.1} bytes a round");
     }
 }
