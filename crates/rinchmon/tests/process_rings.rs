@@ -43,14 +43,21 @@ const PROCESSES: usize = 1_300;
 /// The samples ten minutes of history holds at one a second, the default.
 const TEN_MINUTES: usize = 600;
 
-/// What one process's ring holds: 200 points, the most a graph draws.
-const RING: usize = 200 * size_of::<Point>();
+/// The points one process's ring holds: 200, the most a graph draws.
+const POINTS: usize = 200;
+
+/// The least a ring takes: its CPU column, which every ring keeps.
+const CPU_COLUMN: usize = POINTS * size_of::<f32>();
+
+/// The most a ring takes: every column of every point (CPU, memory, I/O
+/// and threads), 4,800 bytes (4.7 KiB).
+const RING: usize = POINTS * size_of::<Point>();
 
 /// The most heap a process's history may cost: its ring, and its entry
-/// (identity, ring, and where its point started, about 130 bytes) in the
-/// two lists that take turns holding them, each grown to at most twice
-/// what it holds. The ring is 4,800 bytes (4.7 KiB); the margin, 600
-/// bytes, is the entries at their most.
+/// (identity, ring, and where its point started, about 200 bytes) in the
+/// two lists that take turns holding them, each grown to at most an
+/// eighth more than it holds. The margin, 600 bytes, is the entries at
+/// their most.
 const PER_PROCESS: usize = RING + 600;
 
 /// Samples taken before all the churn's processes run: it starts a
@@ -128,9 +135,9 @@ fn process_rings_are_bounded_by_live_processes_and_given_back() {
         "the churn runs its {PROCESSES} processes: {running}"
     );
     assert!(
-        (RING..=PER_PROCESS).contains(&per_process),
-        "a process's history costs {per_process} bytes: a {RING}-byte ring, and at most \
-         {} more",
+        (CPU_COLUMN..=PER_PROCESS).contains(&per_process),
+        "a process's history costs {per_process} bytes: a ring of {CPU_COLUMN} to {RING} \
+         bytes, and at most {} more",
         PER_PROCESS - RING
     );
 
@@ -150,7 +157,8 @@ fn process_rings_are_bounded_by_live_processes_and_given_back() {
         measured.rings_held()
     );
 
-    // Hundreds end at once: their rings are freed, all but the spares.
+    // Hundreds end at once: their rings are freed, all but the spares,
+    // each at least its CPU column.
     let before = heap::live();
     end_newest(&root, ENDED).expect("processes ended");
     let (running, _) = sample(&mut collectors, &mut measured, true);
@@ -161,7 +169,7 @@ fn process_rings_are_bounded_by_live_processes_and_given_back() {
         measured.rings_held()
     );
     assert!(
-        freed >= (ENDED - SPARE_RINGS) * RING,
+        freed >= (ENDED - SPARE_RINGS) * CPU_COLUMN,
         "{ENDED} processes ended, and {freed} bytes were freed"
     );
 }
