@@ -32,13 +32,15 @@ use paced::Paced;
 
 /// The share of one core the window may use, sampling once a second.
 ///
-/// Set by the owner on 2026-12-10. This test measured 1.48 % on a busy
-/// 32-thread desktop, and the running app 1.39–1.43 %, of which about 80 %
-/// is rinch's frame (layout from the root, a full repaint) and about 16 %
-/// the sampler, most of that the kernel producing `/proc` and `/sys`. 2 %
-/// sits above a busy desktop's noise and still catches a real regression;
-/// the goal remains 1 %, which needs rinch's fixes.
-const CPU_BUDGET: f64 = 0.02;
+/// Raised to 3 % by the owner on 2026-12-11, when the process and app
+/// trees came in: on this fixture the window measured 2.96 % with the
+/// trees collapsed and 3.04 % expanded, against main's 1.25 % before
+/// process monitoring ("don't worry too much about CPU usage"). The
+/// budget before was 2 %, set on 2026-12-10 when this test
+/// measured 1.48 % on a busy 32-thread desktop, about 80 % of it rinch's
+/// frame (layout from the root, a full repaint) and about 16 % the sampler,
+/// most of that the kernel producing `/proc` and `/sys`.
+const CPU_BUDGET: f64 = 0.03;
 
 /// Samples before measuring, for the window's caches to warm.
 const WARM_UP: usize = 5;

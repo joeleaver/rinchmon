@@ -47,7 +47,7 @@ use rustix::time::{ClockId, clock_gettime};
 
 /// The share of one core the window may use, sampling once a second: the
 /// budget `cpu_budget.rs` holds it to, on a fixture.
-const CPU_BUDGET: f64 = 0.02;
+const CPU_BUDGET: f64 = 0.03;
 
 /// Where the Load card shows its figure, which changes with every sample.
 const LOAD_FIGURE: &str = "[data-area=load] .rinchmon-figure";
