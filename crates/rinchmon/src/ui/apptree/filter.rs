@@ -8,12 +8,14 @@ use rinch::prelude::*;
 use rinch::reactive::{Effect, untracked};
 
 use super::TreeKind;
+use crate::apptable::RowId;
 use crate::apptree::Matches;
 use crate::settings::Detail;
 use crate::ui::Choices;
 
 /// A tree's filter, shared by its panel's header and the tree: one each
-/// for Load and Memory.
+/// for Load and Memory. With it, the row whose ⋯ menu is open: while one
+/// is, the panel's keys are the menu's (Esc closes it), not the filter's.
 #[derive(Debug, Clone, Copy)]
 pub(in crate::ui) struct TreeFilter {
     /// The text in the field.
@@ -21,6 +23,8 @@ pub(in crate::ui) struct TreeFilter {
     /// How many running apps and processes match; `None` while no filter
     /// is on.
     pub(super) matching: Signal<Option<Matches>>,
+    /// The row whose ⋯ menu is open, over the tree.
+    pub(super) menu: Signal<Option<RowId>>,
     /// Whether the tree is in Simple mode, which has no filter.
     simple: Memo<bool>,
 }
@@ -36,6 +40,7 @@ impl TreeFilter {
         let filter = Self {
             text: Signal::new(String::new()),
             matching: Signal::new(None),
+            menu: Signal::new(None),
             simple,
         };
         Effect::new(move || {
@@ -121,7 +126,9 @@ pub(in crate::ui) fn filter_field(
 /// anywhere else in the panel goes on the end of the filter, Backspace
 /// takes the last one off, and the field takes the keys after it.
 fn on_key(filter: TreeFilter, field: &NodeHandle, key: &KeyEventData) -> bool {
-    if !key.is_down() || filter.simple.get() {
+    // A menu open over the tree hears the keys first: an element's handler
+    // comes before the app-wide listener that closes the menu on Esc.
+    if !key.is_down() || filter.simple.get() || filter.menu.with(Option::is_some) {
         return false;
     }
     if key.key == "Escape" {

@@ -202,7 +202,7 @@ pub(super) fn tree(data: Data, kind: TreeKind, filter: TreeFilter) -> NodeHandle
         shown: Signal::new(Shown::default()),
         card: Signal::new(None),
         lines,
-        menu: Signal::new(None),
+        menu: filter.menu,
         open: use_context::<Open>(),
         filter,
     };

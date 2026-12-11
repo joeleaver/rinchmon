@@ -186,3 +186,39 @@ fn a_row_the_filter_opened_stays_closed_until_the_filter_changes() {
     assert_eq!(value(&app, LOAD_FIELD), "");
     assert_eq!(app.text(LOAD_COUNT), "");
 }
+
+#[test]
+fn a_row_menu_over_a_filtered_tree_hears_the_keys_first() {
+    let mut app = mounted();
+    switch(&mut app, "advanced");
+    app.click_on("[data-area=load] .rinchmon-panel-title");
+    app.type_text("konsole");
+    wait_for(&mut app, "Konsole opened to its process", |app| {
+        shows(app, "Konsole", "konsole") == (true, true)
+    });
+    // Its process's menu, from a right-click: the focus stays in the panel.
+    let process = app
+        .query_all(LOAD_LABELS)
+        .into_iter()
+        .find(|label| {
+            let text = app.text(label);
+            text != "Konsole" && text.contains("konsole")
+        })
+        .expect("the konsole process's row");
+    let (x, y) = app.center(&process);
+    app.right_click(x, y);
+    wait_for(&mut app, "its menu", |app| {
+        !app.query_all(".rinchmon-row-menu").is_empty()
+    });
+    // A key typed with the menu open is not the filter's, and Esc closes
+    // the menu, leaving the filter as it was.
+    app.type_text("z");
+    app.press_key("Escape");
+    wait_for(&mut app, "the menu to close", |app| {
+        app.query_all(".rinchmon-row-menu").is_empty()
+    });
+    assert_eq!(value(&app, LOAD_FIELD), "konsole");
+    // With it closed, Esc clears the filter again.
+    app.press_key("Escape");
+    assert_eq!(value(&app, LOAD_FIELD), "");
+}
