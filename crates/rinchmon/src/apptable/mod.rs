@@ -152,7 +152,8 @@ pub struct AppTable {
     /// the rows show and no more; its buffer is kept, at most twice the
     /// most text a sample has had.
     text: String,
-    /// The rows that ended, kept aside while a fill writes over the rows.
+    /// The rows that ended lately, set aside at the start of a fill and
+    /// added back after the new sample's rows; their room is kept.
     ended: ended::Ended,
     /// Per instance, scratch for merging apps.
     scratch: fill::Scratch,

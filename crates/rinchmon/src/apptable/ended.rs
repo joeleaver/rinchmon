@@ -8,6 +8,8 @@
 
 use std::time::Instant;
 
+use rinchmon_probe::room::make_room;
+
 use super::{AppTable, ENDED_FOR, Row, RowId, Text};
 
 /// What became of each of the last sample's rows.
@@ -44,6 +46,7 @@ impl AppTable {
         ended.rows.clear();
         ended.text.clear();
         ended.fates.clear();
+        make_room(&mut ended.fates, self.rows.len());
         ended.fates.resize(self.rows.len(), Fate::Dropped);
         for id in going_on {
             if let Some(&row) = self.index.get(id) {
@@ -69,6 +72,8 @@ impl AppTable {
             let mut kept = *row;
             kept.ended = Some(ended_at);
             move_text(&mut kept, &self.text, &mut ended.text);
+            let len = ended.rows.len();
+            make_room(&mut ended.rows, len + 1);
             ended.rows.push((kept, parent));
         }
     }
