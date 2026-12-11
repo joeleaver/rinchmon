@@ -48,6 +48,16 @@ static GLOBAL: heap::Counting = heap::Counting;
 /// of clip masks) are 8.75 MB and its theme stylesheets 1.6 MB. 24 MiB
 /// leaves room for the features planned next while still catching a leak
 /// or a buffer that grows past what the window needs.
+///
+/// The window here paints with rinch's software renderer, as rinch's
+/// `TestApp` always does, so the mark includes the software frame's
+/// buffers. The running app presents with the GPU renderer where one starts
+/// (the README's "Renderer"), whose frame lives in video memory: on
+/// 2026-12-11, over the same minute of the running app on a live desktop,
+/// heaptrack's peak was 45.7 MB with the GPU renderer (the GPU driver's own
+/// allocations included) and 51.7 MB with the software one. Most of that
+/// is the live machine's processes (their history and the app table), which
+/// the fixture here does not have.
 const HEAP_BUDGET: usize = 24 << 20;
 
 /// Rounds before measuring: the window's caches and buffers reach their
