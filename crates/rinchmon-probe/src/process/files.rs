@@ -244,7 +244,8 @@ impl Files {
     /// Reads the storage I/O counters. A kernel thread has them too: the
     /// kernel accounts every task's I/O (`Documentation/filesystems/proc.rst`,
     /// "/proc/<pid>/io") and lets them be read as another process's are
-    /// (`fs/proc/base.c`, `do_io_accounting`): by root, or not at all.
+    /// (`fs/proc/base.c`, `do_io_accounting`): by root or a reader allowed
+    /// to trace it (`CAP_SYS_PTRACE`), and by nobody else.
     fn read_io(&mut self, process: &mut Process) {
         self.set_path(process.pid, "io");
         process.io = self

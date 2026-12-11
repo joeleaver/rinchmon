@@ -54,9 +54,9 @@ pub struct Reads<'a> {
     /// has them read again on a refresh as well, since its swap comes from
     /// `status` alone.
     pub refresh: bool,
-    /// Read every process's storage I/O counters (`/proc/<pid>/io`), but
-    /// a kernel thread's, for [`Process::io`]. Another user's process
-    /// cannot be read without privilege.
+    /// Read every process's storage I/O counters (`/proc/<pid>/io`),
+    /// kernel threads' included, for [`Process::io`]. Another user's
+    /// process, and a kernel thread, cannot be read without privilege.
     pub io: bool,
 }
 
