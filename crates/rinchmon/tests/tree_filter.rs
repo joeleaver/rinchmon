@@ -218,6 +218,19 @@ fn a_row_menu_over_a_filtered_tree_hears_the_keys_first() {
         app.query_all(".rinchmon-row-menu").is_empty()
     });
     assert_eq!(value(&app, LOAD_FIELD), "konsole");
+
+    // Closed by a click beside it, the menu gives the keys back.
+    app.right_click(x, y);
+    wait_for(&mut app, "its menu again", |app| {
+        !app.query_all(".rinchmon-row-menu").is_empty()
+    });
+    app.click_on(".rinchmon-row-menu-backdrop");
+    wait_for(&mut app, "the menu to close", |app| {
+        app.query_all(".rinchmon-row-menu").is_empty()
+    });
+    app.click_on("[data-area=load] .rinchmon-panel-title");
+    app.press_key("Backspace");
+    assert_eq!(value(&app, LOAD_FIELD), "konsol");
     // With it closed, Esc clears the filter again.
     app.press_key("Escape");
     assert_eq!(value(&app, LOAD_FIELD), "");
