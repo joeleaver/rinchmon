@@ -2,7 +2,9 @@
 //! app goes away.
 
 /// The last `capacity` values pushed, oldest dropped first. Its storage is
-/// allocated once, when it is made.
+/// allocated once, when it is made, except for the tracker's
+/// [`unallocated`](Self::unallocated) placeholder, which is replaced by a
+/// ring with storage before anything is pushed to it.
 #[derive(Debug, Clone)]
 pub struct Ring<T> {
     values: Vec<T>,
@@ -32,8 +34,10 @@ impl<T: Copy + Default> Ring<T> {
         }
     }
 
-    /// Adds `value`, dropping the oldest when full.
+    /// Adds `value`, dropping the oldest when full. Not for an
+    /// [`unallocated`](Self::unallocated) ring, which has nowhere to put it.
     pub fn push(&mut self, value: T) {
+        debug_assert!(!self.values.is_empty(), "pushed to an unallocated ring");
         self.values[self.next] = value;
         self.next = (self.next + 1) % self.values.len();
         self.len = (self.len + 1).min(self.values.len());
