@@ -8,7 +8,7 @@ use rinch::prelude::*;
 use rinchmon_probe::load_figures::Verdict;
 
 use super::Data;
-use super::apptree::{self, TreeKind};
+use super::apptree::{self, TreeFilter, TreeKind};
 use super::cards::{Legend, legend};
 use super::text::{Left, Number, Segment, Why};
 
@@ -117,10 +117,14 @@ pub(super) fn panel(data: Data) -> NodeHandle {
         Legend::new("Waiting for I/O", Colour::LoadIo, io),
     ];
 
+    let filter = TreeFilter::new(TreeKind::Load);
+    let (field, keys) = apptree::filter_field(filter, __scope);
+
     rsx! {
-        section { class: "rinchmon-panel", "data-area": "load",
+        section { class: "rinchmon-panel", "data-area": "load", tabindex: "-1", onkeydown: keys,
             header { class: "rinchmon-panel-head",
                 h2 { class: "rinchmon-panel-title", "Load" }
+                {field}
                 {apptree::mode_switch(__scope, TreeKind::Load)}
             }
             div { class: "rinchmon-panel-body",
@@ -148,7 +152,7 @@ pub(super) fn panel(data: Data) -> NodeHandle {
                     }
                     {plot(__scope, &spec, store, top, Memo::new(move || cores.get()))}
                 }
-                {apptree::tree(__scope, data, TreeKind::Load)}
+                {apptree::tree(__scope, data, TreeKind::Load, filter)}
             }
         }
     }

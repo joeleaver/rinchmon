@@ -162,6 +162,15 @@
 .rinchmon-name-card-value{font-family:var(--rinchmon-font-figure);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* Simple / Advanced, in a wide panel's header: quiet until pointed at */
 .rinchmon-panel-head .rinchmon-mode{margin-left:auto}
+/* the trees' filter, in Advanced */
+.rinchmon-panel:focus{outline:none}
+.rinchmon-filter{margin-left:auto;display:flex;align-items:baseline;gap:8px;font-size:var(--rinch-font-size-xs)}
+.rinchmon-filter[data-shown=false]{display:none}
+.rinchmon-filter[data-shown=true] + .rinchmon-mode{margin-left:8px}
+.rinchmon-filter-field{font:inherit;width:160px;color:var(--rinch-color-text);background:var(--rinchmon-color-graph);
+  border:var(--rinchmon-panel-border);border-radius:var(--rinch-radius-sm);padding:2px 6px}
+.rinchmon-filter-field:focus{border-color:var(--rinchmon-color-accent);outline:none}
+.rinchmon-filter-count{min-width:92px;color:var(--rinch-color-dimmed);white-space:nowrap}
 .rinchmon-mode{display:flex;gap:2px;font-size:var(--rinch-font-size-xs)}
 .rinchmon-mode-option{font:inherit;color:var(--rinch-color-dimmed);background:none;border:0;border-radius:var(--rinch-radius-sm);padding:2px 8px}
 .rinchmon-mode-option[aria-checked=true]{color:var(--rinch-color-text);background:var(--rinchmon-color-well)}

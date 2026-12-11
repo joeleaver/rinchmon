@@ -5,7 +5,8 @@
 //! readout's, with the pointer resting on a graph; nor the app trees':
 //! filling the app table, ordering its rows, keeping the line at the top,
 //! asking the sampler for what is in view, and writing the rows and the
-//! "biggest then" names.
+//! "biggest then" names; Memory's with a filter on, which marks every row
+//! on every sample.
 //!
 //! The probe proves the same of taking the sample (its
 //! `tests/steady_state.rs`). Sending the tick to the window is rinch's one
@@ -20,7 +21,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
-use rinchmon::apptree::{Line, Order, Shown, SortBy, anchor};
+use rinchmon::apptree::{Filter, Line, Order, Shown, SortBy, anchor};
 use rinchmon::frame::{Frame, bytes};
 use rinchmon::graph::{
     Colour, Graphed, PlotKind, PlotSeries, PlotSpec, Unit, line_peak, spark_peak, stride,
@@ -143,6 +144,10 @@ fn draw(out: &mut Sink, store: &Store, frame: &Frame, readouts: &[PlotSpec; 2]) 
 struct Trees {
     order: Order,
     shown: Shown,
+    /// No filter, for Load's tree.
+    unfiltered: Filter,
+    /// A filter, for Memory's.
+    filter: Filter,
     lines: Vec<Line>,
     next: Vec<Line>,
     pids: Vec<u32>,
@@ -160,9 +165,14 @@ impl Trees {
         at: Instant,
     ) -> fmt::Result {
         let table = &frame.apps;
-        for by in [SortBy::Threads, SortBy::Ram] {
+        self.filter.mark(table);
+        for (by, filter) in [
+            (SortBy::Threads, &self.unfiltered),
+            (SortBy::Ram, &self.filter),
+        ] {
             self.order.resort(table, by, at);
-            self.order.lines(table, &self.shown, false, &mut self.next);
+            self.order
+                .lines(table, &self.shown, false, filter, &mut self.next);
             write!(out, "{:?}", anchor(&self.lines, 0, &self.next))?;
             self.lines.clone_from(&self.next);
         }
@@ -251,6 +261,9 @@ fn steady_on(machine: &str) {
     };
     let mut collectors = Collectors::new(&source).with_processes(&source, plan, demand.clone());
     let mut trees = Trees::default();
+    // Upper case, so that matching folds case; a letter most names and
+    // command lines hold, so that many rows show and open.
+    trees.filter.set("S");
     let handoff = Handoff::new(600, 600);
     let mut reader = Reader::default();
     let mut latest = Frame::default();

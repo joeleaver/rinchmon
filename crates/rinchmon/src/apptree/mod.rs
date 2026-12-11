@@ -9,12 +9,15 @@
 //! drops it. A group of more than [`SHOWN`] children shows its first ones
 //! and a line counting the rest, until that line is opened. So do the
 //! apps: past the first [`SHOWN`], a line, [`EVERYTHING`], opens and
-//! closes the rest.
+//! closes the rest. While a [`Filter`] is on, only the rows it keeps
+//! show, every one of them, and a row with a match below it opens.
 
+mod filter;
 mod order;
 #[cfg(test)]
 mod tests;
 
+pub use filter::{Filter, Mark, Matches};
 pub use order::{Order, RESORT_EVERY, anchor};
 
 use crate::apptable::{AppTable, Row, RowId};
@@ -71,6 +74,8 @@ pub struct Line {
     pub depth: u8,
     /// For a line counting children not shown, how many.
     pub more: Option<u32>,
+    /// Whether its row is open, its children showing below it.
+    pub open: bool,
 }
 
 impl Line {
@@ -95,15 +100,36 @@ pub struct Shown {
     /// Whether the apps past the first [`SHOWN`] show, under the
     /// [`EVERYTHING`] line.
     pub everything: bool,
+    /// The rows a filter opened, to show a match below them, that were
+    /// closed since the filter last changed.
+    pub closed: Vec<RowId>,
 }
 
 impl Shown {
-    /// Expands `id`, or collapses it when expanded: opened again, it shows
-    /// its first children again.
-    pub fn toggle(&mut self, id: RowId) {
-        toggle(&mut self.expanded, id);
-        if !self.expanded.contains(&id) {
+    /// Whether row `id` is open: expanded, or `opened` by a filter (a match
+    /// is below it) and not closed since.
+    #[must_use]
+    pub fn is_open(&self, id: RowId, opened: bool) -> bool {
+        self.expanded.contains(&id) || (opened && !self.closed.contains(&id))
+    }
+
+    /// Opens or closes row `id`. Opened again, it shows its first children
+    /// again; closed while `filtering`, a row the filter opened stays closed
+    /// until the filter changes. Either way it is the reader's choice, and
+    /// it outlasts the filter: a row opened while filtering stays open once
+    /// the filter is cleared, and one closed stays closed.
+    pub fn set_open(&mut self, id: RowId, open: bool, filtering: bool) {
+        if open {
+            self.closed.retain(|&closed| closed != id);
+            if !self.expanded.contains(&id) {
+                self.expanded.push(id);
+            }
+        } else {
+            self.expanded.retain(|&expanded| expanded != id);
             self.all.retain(|&all| all != id);
+            if filtering && !self.closed.contains(&id) {
+                self.closed.push(id);
+            }
         }
     }
 
@@ -119,14 +145,6 @@ impl Shown {
     pub fn forget_gone(&mut self, table: &AppTable) {
         self.expanded.retain(|&id| table.find(id).is_some());
         self.all.retain(|&id| table.find(id).is_some());
-    }
-}
-
-fn toggle(list: &mut Vec<RowId>, id: RowId) {
-    match list.iter().position(|&listed| listed == id) {
-        Some(at) => {
-            list.swap_remove(at);
-        }
-        None => list.push(id),
+        self.closed.retain(|&id| table.find(id).is_some());
     }
 }

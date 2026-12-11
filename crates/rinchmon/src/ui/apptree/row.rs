@@ -85,7 +85,7 @@ pub(super) fn line(tree: Tree, line: Line, scope: &mut RenderScope) -> NodeHandl
     let kind = tree.kind;
     let scale = tree.scale;
     let simple = tree.simple;
-    let expanded = Memo::new(move || tree.shown.with(|shown| shown.expanded.contains(&id)));
+    let expanded = Memo::new(move || current.get().open);
     let opens = move || !simple.get() && get().is_some_and(|row| row.children > 0);
     let segment = move |which: usize| {
         // A unit's cache and kernel memory show in Advanced alone.
@@ -116,7 +116,10 @@ pub(super) fn line(tree: Tree, line: Line, scope: &mut RenderScope) -> NodeHandl
             "data-active": {move || if carded.get() { "true" } else { "false" }},
             div {
                 class: "rinchmon-apptree-name",
-                onclick: move || if opens() { tree.shown.update(|shown| shown.toggle(id)) },
+                onclick: move || if opens() {
+                    let filtering = tree.filter.is_on();
+                    tree.shown.update(|shown| shown.set_open(id, !expanded.get(), filtering));
+                },
                 onmouseenter: move || tree.card.set(Some(id)),
                 onmouseleave: move || if tree.card.get() == Some(id) { tree.card.set(None) },
                 if !simple.get() {

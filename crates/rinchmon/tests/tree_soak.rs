@@ -1,7 +1,8 @@
 //! The app trees hold steady under process churn: with processes starting,
-//! ending and using CPU time on every sample, and every app opened to its
-//! processes in both trees, neither the live heap nor the window's node
-//! count grows.
+//! ending and using CPU time on every sample, every app opened to its
+//! processes in both trees, and Memory's filtered, so that the rows it
+//! keeps come and go with the processes, neither the live heap nor the
+//! window's node count grows.
 //!
 //! The heap is measured as the memory soak (`soak.rs`) measures it: the
 //! floors of windows of rounds and the Theil–Sen slope through them, at
@@ -79,6 +80,9 @@ const WARM_UP: usize = 600;
 /// add two a round.
 const MAX_NODE_GROWTH: f64 = 0.05;
 
+/// What Memory's tree is filtered on.
+const FILTER: &str = "e";
+
 /// Every app's name in either tree, where a click opens it.
 const NAMES: &str = ".rinchmon-apptree-row[data-depth=\"0\"] .rinchmon-apptree-name";
 
@@ -108,6 +112,15 @@ fn trees_hold_steady_under_process_churn() {
         paced.app.click_on(&name);
         paced.app.settle();
     }
+    // Memory's tree filtered on a letter most command lines hold.
+    paced.app.click_on("[data-area=mem] .rinchmon-panel-title");
+    paced.app.type_text(FILTER);
+    paced.app.settle();
+    let filtered = paced
+        .app
+        .query("[data-area=mem] .rinchmon-filter-field")
+        .and_then(|field| field.live_value());
+    assert_eq!(filtered.as_deref(), Some(FILTER), "Memory's tree filtered");
     paced.app.mouse_move(0.0, 0.0);
     let opened = paced
         .app
