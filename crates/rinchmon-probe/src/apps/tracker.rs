@@ -404,7 +404,15 @@ impl AppTracker {
                         history.clear();
                         history
                     }
-                    None => History::new(self.capacity),
+                    None => {
+                        eprintln!(
+                            "DIAG new history for {:?} {:?}; apps now: {:?}",
+                            app.name,
+                            app.key,
+                            names(&self.by_cgroup, &self.by_root, self.kernel)
+                        );
+                        History::new(self.capacity)
+                    }
                 };
             }
         }
@@ -466,3 +474,16 @@ fn push_app(apps: &mut Vec<App>, app: App) -> usize {
 #[cfg(test)]
 #[path = "tracker_tests.rs"]
 mod tests;
+
+fn names(
+    by_cgroup: &HashMap<String, usize>,
+    by_root: &HashMap<(u32, u64), usize>,
+    kernel: Option<usize>,
+) -> String {
+    format!(
+        "cgroups {:?} roots {:?} kernel {:?}",
+        by_cgroup.keys().map(|k| k.rsplit('/').next().unwrap_or(k)).collect::<Vec<_>>(),
+        by_root.keys().collect::<Vec<_>>(),
+        kernel
+    )
+}
