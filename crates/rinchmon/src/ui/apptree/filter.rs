@@ -101,8 +101,8 @@ pub(in crate::ui) fn filter_field(
 
 /// What the panel does with `key`, given to it or to anything in it;
 /// whether it took the key. Esc clears the filter; a character typed
-/// anywhere else in the panel goes on the end of the filter, and the
-/// field takes the keys after it.
+/// anywhere else in the panel goes on the end of the filter, Backspace
+/// takes the last one off, and the field takes the keys after it.
 fn on_key(filter: TreeFilter, field: &NodeHandle, key: &KeyEventData) -> bool {
     if !key.is_down() || filter.simple.get() {
         return false;
@@ -117,10 +117,19 @@ fn on_key(filter: TreeFilter, field: &NodeHandle, key: &KeyEventData) -> bool {
     if key.ctrl || key.alt || key.meta || key.target == Some(field.node_id()) {
         return false;
     }
-    let Some(typed) = typed(&key.key) else {
-        return false;
-    };
-    filter.text.update(|text| text.push(typed));
+    if key.key == "Backspace" {
+        if filter.text.with(String::is_empty) {
+            return false;
+        }
+        filter.text.update(|text| {
+            text.pop();
+        });
+    } else {
+        let Some(typed) = typed(&key.key) else {
+            return false;
+        };
+        filter.text.update(|text| text.push(typed));
+    }
     // Focused, the field puts its caret at the end of its text.
     field.focus();
     true

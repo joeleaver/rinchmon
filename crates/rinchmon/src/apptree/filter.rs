@@ -65,7 +65,12 @@ impl Filter {
         self.needle.clear();
         self.needle
             .extend(trimmed.chars().flat_map(char::to_lowercase));
-        self.pid = trimmed.parse().ok();
+        // A pid is digits only: `+200` is text, not pid 200.
+        self.pid = if trimmed.bytes().all(|byte| byte.is_ascii_digit()) {
+            trimmed.parse().ok()
+        } else {
+            None
+        };
         true
     }
 

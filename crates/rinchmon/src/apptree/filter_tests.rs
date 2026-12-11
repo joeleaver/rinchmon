@@ -102,6 +102,11 @@ fn a_number_matches_its_pid_exactly() {
         filtered(&table, &Shown::default(), "8080"),
         (vec![(2, 0, true), (20, 1, true), (21, 2, false)], Some(1))
     );
+    // A sign makes it text: no name or command line holds `+200`.
+    assert_eq!(
+        filtered(&table, &Shown::default(), "+200"),
+        (vec![], Some(0))
+    );
 }
 
 #[test]

@@ -9,10 +9,11 @@
 mod fixture;
 mod support;
 
-use std::path::Path;
-
 use fixture::DESKTOP;
 use rinch::testing::TestApp;
+use std::path::Path;
+use std::time::Duration;
+
 use support::{attributes, has_rates, mount, texts, wait_for};
 
 /// Load's rows' names.
@@ -121,4 +122,61 @@ fn typing_in_a_panel_filters_its_tree_and_esc_clears_it() {
     wait_for(&mut app, "the apps again", |app| {
         !texts(app, LOAD_LABELS).is_empty()
     });
+}
+
+/// Whether Load shows a row labelled `label` (exactly) and one whose label
+/// holds `part`.
+fn shows(app: &TestApp, label: &str, part: &str) -> (bool, bool) {
+    let labels = texts(app, LOAD_LABELS);
+    (
+        labels.iter().any(|shown| shown == label),
+        labels
+            .iter()
+            .any(|shown| shown != label && shown.contains(part)),
+    )
+}
+
+#[test]
+fn a_row_the_filter_opened_stays_closed_until_the_filter_changes() {
+    let mut app = mounted();
+    switch(&mut app, "advanced");
+    app.click_on("[data-area=load] .rinchmon-panel-title");
+    app.type_text("konsole");
+    wait_for(&mut app, "Konsole opened to its process", |app| {
+        shows(app, "Konsole", "konsole") == (true, true)
+    });
+
+    // Closed by the reader, the app stays closed sample after sample.
+    let konsole = app
+        .query_all(LOAD_LABELS)
+        .into_iter()
+        .find(|label| app.text(label) == "Konsole")
+        .expect("the Konsole row");
+    app.click_on(&konsole);
+    wait_for(&mut app, "Konsole closed", |app| {
+        shows(app, "Konsole", "konsole") == (true, false)
+    });
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(10));
+        app.settle();
+        assert_eq!(shows(&app, "Konsole", "konsole"), (true, false));
+    }
+
+    // Backspace, with the focus on the row rather than in the field,
+    // changes the filter, and the changed filter opens the app again.
+    assert_ne!(
+        app.focused().map(|node| node.node_id()),
+        app.query(LOAD_FIELD).map(|node| node.node_id())
+    );
+    app.press_key("Backspace");
+    assert_eq!(value(&app, LOAD_FIELD), "konsol");
+    wait_for(&mut app, "Konsole opened again", |app| {
+        shows(app, "Konsole", "konsole") == (true, true)
+    });
+
+    // Esc, with the focus on a row, clears the filter.
+    app.click_on(&konsole);
+    app.press_key("Escape");
+    assert_eq!(value(&app, LOAD_FIELD), "");
+    assert_eq!(app.text(LOAD_COUNT), "");
 }

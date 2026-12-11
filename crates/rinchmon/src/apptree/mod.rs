@@ -115,7 +115,9 @@ impl Shown {
 
     /// Opens or closes row `id`. Opened again, it shows its first children
     /// again; closed while `filtering`, a row the filter opened stays closed
-    /// until the filter changes.
+    /// until the filter changes. Either way it is the reader's choice, and
+    /// it outlasts the filter: a row opened while filtering stays open once
+    /// the filter is cleared, and one closed stays closed.
     pub fn set_open(&mut self, id: RowId, open: bool, filtering: bool) {
         if open {
             self.closed.retain(|&closed| closed != id);
