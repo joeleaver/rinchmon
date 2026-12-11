@@ -1,7 +1,8 @@
 //! The soaks' measure of growth: the floors of windows of rounds, and the
 //! slope through them, robust to the heap's dips and teeth. Why it is this
 //! shape, and how often it errs, is in `soak.rs`'s notes, from the runs
-//! that set it.
+//! that set it. Each soak sets how many windows it measures, from its own
+//! runs: `tree_soak.rs` measures more of them, as its floors scatter more.
 
 /// Rounds in a window: longer than one tooth of the sawtooth, so each
 /// window's floor is the heap the app keeps. Shorter windows give more of
@@ -9,18 +10,10 @@
 /// rounds the floors are no more reliable than at 80.
 pub(crate) const WINDOW: usize = 80;
 
-/// Windows measured after the warm-up: enough that dips crowding one end
-/// cannot tilt the slope (see `soak.rs`'s notes). In the 960 rounds of 12
-/// windows, nothing tried kept false failures well under 1 in 10,000
-/// (Theil–Sen, repeated medians, trimmed least squares, low quantiles of
-/// every round, windows of 40 to 80 rounds), so the soak measures longer:
-/// 640 rounds more.
-pub(crate) const WINDOWS: usize = 20;
-
 /// The most the heap may grow, in bytes a round, as the floors' slope.
 ///
 /// Set between no leak and a leak of 200 bytes a round, the smallest the
-/// soak must catch: over 20 windows the recorded runs give −40 to +72 bytes
+/// soak must catch: over the memory soak's 20 windows the recorded runs give −40 to +72 bytes
 /// a round with no leak, and 151 to 276 with that leak (`soak.rs`'s notes give
 /// the failure rates). A leak at the limit, at the default one sample
 /// a second, would be 11 MB a day.

@@ -10,6 +10,24 @@
 //! count is each window's most, through the same slope: a node kept for an
 //! ended row would add one for every process.
 //!
+//! Its floors scatter more than the memory soak's: about 80 kB (one
+//! standard deviation) from window to window, against about 9 kB, in traces
+//! of 6,000 rounds recorded every round (2026-12-11, four on CI's runners
+//! and two locally). The scatter is rinch letting go of text layouts and
+//! parsed styles for a while and making them again, as the trees re-sort
+//! (heaptrack); it does not follow how many rows are shown, and it wanders
+//! slowly, so longer windows barely narrow it. More windows do. Over the
+//! memory soak's 20, the slope through floors this scattered spread by
+//! 47 bytes a round on CI (64 runs, the most 127.5), about one false
+//! failure in 200; so this soak measures [`WINDOWS`] (40). Over 40, every
+//! stretch of those traces gives a slope between −33 and +50 bytes a round.
+//!
+//! A step in the heap that stays, such as an app's history kept twice
+//! (600,000 bytes at 20 ms), tilts the slope past the limit when it comes in
+//! the middle half of the measured rounds (windows 11 to 30), as it did in
+//! the middle 45% over 20 windows; `growth_measure.rs` checks both on
+//! recorded floors.
+//!
 //! The counter is process-wide, so this is its own test binary with a single
 //! test. It takes minutes, so it is ignored by plain `cargo test` and runs
 //! in the Soak CI job, in a release build:
@@ -29,7 +47,7 @@ use std::time::Duration;
 use rinchmon::settings::{Detail, Interval, Keep, Settings};
 use rinchmon_probe::sampler::Config;
 
-use growth::{MAX_GROWTH, WINDOW, WINDOWS, slope};
+use growth::{MAX_GROWTH, WINDOW, slope};
 use paced::Paced;
 
 /// Sampling every 20 ms, sensors included: quick, so the test runs many
@@ -41,6 +59,10 @@ const BRISK: Config = Config {
 
 #[global_allocator]
 static GLOBAL: heap::Counting = heap::Counting;
+
+/// Windows measured after the warm-up: twice the memory soak's, as this
+/// soak's floors scatter more (see the notes above).
+const WINDOWS: usize = 40;
 
 /// Rounds before the apps are opened: every app the churn starts processes
 /// in has a row to open.
