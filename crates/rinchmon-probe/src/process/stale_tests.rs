@@ -139,6 +139,19 @@ fn a_failed_read_is_tried_again_only_when_old() {
     let processes = reader.sample(at, &reads).expect("lists");
     assert!(processes[0].memory().is_some_and(|(_, read)| read.is_err()));
     assert_eq!(stale(processes, at, &plan(8)), [0_u32; 0]);
+    // On screen, where a read that worked is out of date after ten
+    // seconds, a failed one still waits the minute.
+    let mut on_screen = Vec::new();
+    stale_memory(
+        processes,
+        &[30],
+        at + Duration::from_secs(30),
+        &plan(8),
+        &mut MemoryCredit::default(),
+        &mut Vec::new(),
+        &mut on_screen,
+    );
+    assert_eq!(on_screen, [0_u32; 0]);
     let old = at + Duration::from_secs(61);
     assert_eq!(stale(processes, old, &plan(8)), [30]);
 }
@@ -468,19 +481,30 @@ fn processes_on_screen_are_read_again_sooner_and_first() {
     assert_eq!(choose(processes, at, &[11]), [11]);
     assert_eq!(choose(processes, at, &[]), Vec::<u32>::new());
     // Past the minute every one is old, and the one on screen goes first,
-    // though the others are older.
-    let at = start + Duration::from_secs(70);
+    // though the others are older: 12 was read again at ten seconds.
+    let again = Reads {
+        memory_of: &[12],
+        ..Reads::default()
+    };
+    reader.sample(at, &again).expect("lists");
+    let at = start + Duration::from_secs(75);
     let processes = reader.sample(at, &Reads::default()).expect("lists");
+    let oldest = choose(processes, at, &[]);
+    assert!(oldest == [10] || oldest == [11], "{oldest:?}");
     assert_eq!(choose(processes, at, &[12]), [12]);
-    // One on screen that moved is read at once, before any old one.
-    fake_process(
-        &dir,
-        &FakeProcess {
-            pid: 10,
-            rss_kib: 8_192,
-            ..FakeProcess::default()
-        },
-    );
+    // One on screen that moved is read before one off screen that moved
+    // further.
+    for (pid, rss_kib) in [(10, 8_192), (11, 65_536)] {
+        fake_process(
+            &dir,
+            &FakeProcess {
+                pid,
+                rss_kib,
+                ..FakeProcess::default()
+            },
+        );
+    }
     let processes = reader.sample(at, &Reads::default()).expect("lists");
+    assert_eq!(choose(processes, at, &[]), [11]);
     assert_eq!(choose(processes, at, &[10]), [10]);
 }

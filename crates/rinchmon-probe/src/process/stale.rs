@@ -17,6 +17,11 @@
 //! [`MemoryPlan::reread_percent`], goes to processes read before whose
 //! figure has moved or aged, so that a stream of new processes cannot keep
 //! the figures already shown from being read again.
+//!
+//! The processes on screen as rows of their own are read again sooner
+//! ([`MemoryPlan::shown_max_age`]) and before the rest. One whose read
+//! failed waits the full [`MemoryPlan::max_age`] all the same: trying it
+//! again sooner would fail again, at the cost of a read.
 
 use std::time::{Duration, Instant};
 
@@ -228,7 +233,8 @@ fn staleness_of(
         }
     }
     let age = at.saturating_duration_since(read_at);
-    let max_age = if shown {
+    // A failed read is tried again no sooner on screen than off it.
+    let max_age = if shown && detail.is_ok() {
         plan.shown_max_age
     } else {
         plan.max_age
