@@ -7,7 +7,8 @@ use std::time::Instant;
 use crate::apps::{App, AppTracker, CgroupReads, Node};
 use crate::error::Unavailable;
 use crate::process::{
-    Ended, MemoryCredit, MemoryPlan, Part, Process, ProcessReader, Reads, Staleness, stale_memory,
+    Ended, HistoryShape, MemoryCredit, MemoryPlan, Part, Process, ProcessHistories, ProcessReader,
+    Reads, Staleness, stale_memory,
 };
 use crate::source::Source;
 
@@ -28,6 +29,9 @@ pub struct ProcessPlan {
     pub memory: MemoryPlan,
     /// The samples an app's history holds.
     pub history: usize,
+    /// How each process's own history is laid out
+    /// ([`ProcessHistories`]): every process keeps one.
+    pub process_history: HistoryShape,
     /// How many threads' waits ([`Demand::waiting_of`]) are read on a
     /// sample, about: when the processes asked for have more threads, each
     /// is read on one sample of several, its waiting then spanning them.
@@ -42,14 +46,16 @@ pub struct ProcessPlan {
 
 impl Default for ProcessPlan {
     /// At one sample a second: each process refreshed every 10 s, each
-    /// app's cgroup every 5 s, ten minutes of history, and the waits of
-    /// about 500 threads a sample, each read at least every 10 s.
+    /// app's cgroup every 5 s, ten minutes of history (a process's in 200
+    /// points of 3 s), and the waits of about 500 threads a sample, each
+    /// read at least every 10 s.
     fn default() -> Self {
         Self {
             refresh_every: 10,
             cgroups_every: 5,
             memory: MemoryPlan::default(),
             history: 600,
+            process_history: HistoryShape::default(),
             waits_per_sample: 500,
             waits_every_most: 10,
         }
@@ -69,6 +75,11 @@ pub struct Demand {
     /// memory is read again sooner ([`MemoryPlan::shown_max_age`]), and
     /// before any other's.
     pub memory_of: Vec<u32>,
+    /// The process whose history is open, by its pid and start time
+    /// ([`Process::id`]): its proportional memory is read as often as a
+    /// row's on screen, so its history's memory is as fresh, and the
+    /// sample says whether it still runs ([`Processes::history_of`]).
+    pub history_of: Option<(u32, u64)>,
 }
 
 impl Clone for Demand {
@@ -76,6 +87,7 @@ impl Clone for Demand {
         Self {
             waiting_of: self.waiting_of.clone(),
             memory_of: self.memory_of.clone(),
+            history_of: self.history_of,
         }
     }
 
@@ -84,6 +96,7 @@ impl Clone for Demand {
     fn clone_from(&mut self, source: &Self) {
         self.waiting_of.clone_from(&source.waiting_of);
         self.memory_of.clone_from(&source.memory_of);
+        self.history_of = source.history_of;
     }
 }
 
@@ -115,6 +128,11 @@ pub struct Processes<'a> {
     /// Each process's place in its app's tree, in the order of
     /// [`processes`](Self::processes).
     pub nodes: &'a [Node],
+    /// Each process's own history.
+    pub histories: &'a ProcessHistories,
+    /// The process whose history is open ([`Demand::history_of`]), as
+    /// asked for when this sample was taken.
+    pub history_of: Option<(u32, u64)>,
     /// The processes that ended since the sample before.
     pub ended: &'a [Ended],
     /// Whether the kernel's delay accounting is on, as last read with the
@@ -146,6 +164,7 @@ fn waits_part(processes: &[Process], asked: &[u32], plan: &ProcessPlan, count: u
 pub(super) struct ProcessCollector {
     reader: ProcessReader,
     tracker: AppTracker,
+    histories: ProcessHistories,
     plan: ProcessPlan,
     demand: SharedDemand,
     /// The demand as copied for this sample.
@@ -164,6 +183,7 @@ impl ProcessCollector {
         Self {
             reader: ProcessReader::new(source),
             tracker: AppTracker::new(source, plan.history),
+            histories: ProcessHistories::new(plan.process_history),
             plan,
             demand,
             asked: Demand::default(),
@@ -177,9 +197,13 @@ impl ProcessCollector {
     /// Reads every process at `at`.
     pub(super) fn take(&mut self, at: Instant) -> Result<Processes<'_>, Unavailable> {
         self.demand.copy_into(&mut self.asked);
+        if let Some((pid, _)) = self.asked.history_of {
+            self.asked.memory_of.push(pid);
+        }
         // What was out of date at the last sample is read on this one. The
         // rows on screen go in increasing order, as the plan searches them.
         self.asked.memory_of.sort_unstable();
+        self.asked.memory_of.dedup();
         stale_memory(
             self.reader.processes(),
             &self.asked.memory_of,
@@ -216,16 +240,21 @@ impl ProcessCollector {
             memory: None,
             memory_of: &self.stale,
             refresh,
+            // A point's I/O is taken between the reads at its two ends.
+            io: self.histories.ends_point_next(),
         };
         self.reader
             .sample(at, &reads)
             .map_err(|error| Unavailable::from(&error))?;
         let processes = self.reader.processes();
         self.tracker.update(processes, at, cgroups);
+        self.histories.update(processes, at);
         Ok(Processes {
             processes,
             apps: self.tracker.apps(),
             nodes: self.tracker.nodes(),
+            histories: &self.histories,
+            history_of: self.asked.history_of,
             ended: self.reader.ended(),
             delay_accounting: self.reader.delay_accounting(),
         })

@@ -56,7 +56,8 @@ pub(super) fn readout(
             let hover = f64::from(hover.get().unwrap_or(0.0));
             store.with(|store| {
                 let had = graphed.had(store);
-                graphed.with(store, |series| At::of(series, had, hover, store.latest))
+                let latest = graphed.latest(store);
+                graphed.with(store, |series| At::of(series, had, hover, latest))
             })
         })
     };
@@ -363,9 +364,9 @@ pub fn write_readout(
     top: f64,
 ) -> fmt::Result {
     let had = spec.graphed.had(store);
-    let at = spec
-        .graphed
-        .with(store, |series| At::of(series, had, hover, store.latest));
+    let at = spec.graphed.with(store, |series| {
+        At::of(series, had, hover, spec.graphed.latest(store))
+    });
     write!(out, "{}{}", LineStyle(at), CardSide(at))?;
     write!(
         out,

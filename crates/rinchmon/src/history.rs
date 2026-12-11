@@ -67,6 +67,13 @@ impl<T: Copy> History<T> {
         self.pushed += 1;
     }
 
+    /// Empties it, keeping its ring: nothing has been pushed since.
+    pub fn clear(&mut self) {
+        self.next = 0;
+        self.len = 0;
+        self.pushed = 0;
+    }
+
     /// How many samples were ever pushed, the dropped ones included: the
     /// oldest sample held is the `pushed - len`th.
     #[must_use]

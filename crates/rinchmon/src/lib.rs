@@ -13,6 +13,8 @@ pub mod frame;
 pub mod graph;
 pub mod history;
 pub mod mailbox;
+pub mod opened;
+pub mod process_graphs;
 pub mod settings;
 pub mod store;
 pub mod ui;

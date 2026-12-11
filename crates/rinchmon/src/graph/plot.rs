@@ -100,7 +100,7 @@ pub fn plot(
     top: Memo<f64>,
     capacity: Memo<Option<f64>>,
 ) -> NodeHandle {
-    let points = store.with(Store::capacity);
+    let points = store.with(|store| spec.graphed.capacity(store));
     let width = view_width(points);
     let step = stride(points);
     let floor = spec.floor;

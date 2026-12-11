@@ -164,7 +164,7 @@ impl AppTable {
             let row_at = self.slot(process_id(process), Some(parent_row));
             self.scratch.rows_of[at] = row_at;
             let row = &mut self.rows[row_at as usize];
-            row.pid = Some(process.pid());
+            row.process = Some(process.id());
             row.figures = node.subtree;
             row.change = process.memory_change(now).map(|change| Change {
                 bytes: change.bytes,
@@ -213,7 +213,7 @@ impl AppTable {
             let id = row.id;
             let new = self.slot(id, parent);
             let (row, slot) = (&self.previous[old], &mut self.rows[new as usize]);
-            slot.pid = row.pid;
+            slot.process = row.process;
             slot.label.clone_from(&row.label);
             slot.tag.clone_from(&row.tag);
             slot.figures = row.figures;
@@ -285,7 +285,7 @@ impl AppTable {
         row.first_child = None;
         row.next_sibling = next_sibling;
         row.children = 0;
-        row.pid = None;
+        row.process = None;
         row.ended = None;
         self.index.insert(id, at);
         at

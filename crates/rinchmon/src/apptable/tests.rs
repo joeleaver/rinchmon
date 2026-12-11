@@ -80,20 +80,20 @@ fn instances_merge_by_desktop_entry_down_to_processes() {
     assert_eq!(firefox.tag, "app");
     let mut heads: Vec<u32> = table
         .children(at)
-        .map(|(_, row)| row.pid.expect("a process"))
+        .map(|(_, row)| row.pid().expect("a process"))
         .collect();
     heads.sort_unstable();
     assert_eq!(heads, [900, 950]);
     let (head, row) = table
         .children(at)
-        .find(|(_, row)| row.pid == Some(900))
+        .find(|(_, row)| row.pid() == Some(900))
         .expect("the first window");
     assert_eq!(row.depth, 1);
     assert_eq!(row.figures.processes, 2, "it and its child");
     assert_eq!(row.card.command, "firefox --flag");
     assert_eq!(row.card.nice, Some(0));
     assert_eq!(row.card.cgroup, "app-org.mozilla.firefox-900.scope");
-    let child: Vec<_> = table.children(head).map(|(_, row)| row.pid).collect();
+    let child: Vec<_> = table.children(head).map(|(_, row)| row.pid()).collect();
     assert_eq!(child, [Some(901)]);
 }
 
@@ -132,17 +132,17 @@ fn an_ended_process_stays_greyed_for_a_while() {
         .rows()
         .iter()
         .filter(|row| row.ended.is_some())
-        .map(|row| (row.pid, row.ended))
+        .map(|row| (row.pid(), row.ended))
         .collect();
     assert_eq!(ended, [(Some(951), Some(later))]);
     let parent = table
         .rows()
         .iter()
-        .find(|row| row.pid == Some(951))
+        .find(|row| row.pid() == Some(951))
         .and_then(|row| row.parent)
         .and_then(|parent| table.row(parent))
         .expect("still under its parent");
-    assert_eq!(parent.pid, Some(950));
+    assert_eq!(parent.pid(), Some(950));
 
     fill(&mut table, &mut collectors, later + ENDED_FOR / 2);
     assert_eq!(table.rows().len(), rows, "still kept");
@@ -180,7 +180,7 @@ fn a_process_row_shows_its_memory_change_marked_while_young() {
         let (at, _) = app(table, "firefox");
         table
             .children(at)
-            .find(|(_, row)| row.pid == Some(900))
+            .find(|(_, row)| row.pid() == Some(900))
             .map(|(_, row)| (row.change, row.figures.ram))
             .expect("the first window")
     };
@@ -227,7 +227,7 @@ fn a_long_command_line_is_kept_to_what_a_card_shows() {
     let (firefox, _) = app(&table, "firefox");
     let (_, row) = table
         .children(firefox)
-        .find(|(_, row)| row.pid == Some(900))
+        .find(|(_, row)| row.pid() == Some(900))
         .expect("the long process");
     let command = &row.card.command;
     assert!(command.len() <= CARD_TEXT && command.len() > CARD_TEXT - 2);

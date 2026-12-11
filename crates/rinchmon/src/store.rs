@@ -13,6 +13,7 @@ use crate::biggest::Biggest;
 use crate::frame::{Device, Frame, bytes};
 use crate::graph::Samples;
 use crate::history::History;
+use crate::process_graphs::ProcessGraphs;
 
 /// The Load graph's series, stacked in this order: threads using a CPU,
 /// waiting for one, and blocked on I/O.
@@ -72,6 +73,8 @@ pub struct Store {
     pub temperatures_had: History<u8>,
     /// The biggest apps at each sample, for the Load and Memory readouts.
     pub biggest: Biggest,
+    /// The history of the process whose detail view is open.
+    pub process: ProcessGraphs,
 }
 
 impl Clone for GpuHistory {
@@ -112,6 +115,7 @@ impl Clone for Store {
         self.load_had.clone_from(&source.load_had);
         self.temperatures_had.clone_from(&source.temperatures_had);
         self.biggest.copy_from(&source.biggest);
+        self.process.clone_from(&source.process);
     }
 }
 
@@ -133,6 +137,7 @@ impl Store {
             load_had: History::new(capacity),
             temperatures_had: History::new(capacity),
             biggest: Biggest::new(capacity),
+            process: ProcessGraphs::for_samples(capacity),
         }
     }
 
@@ -188,6 +193,7 @@ impl Store {
 
         self.record_gpus(frame);
         self.biggest.record(&frame.apps);
+        self.process.record(&frame.opened, at);
     }
 
     /// Adds each GPU's busy share to its ring, first making a ring for a
@@ -224,7 +230,7 @@ impl Store {
 }
 
 /// Pushes `values`, or a gap where there are none.
-fn push(samples: &mut Samples, values: Option<&[f64]>) {
+pub(crate) fn push(samples: &mut Samples, values: Option<&[f64]>) {
     match values.map(|values| samples.push(values)) {
         Some(Ok(())) => {}
         // Every caller passes as many values as the samples have series.

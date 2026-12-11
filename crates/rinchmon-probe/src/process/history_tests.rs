@@ -1,0 +1,283 @@
+//! Process histories: rings pooled and freed as processes come and go, and
+//! points that are exact averages over their spans.
+
+use std::time::{Duration, Instant};
+
+use super::*;
+use crate::process::{ProcessReader, Reads, clock_ticks_per_second};
+use crate::test_support::{FakeProcess, fake_process, scratch, write};
+
+const CGROUP: &str = "/user.slice/user-1000.slice/user@1000.service/app.slice/app-x.scope";
+
+fn process(pid: u32) -> FakeProcess<'static> {
+    FakeProcess {
+        pid,
+        cgroup: CGROUP,
+        ..FakeProcess::default()
+    }
+}
+
+/// Reads the processes under `dir` at `at`, their I/O and every
+/// process's proportional memory included, and updates `histories`.
+fn step(reader: &mut ProcessReader, histories: &mut ProcessHistories, at: Instant) {
+    let reads = Reads {
+        io: histories.ends_point_next(),
+        memory: Some(super::super::Part::ALL),
+        ..Reads::default()
+    };
+    let processes = reader.sample(at, &reads).expect("lists");
+    histories.update(processes, at);
+}
+
+fn io(dir: &tempfile::TempDir, pid: u32, read: u64, written: u64) {
+    write(
+        dir,
+        &format!("proc/{pid}/io"),
+        &format!("rchar: 0\nwchar: 0\nread_bytes: {read}\nwrite_bytes: {written}\n"),
+    );
+}
+
+fn smaps(dir: &tempfile::TempDir, pid: u32, pss_kib: u64, swap_kib: u64) {
+    write(
+        dir,
+        &format!("proc/{pid}/smaps_rollup"),
+        &format!(
+            "00400000-7ffc0000 ---p 00000000 00:00 0 [rollup]\nRss: {pss_kib} kB\n\
+             Pss: {pss_kib} kB\nSwap: {swap_kib} kB\nSwapPss: {swap_kib} kB\n"
+        ),
+    );
+}
+
+fn end(dir: &tempfile::TempDir, pid: u32) {
+    std::fs::remove_dir_all(dir.path().join(format!("proc/{pid}"))).expect("ended");
+}
+
+#[test]
+fn the_shape_covers_the_samples_in_at_most_the_points_given() {
+    let shape = |samples, most| {
+        let shape = HistoryShape::covering(samples, most);
+        (shape.samples_per_point, shape.points)
+    };
+    assert_eq!(shape(600, 200), (3, 200), "ten minutes at 1 s");
+    assert_eq!(shape(120, 200), (1, 120), "two minutes: a point a sample");
+    assert_eq!(shape(3_600, 200), (18, 200), "an hour");
+    assert_eq!(shape(601, 200), (4, 151), "never more points than given");
+    assert_eq!(shape(0, 0), (1, 1));
+    assert_eq!(HistoryShape::default(), HistoryShape::covering(600, 200));
+}
+
+#[test]
+fn a_point_is_the_average_over_its_span() {
+    let (dir, source) = scratch();
+    fake_process(&dir, &process(10));
+    io(&dir, 10, 0, 0);
+    smaps(&dir, 10, 2_048, 64);
+    let mut reader = ProcessReader::new(&source);
+    let mut histories = ProcessHistories::new(HistoryShape {
+        samples_per_point: 2,
+        points: 4,
+    });
+    let start = Instant::now();
+    step(&mut reader, &mut histories, start);
+    assert!(histories.of((10, 1_000)).is_some_and(Points::is_empty));
+    assert_eq!(histories.newest(), Some(start), "the first point starts");
+
+    // Two seconds later: 3 s of CPU in all (1.5 threads' worth), 4 MB
+    // read and 1 MB written (2 and 0.5 MB/s), 3 threads, PSS 4 MiB.
+    let ticks = clock_ticks_per_second();
+    fake_process(
+        &dir,
+        &FakeProcess {
+            cpu_ticks: ticks,
+            ..process(10)
+        },
+    );
+    step(&mut reader, &mut histories, start + Duration::from_secs(1));
+    fake_process(
+        &dir,
+        &FakeProcess {
+            cpu_ticks: 3 * ticks,
+            threads: 3,
+            ..process(10)
+        },
+    );
+    io(&dir, 10, 4_000_000, 1_000_000);
+    smaps(&dir, 10, 4_096, 128);
+    let end_at = start + Duration::from_secs(2);
+    step(&mut reader, &mut histories, end_at);
+    assert_eq!(histories.newest(), Some(end_at));
+    assert_eq!(
+        histories.io_unavailable((10, 1_000)),
+        None,
+        "its I/O is read"
+    );
+    let points: Vec<Point> = histories
+        .of((10, 1_000))
+        .expect("running")
+        .iter()
+        .copied()
+        .collect();
+    assert_eq!(
+        points,
+        [Point {
+            using: 1.5,
+            ram: 4_096.0 * 1_024.0,
+            swap: 128.0 * 1_024.0,
+            read: 2_000_000.0,
+            write: 500_000.0,
+            threads: 3,
+        }]
+    );
+}
+
+#[test]
+fn what_cannot_be_read_is_not_known() {
+    let (dir, source) = scratch();
+    // Another user's process: no `io` to read, no `smaps_rollup`.
+    fake_process(&dir, &process(10));
+    let mut reader = ProcessReader::new(&source);
+    let mut histories = ProcessHistories::new(HistoryShape {
+        samples_per_point: 1,
+        points: 4,
+    });
+    let start = Instant::now();
+    step(&mut reader, &mut histories, start);
+    step(&mut reader, &mut histories, start + Duration::from_secs(1));
+    let point = *histories
+        .of((10, 1_000))
+        .and_then(|points| points.iter().next_back())
+        .expect("a point");
+    assert!(point.using.abs() < f32::EPSILON, "{point:?}");
+    assert!(point.read.is_nan() && point.write.is_nan(), "{point:?}");
+    assert!(
+        point.ram.is_nan() && point.swap.is_nan(),
+        "the resident figure does not stand in: {point:?}"
+    );
+    assert_eq!(point.threads, 1);
+    assert_eq!(
+        histories.io_unavailable((10, 1_000)),
+        Some(Unavailable::Unreadable(std::io::ErrorKind::NotFound)),
+        "why its I/O is not known"
+    );
+}
+
+#[test]
+fn a_ring_keeps_its_newest_points() {
+    let (dir, source) = scratch();
+    fake_process(&dir, &process(10));
+    let mut reader = ProcessReader::new(&source);
+    let mut histories = ProcessHistories::new(HistoryShape {
+        samples_per_point: 1,
+        points: 3,
+    });
+    let start = Instant::now();
+    for second in 0..6_u32 {
+        fake_process(
+            &dir,
+            &FakeProcess {
+                threads: second + 1,
+                ..process(10)
+            },
+        );
+        step(
+            &mut reader,
+            &mut histories,
+            start + Duration::from_secs(second.into()),
+        );
+    }
+    let points = histories.of((10, 1_000)).expect("running");
+    assert_eq!((points.len(), points.capacity()), (3, 3));
+    let threads: Vec<u32> = points.iter().map(|point| point.threads).collect();
+    assert_eq!(threads, [4, 5, 6], "oldest first");
+}
+
+#[test]
+fn a_process_that_starts_as_another_ends_takes_its_ring() {
+    let (dir, source) = scratch();
+    for pid in [10, 20] {
+        fake_process(&dir, &process(pid));
+    }
+    let mut reader = ProcessReader::new(&source);
+    let mut histories = ProcessHistories::new(HistoryShape {
+        samples_per_point: 1,
+        points: 8,
+    });
+    let start = Instant::now();
+    step(&mut reader, &mut histories, start);
+    step(&mut reader, &mut histories, start + Duration::from_secs(1));
+    assert_eq!(histories.rings_held(), 2);
+
+    // 30 starts and 20 ends in the same update; 5, before both by pid,
+    // starts too. 5 is handed a ring after 20 has given its back.
+    end(&dir, 20);
+    for pid in [5, 30] {
+        fake_process(&dir, &process(pid));
+    }
+    step(&mut reader, &mut histories, start + Duration::from_secs(2));
+    assert_eq!(
+        histories.rings_held(),
+        3,
+        "as many rings as processes: one went back and was handed out again"
+    );
+    assert!(histories.of((20, 1_000)).is_none(), "ended");
+    for pid in [5, 30] {
+        let points = histories.of((pid, 1_000)).expect("running");
+        assert!(points.is_empty(), "a ring handed on is emptied");
+        assert_eq!(points.capacity(), 8);
+    }
+    assert_eq!(histories.of((10, 1_000)).map(Points::len), Some(2), "kept");
+}
+
+#[test]
+fn a_pid_taken_by_a_new_process_starts_a_new_history() {
+    let (dir, source) = scratch();
+    fake_process(&dir, &process(10));
+    let mut reader = ProcessReader::new(&source);
+    let mut histories = ProcessHistories::new(HistoryShape {
+        samples_per_point: 1,
+        points: 8,
+    });
+    let start = Instant::now();
+    step(&mut reader, &mut histories, start);
+    step(&mut reader, &mut histories, start + Duration::from_secs(1));
+    fake_process(
+        &dir,
+        &FakeProcess {
+            start_ticks: 5_000,
+            ..process(10)
+        },
+    );
+    step(&mut reader, &mut histories, start + Duration::from_secs(2));
+    assert!(histories.of((10, 1_000)).is_none(), "the old one ended");
+    assert!(
+        histories.of((10, 5_000)).is_some_and(Points::is_empty),
+        "the new one starts empty"
+    );
+    assert_eq!(histories.rings_held(), 1, "the old ring was handed on");
+}
+
+#[test]
+fn rings_past_the_spares_are_freed_when_processes_end() {
+    let (dir, source) = scratch();
+    let many = u32::try_from(SPARE_RINGS).expect("small") + 40;
+    for pid in 10..10 + many {
+        fake_process(&dir, &process(pid));
+    }
+    let mut reader = ProcessReader::new(&source);
+    let mut histories = ProcessHistories::new(HistoryShape::default());
+    let start = Instant::now();
+    step(&mut reader, &mut histories, start);
+    assert_eq!(
+        histories.rings_held(),
+        usize::try_from(many).expect("small")
+    );
+    for pid in 11..10 + many {
+        end(&dir, pid);
+    }
+    step(&mut reader, &mut histories, start + Duration::from_secs(1));
+    assert_eq!(
+        histories.rings_held(),
+        1 + SPARE_RINGS,
+        "the one running, and the spares"
+    );
+}

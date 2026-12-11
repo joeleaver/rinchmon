@@ -25,6 +25,7 @@ mod gpus;
 mod load;
 mod memory;
 mod mounts;
+mod process;
 mod temps;
 mod text;
 mod zoom;
@@ -42,6 +43,7 @@ use rinchmon_probe::sampler::{Collectors, Config, ProcessPlan, Sampler, SharedDe
 use crate::STYLESHEET;
 use crate::frame::Frame;
 use crate::mailbox::{Handoff, Reader};
+use crate::process_graphs;
 use crate::settings::{Interval, Keep, Scheme, Settings};
 use crate::store::Store;
 
@@ -209,8 +211,12 @@ pub fn Overview(
     let posting = Arc::clone(&handoff);
     // What the app trees ask the sampler to read beyond its plan.
     let demand = create_context(SharedDemand::default());
+    // The process whose history is open, which the trees' rows open.
+    let open = create_context(process::Open::new());
+    open.ask(demand.clone());
     let plan = ProcessPlan {
         history: ten_minutes,
+        process_history: process_graphs::shape(run.capacity),
         ..ProcessPlan::default()
     };
     let source = &run.source.0;
@@ -270,6 +276,9 @@ pub fn Overview(
             {cards::network(__scope, data)}
             {cards::disks(__scope, data)}
             {gpus::cards(__scope, data)}
+            if open.is_open() {
+                {process::dialog(__scope, data, open)}
+            }
         }
     }
 }

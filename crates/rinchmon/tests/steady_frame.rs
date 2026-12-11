@@ -171,7 +171,7 @@ impl Trees {
             let Some((_, row)) = table.find(line.id) else {
                 continue;
             };
-            self.pids.extend(row.pid);
+            self.pids.extend(row.pid());
             write!(
                 out,
                 "{}{}{}{:?}{:?}{:?}",
@@ -295,6 +295,9 @@ fn steady_on(machine: &str) {
         if trees.shown.expanded.is_empty() {
             let open = latest.apps.rows().iter().filter(|row| row.children > 0);
             trees.shown.expanded.extend(open.map(|row| row.id));
+            // A process's history is open too.
+            let process = latest.apps.rows().iter().find_map(|row| row.process);
+            demand.set(|demand| demand.history_of = process);
         }
         assert!(
             draw(&mut out, &store, &latest, &readouts).is_ok(),
@@ -325,11 +328,22 @@ fn steady_on(machine: &str) {
         "{machine}: a steady sample allocated in the window's data"
     );
     assert!(out.0 > 0, "{machine}: something was drawn");
+    shown(machine, &store, &latest, &trees);
+}
+
+/// Checks that the steady samples of `machine` showed what the window shows:
+/// its processes, the trees' lines, the biggest apps and the open process's
+/// history.
+fn shown(machine: &str, store: &Store, latest: &Frame, trees: &Trees) {
     assert!(
-        latest.apps.rows().iter().any(|row| row.pid.is_some()),
+        latest.apps.rows().iter().any(|row| row.pid().is_some()),
         "{machine}: the fixture's processes are in the table"
     );
     assert!(!trees.lines.is_empty(), "{machine}: the trees have lines");
+    assert!(
+        store.process.process.is_some() && !store.process.threads.series()[0].is_empty(),
+        "{machine}: the open process's history is graphed"
+    );
     let named = |top: Option<[rinchmon::biggest::Entry; 3]>| {
         top.is_some_and(|top| {
             top.iter()

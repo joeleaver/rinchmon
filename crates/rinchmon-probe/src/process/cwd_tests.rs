@@ -12,6 +12,7 @@ const REFRESH: Reads<'static> = Reads {
     memory: None,
     memory_of: &[],
     refresh: true,
+    io: false,
 };
 
 /// A scratch system with a repository at `/repo`.
