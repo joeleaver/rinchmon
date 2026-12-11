@@ -83,7 +83,7 @@ jobs:
       - uses: ./.github/actions/rust-toolchain
       - uses: ./.github/actions/system-packages
       - uses: ./.github/actions/build-cache
-      - run: cargo test --release --locked -p rinchmon --test soak -- --ignored --nocapture
+      - run: cargo test --release --locked -p rinchmon --test soak --test tree_soak -- --ignored --nocapture
 
   docs:
     name: Docs

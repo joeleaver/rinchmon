@@ -75,6 +75,10 @@ pub struct Process {
     read: bool,
     /// Whether the last sample was the first to read it.
     new: bool,
+    /// When a sample first found it, if it started while the reader was
+    /// sampling; `None` for one already running at the reader's first
+    /// sample.
+    appeared: Option<Instant>,
     comm: String,
     stat: ProcStat,
     /// Its resident memory in bytes, from `stat` on every sample.
@@ -108,6 +112,7 @@ impl Process {
             pid,
             read: false,
             new: false,
+            appeared: None,
             comm: String::new(),
             stat: ProcStat::default(),
             resident: 0,
@@ -134,6 +139,7 @@ impl Process {
         self.pid = pid;
         self.read = false;
         self.new = false;
+        self.appeared = None;
         self.comm.clear();
         self.stat = ProcStat::default();
         self.resident = 0;
@@ -151,6 +157,15 @@ impl Process {
         self.load = ProcessLoad::default();
         self.counters = load::Counters::default();
         self.minutes.clear();
+    }
+
+    /// When a sample first found it, for a process that started while the
+    /// reader was sampling: it started at most a sampling interval before.
+    /// `None` for one already running when the reader first sampled, whose
+    /// age the reader does not know.
+    #[must_use]
+    pub fn appeared(&self) -> Option<Instant> {
+        self.appeared
     }
 
     /// Whether the last sample was the first to read it: it started since

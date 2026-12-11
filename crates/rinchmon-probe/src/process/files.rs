@@ -36,6 +36,9 @@ pub(super) struct Files {
     pub(super) page_size: u64,
     /// Whether the kernel's delay accounting is on, read with the waits.
     pub(super) delay_accounting: bool,
+    /// Whether a sample has listed the processes before: a process found
+    /// after that started while the reader was sampling.
+    pub(super) sampled: bool,
 }
 
 /// The process ended before its `stat` could be read.
@@ -66,6 +69,9 @@ impl Files {
         let is_new = !process.read;
         process.new = is_new;
         process.read = true;
+        if is_new {
+            process.appeared = self.sampled.then_some(at);
+        }
         let renamed = process.comm != comm;
         if renamed {
             process.comm.clear();

@@ -20,6 +20,8 @@ fn plan(per_sample: usize) -> MemoryPlan {
         moved_bytes: 1 << 20,
         moved_percent: 10,
         max_age: Duration::from_secs(60),
+        wait: Duration::from_secs(10),
+        reread_percent: 50,
     }
 }
 
@@ -151,8 +153,10 @@ fn a_big_read_is_paid_for_after_it_and_a_newcomer_cannot_delay_it() {
     // 8 MiB and 1 MiB, unread; a sample's worth is 2 MiB.
     readable(&dir, 10, 8_192);
     readable(&dir, 11, 1_024);
+    // Read as soon as found: this is about the cost, not the wait.
     let plan = MemoryPlan {
         bytes_per_sample: 2 << 20,
+        wait: Duration::ZERO,
         ..plan(10)
     };
     let mut reader = ProcessReader::new(&source);
@@ -185,4 +189,92 @@ fn a_big_read_is_paid_for_after_it_and_a_newcomer_cannot_delay_it() {
     let mut plenty = i64::MAX - 1;
     assert_eq!(sample(&mut plenty), Vec::<u32>::new());
     assert_eq!(plenty, 2 << 20);
+}
+
+#[test]
+fn a_process_is_first_read_once_it_has_run_for_the_wait() {
+    let (dir, source) = scratch();
+    readable(&dir, 10, 1_024);
+    let mut reader = ProcessReader::new(&source);
+    let start = Instant::now();
+    // Running at the first sample: read at once, its age unknown.
+    let processes = reader.sample(start, &Reads::default()).expect("lists");
+    assert_eq!(stale(processes, start, &plan(4)), [10]);
+    // One that starts while sampling waits ten seconds from when a sample
+    // first found it, however big it is.
+    readable(&dir, 11, 1 << 20);
+    let found = start + Duration::from_secs(1);
+    for second in 0..10 {
+        let at = found + Duration::from_secs(second);
+        let processes = reader.sample(at, &Reads::default()).expect("lists");
+        assert_eq!(
+            stale(processes, at, &plan(4)),
+            [10],
+            "{second} s after it was found"
+        );
+    }
+    let at = found + Duration::from_secs(10);
+    let processes = reader.sample(at, &Reads::default()).expect("lists");
+    assert_eq!(stale(processes, at, &plan(4)), [11, 10]);
+}
+
+#[test]
+fn new_processes_cannot_starve_reading_again() {
+    let (dir, source) = scratch();
+    // Three read processes, all out of date by the time the new ones come.
+    for pid in [10, 11, 12] {
+        readable(&dir, pid, 1_024);
+    }
+    let mut reader = ProcessReader::new(&source);
+    let start = Instant::now();
+    let reads = Reads {
+        memory_of: &[10, 11, 12],
+        ..Reads::default()
+    };
+    reader.sample(start, &reads).expect("lists");
+    // A backlog of big new processes, each a sample's whole budget, waited
+    // for and unread.
+    for pid in 100..140 {
+        readable(&dir, pid, 1 << 20);
+    }
+    let plan = MemoryPlan {
+        bytes_per_sample: 1 << 30,
+        ..plan(4)
+    };
+    let found = start + Duration::from_secs(1);
+    reader.sample(found, &Reads::default()).expect("lists");
+    let at = found + Duration::from_secs(60);
+    let processes = reader.sample(at, &Reads::default()).expect("lists");
+    let (mut credit, mut scratch, mut chosen) = (0, Vec::new(), Vec::new());
+    stale_memory(processes, at, &plan, &mut credit, &mut scratch, &mut chosen);
+    // Half the four reads go to the old ones, and before the new: a new
+    // one's cost cannot use up what theirs needs. The first new one spends
+    // the sample's budget, so the fourth waits.
+    assert_eq!(chosen.len(), 3, "{chosen:?}");
+    assert!(
+        chosen[..2].iter().all(|pid| [10, 11, 12].contains(pid)),
+        "{chosen:?}"
+    );
+    assert!(chosen[2] >= 100, "{chosen:?}");
+    // Over the next sample, with the credit spent, the old ones still come
+    // first.
+    stale_memory(processes, at, &plan, &mut credit, &mut scratch, &mut chosen);
+    assert!(
+        chosen.first().is_none_or(|pid| [10, 11, 12].contains(pid)),
+        "{chosen:?}"
+    );
+    // With no new processes waiting, reading again takes every read.
+    let waiting = MemoryPlan {
+        wait: Duration::from_secs(3_600),
+        ..plan
+    };
+    stale_memory(
+        processes,
+        at,
+        &waiting,
+        &mut (1 << 40),
+        &mut scratch,
+        &mut chosen,
+    );
+    assert_eq!(chosen.len(), 3, "{chosen:?}");
 }

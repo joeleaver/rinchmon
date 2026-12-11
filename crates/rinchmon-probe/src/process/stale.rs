@@ -8,6 +8,15 @@
 //! it has not been read yet, when its resident memory (from `stat`, read
 //! every sample) has moved since, or when the last read is old; a few
 //! processes a sample, the most out of date first.
+//!
+//! Two rules keep the figures shown fresh when processes come and go
+//! quickly. A process is first read once it has run for
+//! [`MemoryPlan::wait`]: most short-lived ones (a compiler, a shell's
+//! pipeline) end before then, and reading them would cost the reads of
+//! those that stay. And a share of each sample's reads,
+//! [`MemoryPlan::reread_percent`], goes to processes read before whose
+//! figure has moved or aged, so that a stream of new processes cannot keep
+//! the figures already shown from being read again.
 
 use std::time::{Duration, Instant};
 
@@ -34,18 +43,31 @@ pub struct MemoryPlan {
     /// failed (another user's process, which needs privilege), so that it
     /// is not tried on every sample.
     pub max_age: Duration,
+    /// A process that started while sampling is first read once it has
+    /// been seen this long. One already running at the first sample is
+    /// read at once.
+    pub wait: Duration,
+    /// The share of [`per_sample`](Self::per_sample), in hundredths and
+    /// rounded up, kept for processes read before whose figure has moved
+    /// or aged, whenever there are any. What they leave goes to processes
+    /// not yet read, and what those leave to them.
+    pub reread_percent: usize,
 }
 
 impl Default for MemoryPlan {
-    /// Up to eight a sample, about 128 MiB of them; out of date after
-    /// moving 4 MiB or 5 %, or after five minutes.
+    /// Up to eight a sample, about 512 MiB of them, half kept for
+    /// reading again; out of date after moving 4 MiB or 5 %, or after five
+    /// minutes; a new process read after ten seconds (one slow cycle of
+    /// the sampler's).
     fn default() -> Self {
         Self {
             per_sample: 8,
-            bytes_per_sample: 128 << 20,
+            bytes_per_sample: 512 << 20,
             moved_bytes: 4 << 20,
             moved_percent: 5,
             max_age: Duration::from_secs(300),
+            wait: Duration::from_secs(10),
+            reread_percent: 50,
         }
     }
 }
@@ -67,8 +89,10 @@ enum Kind {
 }
 
 /// Puts in `out` the pids of up to `plan.per_sample` processes of
-/// `processes` whose proportional memory is out of date at `at`, the most
-/// out of date first, while `credit` lasts. `credit` gains
+/// `processes` whose proportional memory is out of date at `at`, while
+/// `credit` lasts: those read before first, up to their share
+/// ([`MemoryPlan::reread_percent`]) or more when too few are unread, then
+/// those not read yet, each the most out of date first. `credit` gains
 /// `plan.bytes_per_sample` on each call, up to that much, and each read
 /// takes its process's resident memory from it, going below zero for a
 /// read bigger than what is left: a debt the next calls pay before they
@@ -89,12 +113,19 @@ pub fn stale_memory(
         staleness_of(process, at, plan)
             .map(|staleness| (staleness, process.pid(), process.resident()))
     }));
-    let most_first = |&(staleness, ..): &(Staleness, u32, u64)| std::cmp::Reverse(staleness);
-    if scratch.len() > plan.per_sample {
-        scratch.select_nth_unstable_by_key(plan.per_sample, most_first);
-        scratch.truncate(plan.per_sample);
-    }
-    scratch.sort_unstable_by_key(most_first);
+    // Those read before, then the unread, each the most out of date first.
+    let order = |&(Staleness(kind), ..): &(Staleness, u32, u64)| {
+        (matches!(kind, Kind::Unread(_)), std::cmp::Reverse(kind))
+    };
+    scratch.sort_unstable_by_key(order);
+    let rereads =
+        scratch.partition_point(|&(Staleness(kind), ..)| !matches!(kind, Kind::Unread(_)));
+    let unread = scratch.len() - rereads;
+    let kept = (plan.per_sample * plan.reread_percent).div_ceil(100);
+    let reread = rereads.min(kept.max(plan.per_sample.saturating_sub(unread)));
+    let first_read = unread.min(plan.per_sample - reread);
+    scratch.drain(reread..rereads);
+    scratch.truncate(reread + first_read);
     let per_sample = i64::try_from(plan.bytes_per_sample).unwrap_or(i64::MAX);
     *credit = credit.saturating_add(per_sample).min(per_sample);
     out.clear();
@@ -118,7 +149,10 @@ fn staleness_of(process: &Process, at: Instant, plan: &MemoryPlan) -> Option<Sta
     }
     let resident = process.resident();
     let Some((read_at, detail)) = process.memory() else {
-        return Some(Staleness(Kind::Unread(resident)));
+        let waited = process
+            .appeared()
+            .is_none_or(|appeared| at.saturating_duration_since(appeared) >= plan.wait);
+        return waited.then_some(Staleness(Kind::Unread(resident)));
     };
     if let Ok(detail) = detail {
         let moved = resident.abs_diff(detail.rss);

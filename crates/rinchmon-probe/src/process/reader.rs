@@ -131,6 +131,7 @@ impl ProcessReader {
                 ticks_per_second: rustix::param::clock_ticks_per_second(),
                 page_size: rustix::param::page_size() as u64,
                 delay_accounting: false,
+                sampled: false,
             },
             proc_dir,
             pids: Vec::new(),
@@ -191,6 +192,7 @@ impl ProcessReader {
         for gone in old {
             retire(gone, &mut self.ended, &mut self.spare);
         }
+        self.files.sampled = true;
         std::mem::swap(&mut self.processes, &mut self.next);
         // The two lists take turns; the one the next sample fills is grown
         // now, so that sample need not grow it while the count is steady.

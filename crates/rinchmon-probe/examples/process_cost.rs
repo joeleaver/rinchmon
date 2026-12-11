@@ -194,7 +194,7 @@ fn plan(source: &Source, seconds: u32, on_screen: &[u32], memory: MemoryPlan) {
 }
 
 /// How old the proportional memory of `processes` is at `at`: the median,
-/// the 90th percentile and the oldest, over the processes it could be read
+/// the 95th percentile and the oldest, over the processes it could be read
 /// for; how many show their resident memory because it has not been read
 /// yet, or cannot be; and how many are kernel threads, which have none.
 fn staleness(processes: &[Process], at: Instant) {
@@ -215,10 +215,10 @@ fn staleness(processes: &[Process], at: Instant) {
     let at_share =
         |share: usize| ages.get((ages.len() * share / 100).min(ages.len().saturating_sub(1)));
     println!(
-        "  proportional memory of {} processes: median {:.0?} old, 90 % within {:.0?}, oldest {:.0?}; {unread} not read yet, {unreadable} that cannot be (another user's), {kernel} kernel threads without any",
+        "  proportional memory of {} processes: median {:.0?} old, 95 % within {:.0?}, oldest {:.0?}; {unread} not read yet, {unreadable} that cannot be (another user's), {kernel} kernel threads without any",
         ages.len(),
         at_share(50).copied().unwrap_or_default(),
-        at_share(90).copied().unwrap_or_default(),
+        at_share(95).copied().unwrap_or_default(),
         ages.last().copied().unwrap_or_default(),
     );
 }
