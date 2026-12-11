@@ -4,7 +4,7 @@
 use rinch::prelude::*;
 use rinchmon_probe::apps::Totals;
 
-use super::menu::{self, Action};
+use super::menu;
 use super::text::{Apps, Count, Depth, Figure, Label, MemoryAge, More, tone, young};
 use super::{Tree, TreeKind};
 use crate::apptable::{AppTable, Card, Change, Row, RowId};
@@ -110,8 +110,7 @@ pub(super) fn line(tree: Tree, line: Line, scope: &mut RenderScope) -> NodeHandl
     rsx! {
         div {
             class: "rinchmon-apptree-row",
-            tabindex: "0",
-            onkeydown: move |key: &KeyEventData| menu::on_key(tree, id, key),
+            oncontextmenu: move || menu::open(tree, id, false),
             "data-depth": {move || Depth(current.get().depth)},
             "data-ended": {move || if get().is_some_and(|row| row.ended) { "true" } else { "false" }},
             "data-active": {move || if carded.get() { "true" } else { "false" }},
@@ -170,20 +169,7 @@ pub(super) fn line(tree: Tree, line: Line, scope: &mut RenderScope) -> NodeHandl
 /// is open.
 fn actions(tree: Tree, id: RowId, scope: &mut RenderScope) -> NodeHandle {
     let __scope = scope;
-    let latest = tree.data.latest;
-    let has = Memo::new(move || {
-        latest.with(|frame| {
-            frame
-                .apps
-                .find(id)
-                .is_some_and(|(_, row)| Action::ALL.iter().any(|action| action.applies(row)))
-        })
-    });
-    let toggle = move || {
-        let open = tree.menu.get() == Some(id);
-        tree.card.set(None);
-        tree.menu.set((!open).then_some(id));
-    };
+    let has = Memo::new(move || menu::has(tree, id));
     rsx! {
         button {
             class: "rinchmon-apptree-actions",
@@ -192,7 +178,7 @@ fn actions(tree: Tree, id: RowId, scope: &mut RenderScope) -> NodeHandle {
             "aria-haspopup": "menu",
             "data-has": {move || if has.get() { "true" } else { "false" }},
             "data-open": {move || if tree.menu.get() == Some(id) { "true" } else { "false" }},
-            onclick: toggle,
+            onclick: move || menu::open(tree, id, true),
             "⋯"
         }
     }

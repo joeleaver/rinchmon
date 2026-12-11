@@ -1,6 +1,6 @@
 //! A row's ⋯ menu: what can be done with the row. The actions are one
-//! list, [`Action::ALL`]; the menu lists those that apply to its row, and
-//! Enter on a focused row does the first of them.
+//! list, [`Action::ALL`]; the menu lists those that apply to its row. It
+//! opens from the row's ⋯ button or a right-click on the row.
 
 use rinch::prelude::*;
 
@@ -56,32 +56,32 @@ impl Action {
         }
     }
 
-    /// The first action that applies to `row`: what Enter does.
-    pub(super) fn first_for(row: &Row) -> Option<Self> {
-        Self::ALL.into_iter().find(|action| action.applies(row))
+    /// Whether any action applies to `row`, so it has a menu.
+    pub(super) fn any_for(row: &Row) -> bool {
+        Self::ALL.iter().any(|action| action.applies(row))
     }
 }
 
-/// Does the first action that applies to row `id` on Enter, the row
-/// being focused; whether it took the key.
-pub(super) fn on_key(tree: Tree, id: RowId, key: &KeyEventData) -> bool {
-    if key.key != "Enter" || !key.is_down() {
-        return false;
-    }
-    run_first(tree, id);
-    true
-}
-
-/// Does the first action that applies to row `id`, if one does.
-fn run_first(tree: Tree, id: RowId) {
-    let first = tree.data.latest.with(|frame| {
+/// Whether row `id` of the latest frame has a menu.
+pub(super) fn has(tree: Tree, id: RowId) -> bool {
+    tree.data.latest.with(|frame| {
         frame
             .apps
             .find(id)
-            .and_then(|(_, row)| Action::first_for(row))
-    });
-    if let Some(action) = first {
-        action.run(tree, id);
+            .is_some_and(|(_, row)| Action::any_for(row))
+    })
+}
+
+/// Opens row `id`'s menu, as a right-click on the row does, if it has one;
+/// with `toggle`, as its ⋯ button does, closes it if it is open.
+pub(super) fn open(tree: Tree, id: RowId, toggle: bool) {
+    if toggle && tree.menu.get() == Some(id) {
+        tree.menu.set(None);
+        return;
+    }
+    if has(tree, id) {
+        tree.card.set(None);
+        tree.menu.set(Some(id));
     }
 }
 

@@ -6,6 +6,7 @@ mod fixture;
 mod support;
 
 use std::io;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use fixture::{DESKTOP, copy_tree};
@@ -170,15 +171,34 @@ fn a_process_history_opens_from_its_row_menu_and_stays_once_it_ends() {
 }
 
 #[test]
-fn enter_opens_a_focused_process_history_and_esc_closes_it() {
+fn right_click_opens_a_process_menu_and_esc_closes_its_history() {
     // Another user's process: its `io` cannot be read.
-    let (_machine, mut app) =
-        claude_opened(|machine| std::fs::remove_file(machine.join("proc").join(PID).join("io")))
-            .expect("the desktop copied");
+    let (_machine, mut app) = claude_opened(|machine| {
+        let io = machine.join("proc").join(PID).join("io");
+        std::fs::set_permissions(io, std::fs::Permissions::from_mode(0o000))
+    })
+    .expect("the desktop copied");
+    // An app's row has nothing to do with it, so no menu.
+    let Some(claude) = row(&app, "Claude") else {
+        panic!("no Claude row in {:?}", texts(&app, LOAD_LABELS));
+    };
+    let rows = app.query_all("[data-area=load] .rinchmon-apptree-row");
+    let (x, y) = app.center(&rows[claude]);
+    app.right_click(x, y);
+    app.settle();
+    assert!(
+        app.query_all(".rinchmon-row-menu").is_empty(),
+        "an app's row has a menu"
+    );
+
     point_at_process(&mut app);
     let its_row = app.query_all(ITS_ROW);
-    app.focus(&its_row[0]);
-    app.press_key("Enter");
+    let (x, y) = app.center(&its_row[0]);
+    app.right_click(x, y);
+    wait_for(&mut app, "its menu", |app| {
+        texts(app, ".rinchmon-row-menu-item") == ["History"]
+    });
+    app.click_on(".rinchmon-row-menu-item[data-action=history]");
     wait_for_graphs(&mut app);
 
     // Its disk I/O is unavailable, and says why: never zeros.
@@ -187,6 +207,7 @@ fn enter_opens_a_focused_process_history_and_esc_closes_it() {
     });
     let why = texts(&app, ".rinchmon-process-unavailable");
     assert!(why[0].starts_with("Not available: "), "{why:?}");
+    assert!(why[0].contains("permission"), "{why:?}");
     let note = attributes(&app, ".rinchmon-process-graph-title[title]", "title");
     assert!(
         note.iter()

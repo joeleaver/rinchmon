@@ -326,7 +326,6 @@
   background:var(--rinchmon-color-surface);border:1px solid var(--rinchmon-color-hover-border);border-radius:var(--rinch-radius-sm);
   box-shadow:var(--rinchmon-shadow-dialog)}
 .rinchmon-row-menu-item{font:inherit;text-align:left;color:var(--rinch-color-text);background:none;border:0;border-radius:var(--rinch-radius-sm);padding:4px 8px}
-.rinchmon-apptree-row:focus{outline:1px solid var(--rinchmon-color-accent);outline-offset:-1px}
 /* a process's history: its four graphs, one above another */
 .rinchmon-dialog.rinchmon-process{top:48px;width:720px;margin-left:-360px}
 .rinchmon-process-head{display:flex;align-items:baseline;gap:10px}
