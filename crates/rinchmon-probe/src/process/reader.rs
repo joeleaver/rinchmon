@@ -217,12 +217,15 @@ impl ProcessReader {
                     self.next.push(process);
                     self.next_files.push(file);
                 }
-                Err(Gone) => retire(
-                    (process, file),
-                    &mut self.files.kept,
-                    &mut self.ended,
-                    &mut self.spare,
-                ),
+                Err(Gone(replaced)) => {
+                    self.ended.extend(replaced);
+                    retire(
+                        (process, file),
+                        &mut self.files.kept,
+                        &mut self.ended,
+                        &mut self.spare,
+                    );
+                }
             }
         }
         for gone in old {

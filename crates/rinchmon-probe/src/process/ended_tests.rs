@@ -34,6 +34,48 @@ fn a_new_process_that_ends_after_its_stat_is_read_is_left_out() {
         "the process that ended is shown, in no cgroup"
     );
     assert!(processes[0].cgroup().is_ok_and(|cgroup| cgroup.is_some()));
+    assert_eq!(
+        reader.ended(),
+        [],
+        "a process never shown is listed as ended"
+    );
+}
+
+#[test]
+fn a_reused_pid_whose_new_process_ends_after_its_stat_lists_the_one_replaced() {
+    let (dir, source) = scratch();
+    let first = FakeProcess {
+        pid: 20,
+        ppid: 1,
+        cgroup: CGROUP,
+        ..FakeProcess::default()
+    };
+    fake_process(&dir, &first);
+    let mut reader = ProcessReader::new(&source);
+    reader
+        .sample(Instant::now(), &Reads::default())
+        .expect("lists");
+    fake_process(
+        &dir,
+        &FakeProcess {
+            start_ticks: first.start_ticks + 500,
+            ..first
+        },
+    );
+    reader.files.end_after_stat = Some(20);
+    assert_eq!(
+        pids(
+            reader
+                .sample(Instant::now(), &Reads::default())
+                .expect("lists")
+        ),
+        []
+    );
+    assert_eq!(
+        reader.ended(),
+        [(20, first.start_ticks)],
+        "the process shown before is listed, and only it"
+    );
 }
 
 #[test]

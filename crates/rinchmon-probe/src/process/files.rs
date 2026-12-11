@@ -49,8 +49,11 @@ pub(super) struct Files {
     pub(super) end_after_stat: Option<u32>,
 }
 
-/// The process ended before its `stat` could be read.
-pub(super) struct Gone;
+/// The process ended before it could be read: before its `stat` was read,
+/// or after it and before its other files were. It holds the process its
+/// pid stood for before, when the `stat` that was read showed that one had
+/// been replaced.
+pub(super) struct Gone(pub(super) Option<Ended>);
 
 impl Files {
     /// Reads `process`'s files. A process seen before whose `stat` now
@@ -68,10 +71,10 @@ impl Files {
         self.set_path(pid, "stat");
         self.kept
             .read(stat_file, Path::new(&self.path), &mut self.buf)
-            .map_err(|_| Gone)?;
+            .map_err(|_| Gone(None))?;
         // A malformed `stat` is not what the kernel writes; the process is
         // left out rather than shown with nothing known of it.
-        let (stat, comm) = parse_stat(&self.buf).map_err(|_| Gone)?;
+        let (stat, comm) = parse_stat(&self.buf).map_err(|_| Gone(None))?;
         #[cfg(test)]
         if self.end_after_stat == Some(pid) {
             std::fs::remove_dir_all(format!("{}/{pid}", self.proc_root))
@@ -141,7 +144,12 @@ impl Files {
                 if (process.status.is_err() || process.cgroup_read.is_err())
                     && !self.still_running(process, stat_file)
                 {
-                    return Err(Gone);
+                    // One found this sample was never shown: it is not
+                    // listed as ended. The one it replaced is.
+                    if is_new {
+                        process.read = false;
+                    }
+                    return Err(Gone(replaced));
                 }
             }
             if exec {
