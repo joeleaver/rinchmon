@@ -55,7 +55,8 @@ pub struct MemoryPlan {
     /// A process on screen is read again this soon, or when it has moved
     /// (as [`moved_bytes`](Self::moved_bytes) and
     /// [`moved_percent`](Self::moved_percent) say), whichever comes first,
-    /// and before any other is read again.
+    /// and before any other is read again. One whose last read failed
+    /// waits [`max_age`](Self::max_age), as it does off screen.
     pub shown_max_age: Duration,
     /// The share of [`per_sample`](Self::per_sample), in hundredths and
     /// rounded up, kept for processes read before whose figure has moved
