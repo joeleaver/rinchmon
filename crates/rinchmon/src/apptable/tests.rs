@@ -146,9 +146,15 @@ fn an_ended_process_stays_greyed_for_a_while() {
         .and_then(|parent| table.row(parent))
         .expect("still under its parent");
     assert_eq!(parent.pid(), Some(950));
+    assert_eq!(command_of(&table, 951), "Isolated Web Co --flag");
 
     fill(&mut table, &mut collectors, later + ENDED_FOR / 2);
     assert_eq!(table.rows().len(), rows, "still kept");
+    assert_eq!(
+        command_of(&table, 951),
+        "Isolated Web Co --flag",
+        "its card's text kept with it"
+    );
     fill(&mut table, &mut collectors, later + ENDED_FOR);
     assert_eq!(table.rows().len(), rows - 1, "gone");
 }
@@ -163,6 +169,20 @@ fn a_copy_is_the_same_table() {
     copy.clone_from(&table);
     assert_eq!(copy, table);
     assert_eq!(copy.apps().count(), table.apps().count());
+    for pid in [900, 951] {
+        assert_eq!(command_of(&copy, pid), command_of(&table, pid));
+    }
+    assert_eq!(command_of(&copy, 900), "firefox --flag");
+}
+
+/// The command line the card of process `pid`'s row shows.
+fn command_of(table: &AppTable, pid: u32) -> &str {
+    let row = table
+        .rows()
+        .iter()
+        .find(|row| row.pid() == Some(pid))
+        .expect("a row for the process");
+    table.text(row.card.command)
 }
 
 #[test]

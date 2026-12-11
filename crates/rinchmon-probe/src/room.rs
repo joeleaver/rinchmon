@@ -7,19 +7,23 @@
 //! an eighth more, so a busy machine's count can wander up a little
 //! without the list growing on every sample, and never by much more.
 
+/// The least a list is grown to, so a short one is not grown a push at a
+/// time.
+const LEAST: usize = 8;
+
 /// Makes room in `list` for at least `wanted` items: when it has less, it
-/// is grown to `wanted` and an eighth more. A list with room enough is
-/// left as it is, and allocates nothing.
+/// is grown to `wanted` and an eighth more (at least [`LEAST`]). A list
+/// with room enough is left as it is, and allocates nothing.
 pub fn make_room<T>(list: &mut Vec<T>, wanted: usize) {
     if list.capacity() < wanted {
-        let target = wanted.saturating_add(wanted / 8);
+        let target = wanted.saturating_add(wanted / 8).max(LEAST);
         list.reserve_exact(target - list.len());
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::make_room;
+    use super::{LEAST, make_room};
 
     #[test]
     fn a_list_grows_to_what_is_wanted_and_an_eighth() {
@@ -48,7 +52,7 @@ mod tests {
             let wanted = list.len() + 1;
             make_room(&mut list, wanted);
             list.push(item);
-            assert!(list.capacity() <= list.len() + list.len() / 8 + 1);
+            assert!(list.capacity() <= (list.len() + list.len() / 8 + 1).max(LEAST));
         }
     }
 }

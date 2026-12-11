@@ -16,7 +16,7 @@ use super::parse::{
 };
 use super::project::{RepoRoot, find_repo, project_of};
 use super::reader::{Ended, Reads};
-use super::{CMDLINE_KEPT, Process};
+use super::{CMDLINE_KEPT, Cut, Process};
 use crate::error::Unavailable;
 use crate::source::Source;
 
@@ -240,12 +240,16 @@ impl Files {
             .and_then(|file| file.take(LIMIT).read_to_end(&mut self.bytes));
         process.cmdline_read = read.map(drop).map_err(|error| Unavailable::from(&error));
         process.cmdline.clear();
-        process.cmdline_cut = false;
+        process.cmdline_cut = Cut::Whole;
         if process.cmdline_read.is_ok() {
             let args = self.bytes.strip_suffix(b"\0").unwrap_or(&self.bytes);
             let text = String::from_utf8_lossy(args);
             let end = text.floor_char_boundary(CMDLINE_KEPT);
-            process.cmdline_cut = end < text.len();
+            process.cmdline_cut = match text.get(end..) {
+                Some("") | None => Cut::Whole,
+                Some(rest) if rest.starts_with(['\0', ' ']) => Cut::BeforeSeparator,
+                Some(_) => Cut::InWord,
+            };
             fit(&mut process.cmdline, end);
             process.cmdline.push_str(&text[..end]);
         }

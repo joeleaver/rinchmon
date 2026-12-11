@@ -168,3 +168,22 @@ fn a_buffer_is_fitted_to_what_it_takes() {
     fit(&mut small, 1);
     assert_eq!(small.capacity(), 40, "too small to be worth shrinking");
 }
+
+#[test]
+fn a_cut_just_before_a_separator_keeps_the_last_argument() {
+    let (dir, source) = scratch();
+    fake_process(
+        &dir,
+        &FakeProcess {
+            pid: 10,
+            ..FakeProcess::default()
+        },
+    );
+    // "java\0" and an argument that ends exactly where the cut falls.
+    let last = "x".repeat(CMDLINE_KEPT - "java\0".len());
+    write(&dir, "proc/10/cmdline", &format!("java\0{last}\0Main\0"));
+    let mut reader = ProcessReader::new(&source);
+    let process = find(sample(&mut reader), 10);
+    assert!(process.cmdline_cut());
+    assert_eq!(process.args().collect::<Vec<_>>(), ["java", last.as_str()]);
+}

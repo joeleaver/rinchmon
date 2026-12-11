@@ -71,6 +71,17 @@ pub use stale::{MemoryCredit, MemoryPlan, Staleness, stale_memory};
 /// program's often runs past this; what is past it is never shown.
 pub const CMDLINE_KEPT: usize = 4096;
 
+/// Whether a command line was cut at [`CMDLINE_KEPT`], and where.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cut {
+    /// Kept whole.
+    Whole,
+    /// Cut just before a NUL or a space: what is kept is whole words.
+    BeforeSeparator,
+    /// Cut inside a word: the last word kept is a part of one.
+    InWord,
+}
+
 /// The kernel's clock ticks a second, which `stat`'s times count in
 /// ([`ProcStat::start_ticks`] and the CPU times).
 #[must_use]
@@ -112,8 +123,9 @@ pub struct Process {
     status: Result<Status, Unavailable>,
     /// Its command line's first [`CMDLINE_KEPT`] bytes.
     cmdline: String,
-    /// Whether the command line was longer than what is kept.
-    cmdline_cut: bool,
+    /// Whether the command line was longer than what is kept, and where
+    /// the cut fell.
+    cmdline_cut: Cut,
     cmdline_read: Result<(), Unavailable>,
     cwd: String,
     /// The link's target as the kernel wrote it, which need not be UTF-8,
@@ -154,7 +166,7 @@ impl Process {
             resident_when_read: 0,
             status: Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound)),
             cmdline: String::new(),
-            cmdline_cut: false,
+            cmdline_cut: Cut::Whole,
             cmdline_read: UNREAD,
             cwd: String::new(),
             cwd_raw: Vec::new(),
@@ -187,7 +199,7 @@ impl Process {
         self.resident_when_read = 0;
         self.status = Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound));
         self.cmdline.clear();
-        self.cmdline_cut = false;
+        self.cmdline_cut = Cut::Whole;
         self.cmdline_read = UNREAD;
         self.cwd.clear();
         self.cwd_raw.clear();
@@ -280,7 +292,7 @@ impl Process {
     /// bytes [`cmdline`](Self::cmdline) keeps of it.
     #[must_use]
     pub fn cmdline_cut(&self) -> bool {
-        self.cmdline_cut
+        self.cmdline_cut != Cut::Whole
     }
 
     /// Its arguments: the [`cmdline`](Self::cmdline) split at each NUL.
@@ -288,10 +300,11 @@ impl Process {
     /// command line that was cut, the word the cut fell in (after the last
     /// NUL or space kept) is left out, so no argument ends in a part of a
     /// word: a rewritten title (`setproctitle`), one argument of words
-    /// separated by spaces, keeps its whole words.
+    /// separated by spaces, keeps its whole words. A cut that fell just
+    /// before a NUL or a space left whole words, and leaves none out.
     pub fn args(&self) -> impl Iterator<Item = &str> {
         let mut text = self.cmdline().unwrap_or("");
-        if self.cmdline_cut {
+        if self.cmdline_cut == Cut::InWord {
             let end = text.rfind(['\0', ' ']).unwrap_or(0);
             text = text[..end].trim_end_matches(['\0', ' ']);
         }

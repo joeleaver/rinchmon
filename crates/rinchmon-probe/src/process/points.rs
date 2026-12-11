@@ -81,8 +81,10 @@ impl Spares {
     }
 }
 
-/// The last points of one process, oldest dropped first.
-#[derive(Debug, Clone, PartialEq)]
+/// The last points of one process, oldest dropped first. Two are equal
+/// when they hold the same points and could hold as many, however their
+/// columns keep them.
+#[derive(Debug, Clone)]
 pub struct Points {
     using: Box<[f32]>,
     /// RAM and swap.
@@ -96,6 +98,12 @@ pub struct Points {
     /// Points given in all; the next goes in slot `pushed % capacity`.
     pushed: u64,
     len: usize,
+}
+
+impl PartialEq for Points {
+    fn eq(&self, other: &Self) -> bool {
+        self.capacity() == other.capacity() && self.iter().eq(other.iter())
+    }
 }
 
 impl Points {
