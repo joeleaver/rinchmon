@@ -121,9 +121,8 @@ fn on_key(filter: TreeFilter, field: &NodeHandle, key: &KeyEventData) -> bool {
         return false;
     };
     filter.text.update(|text| text.push(typed));
-    let end = filter.text.with(|text| text.encode_utf16().count());
+    // Focused, the field puts its caret at the end of its text.
     field.focus();
-    field.set_selection_range(end, end, SelectionDirection::Forward);
     true
 }
 
