@@ -99,7 +99,7 @@ impl Biggest {
         }
         top.map(|(value, row)| match row {
             Some(row) => Entry {
-                name: self.name(row.id, &row.label, sample),
+                name: self.name(row.id, table.text(row.label), sample),
                 value,
             },
             None => Entry {

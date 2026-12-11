@@ -59,8 +59,7 @@ pub(super) fn card(
 ) -> NodeHandle {
     let __scope = scope;
     let latest = tree.data.latest;
-    let now =
-        Memo::new(move || latest.with(|frame| frame.apps.find(id).map(|(_, row)| RowNow::of(row))));
+    let now = Memo::new(move || latest.with(|frame| RowNow::find(&frame.apps, id)));
     // Copied once: the card is not drawn again as samples come.
     let opened = untracked(|| {
         latest.with(|frame| {
@@ -259,13 +258,13 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use super::{Charged, Place, Priority, Started, Unknown};
-    use crate::apptable::Row;
+    use crate::apptable::{AppTable, Row};
     use crate::ui::apptree::row::RowNow;
 
     #[test]
     fn unknown_waiting_says_which_processes() {
         let row = |unknown: u32, new: u32| {
-            let mut row = RowNow::of(&Row::default());
+            let mut row = RowNow::of(&AppTable::default(), &Row::default());
             row.figures.waits_unknown = unknown;
             row.figures.waits_new = new;
             Unknown(Some(row)).to_string()

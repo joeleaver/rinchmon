@@ -48,26 +48,34 @@ const FEW: usize = 200;
 
 /// The most live heap the window may hold at [`BUSY`] processes, in bytes.
 ///
-/// Measured on 2026-12-11 in a debug build: 41.8 MiB at 2,000 processes
-/// and 30.3 MiB at 200. Before command lines were cut at
+/// Measured on 2026-12-11 in a debug build: 35.5 MiB at 2,000 processes
+/// and 24.9 MiB at 200 (35.2 MiB and 25.0 MiB in release). Before an
+/// app's history kept one ring of its memory, the table its rows once and
+/// their labels in its text buffer, it was 41.8 MiB and 30.3 MiB; before
+/// command lines were cut at
 /// [`CMDLINE_KEPT`](rinchmon_probe::process::CMDLINE_KEPT), processes boxed,
 /// history rings kept as columns, the trees' text kept in one buffer a
-/// table and lists grown by an eighth rather than doubled, it was 57.7 MiB
-/// and 32.0 MiB. 44 MiB leaves about 5% for the scatter between runs and
-/// machines while catching any of those coming back. Of the 30 MiB a
-/// window over 200 processes holds, about 16 MiB is the 150 apps' ten
-/// minutes of history, and 9 MiB rinch's frame-sized buffers.
-const BUSY_BUDGET: usize = 44 << 20;
+/// table and lists grown by an eighth rather than doubled, 57.7 MiB and
+/// 32.0 MiB. 37 MiB leaves about 4% for the scatter between runs and
+/// machines while catching any of those coming back. Of the 25 MiB a
+/// window over 200 processes holds, about 9 MiB is rinch's frame-sized
+/// buffers and 3.5 MiB the 77 apps' ten minutes of history: 6,000 samples
+/// of 8 bytes each at this test's 100 ms, ten times what the default
+/// 1 s interval keeps.
+const BUSY_BUDGET: usize = 37 << 20;
 
 /// The most heap each process may add, in bytes: the slope of the peak
 /// from [`FEW`] processes to [`BUSY`].
 ///
-/// Measured on 2026-12-11: 6,670 bytes a process, of which its history
-/// ring takes about 2,600 (800 bytes of CPU, and its memory, I/O and
-/// threads when it has them), its six rows (each tree's, the last
-/// sample's and the window's copy) about 2,100, and the rest its
-/// `Process`, command line and history entry. It was 14,950.
-const PER_PROCESS: usize = 8 << 10;
+/// Measured on 2026-12-11: 6,085 to 6,136 bytes a process in a debug
+/// build, 5,993 in release, of which its history ring and entry take about
+/// 2,550 (800 bytes of CPU, and its memory, I/O and threads when it has
+/// them), and the rest its `Process`, command line and its two rows: the
+/// sampler's table's and the window's copy, their text in each table's
+/// one buffer. It was 6,670 with three copies of each row and their
+/// labels and tags on the heap, and 14,950 before that. 6.5 KiB leaves
+/// about 6%.
+const PER_PROCESS: usize = 6_656;
 
 /// Sampling every 100 ms: quick, while leaving a debug build time to read
 /// thousands of processes.

@@ -158,7 +158,7 @@ impl Filter {
 
     /// Whether `row` itself matches.
     fn matches(&self, table: &AppTable, row: &Row) -> bool {
-        if contains_folded(&row.label, &self.needle) {
+        if contains_folded(table.text(row.label), &self.needle) {
             return true;
         }
         match row.pid() {

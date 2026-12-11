@@ -185,8 +185,8 @@ impl Trees {
             write!(
                 out,
                 "{}{}{}{:?}{:?}{:?}",
-                row.label,
-                row.tag,
+                table.text(row.label),
+                table.text(row.tag),
                 row.figures.threads,
                 row.figures.waiting,
                 row.change,

@@ -62,7 +62,7 @@ fn collectors(root: &Path) -> Collectors {
 fn app<'a>(table: &'a AppTable, name: &str) -> (u32, &'a Row) {
     table
         .apps()
-        .find(|(_, row)| row.label == name)
+        .find(|(_, row)| table.text(row.label) == name)
         .unwrap_or_else(|| panic!("an app named {name}"))
 }
 
@@ -77,7 +77,7 @@ fn instances_merge_by_desktop_entry_down_to_processes() {
     assert_eq!(firefox.card.instances, 2);
     assert_eq!(firefox.figures.processes, 4);
     assert_eq!(firefox.depth, 0);
-    assert_eq!(firefox.tag, "app");
+    assert_eq!(table.text(firefox.tag), "app");
     let mut heads: Vec<u32> = table
         .children(at)
         .map(|(_, row)| row.pid().expect("a process"))
@@ -157,6 +157,50 @@ fn an_ended_process_stays_greyed_for_a_while() {
     );
     fill(&mut table, &mut collectors, later + ENDED_FOR);
     assert_eq!(table.rows().len(), rows - 1, "gone");
+}
+
+#[test]
+fn an_ended_process_keeps_its_ended_children_under_it() {
+    let dir = machine();
+    let mut collectors = collectors(dir.path());
+    let mut table = AppTable::default();
+    let at = Instant::now();
+    fill(&mut table, &mut collectors, at);
+    let rows = table.rows().len();
+    for pid in [950, 951] {
+        std::fs::remove_dir_all(dir.path().join(format!("proc/{pid}"))).expect("removed");
+    }
+    let later = at + Duration::from_secs(1);
+    fill(&mut table, &mut collectors, later);
+    assert_eq!(table.rows().len(), rows, "both kept, marked");
+    let find = |table: &AppTable, pid| {
+        let (at, row) = table
+            .rows()
+            .iter()
+            .enumerate()
+            .find(|(_, row)| row.pid() == Some(pid))
+            .expect("a row for the process");
+        (u32::try_from(at).expect("a row index"), *row)
+    };
+    let (head, row) = find(&table, 950);
+    assert_eq!(row.ended, Some(later));
+    let app = table
+        .row(row.parent.expect("under its app"))
+        .expect("its app");
+    assert_eq!((table.text(app.label), app.ended), ("firefox", None));
+    let (_, child) = find(&table, 951);
+    assert_eq!(child.parent, Some(head), "under its ended parent");
+    assert_eq!(table.text(child.label), "Isolated Web Co");
+    assert_eq!(table.children(head).count(), 1);
+
+    // Copied, as the window copies it, the ended rows say the same.
+    let mut copy = AppTable::default();
+    copy.clone_from(&table);
+    assert_eq!(copy, table);
+    assert_eq!(command_of(&copy, 951), "Isolated Web Co --flag");
+
+    fill(&mut table, &mut collectors, later + ENDED_FOR);
+    assert_eq!(table.rows().len(), rows - 2, "both gone");
 }
 
 #[test]
@@ -290,17 +334,11 @@ fn the_text_a_table_keeps_follows_its_rows() {
     assert!(table.text.len() + 200 < with_long);
 }
 
-/// The bytes of card text `table`'s rows show.
+/// The bytes of text `table`'s rows show: their labels, tags and cards.
 fn shown_text(table: &AppTable) -> usize {
     table
         .rows()
         .iter()
-        .map(|row| {
-            let card = row.card;
-            [card.folder, card.command, card.cgroup]
-                .into_iter()
-                .map(|piece| table.text(piece).len())
-                .sum::<usize>()
-        })
+        .map(|row| table.says(row).into_iter().map(str::len).sum::<usize>())
         .sum()
 }

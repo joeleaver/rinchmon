@@ -117,7 +117,7 @@ impl App {
         self.first_root
     }
 
-    /// Its history, one value a sample.
+    /// Its history: its memory, one value a sample.
     #[must_use]
     pub fn history(&self) -> &History {
         &self.history
@@ -239,10 +239,7 @@ impl AppTracker {
                     .read(path, stats, &mut app.last_cpu, at, memory_stat);
                 app.cgroup_read = true;
             }
-            let totals = &app.totals;
-            app.history.ram.push(totals.ram);
-            app.history.swap.push(totals.swap);
-            app.history.using.push(totals.using);
+            app.history.push(&app.totals);
         }
     }
 
@@ -436,8 +433,7 @@ impl AppTracker {
                 }
                 Key::Kernel => self.kernel = None,
             }
-            if self.spare.len() < SPARE_HISTORIES
-                && app.history.ram.capacity() == self.capacity.max(1)
+            if self.spare.len() < SPARE_HISTORIES && app.history.capacity() == self.capacity.max(1)
             {
                 self.spare.push(app.history);
             }

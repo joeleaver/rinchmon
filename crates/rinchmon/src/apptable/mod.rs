@@ -2,12 +2,19 @@
 //! processes in it, as plain owned values the window reads.
 //!
 //! The sampler's callback fills an [`AppTable`] from each sample's
-//! [`Processes`](rinchmon_probe::sampler::Processes), in place: rows keep
-//! their strings' buffers, so a steady sample allocates nothing. A row is
-//! known from one sample to the next by its [`RowId`]. A row whose app or
-//! process ended stays for [`ENDED_FOR`], marked, so that it greys out
-//! rather than vanishing under the pointer.
+//! [`Processes`](rinchmon_probe::sampler::Processes), in place: a row holds
+//! no buffer of its own, its text being in its table's, so a steady sample
+//! allocates nothing and a copy of the table is a copy of its rows and
+//! text. A row is known from one sample to the next by its [`RowId`]. A
+//! row whose app or process ended stays for [`ENDED_FOR`], marked, so that
+//! it greys out rather than vanishing under the pointer.
+//!
+//! The table holds its rows once: a fill keeps aside only the rows that
+//! ended before writing the new sample's over the old. The window holds
+//! the one other copy, taken from the sampler's ([`Clone::clone_from`]):
+//! the sampler writes its table while the window reads its own.
 
+mod ended;
 mod fill;
 #[cfg(test)]
 mod tests;
@@ -50,8 +57,9 @@ impl Change {
     }
 }
 
-/// One row: an app (a group of processes) or a process in one.
-#[derive(Debug, Default, PartialEq)]
+/// One row: an app (a group of processes) or a process in one. Its text
+/// is in its table's ([`AppTable::text`]).
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Row {
     /// Its identity.
     pub id: RowId,
@@ -71,10 +79,10 @@ pub struct Row {
     /// `None` for an app.
     pub process: Option<(u32, u64)>,
     /// What it is called: an app's name, a process's program or project.
-    pub label: String,
+    pub label: Text,
     /// What else names it, in small type after the label: an app's kind, a
     /// process's role or what a session runs. Empty when nothing does.
-    pub tag: String,
+    pub tag: Text,
     /// What it uses: an app's processes together, a process and those
     /// under it.
     pub figures: Totals,
@@ -93,8 +101,8 @@ pub struct Row {
 }
 
 /// What a row's name card shows beside its figures. Its text is in its
-/// table's ([`AppTable::text`]), each at most [`CARD_TEXT`] bytes, an
-/// ellipsis marking where it was cut.
+/// table's ([`AppTable::text`]), each piece at most [`CARD_TEXT`] bytes,
+/// an ellipsis marking where it was cut.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Card {
     /// The process's working folder, or an app's first process's.
@@ -125,38 +133,11 @@ pub struct Card {
     pub instances: u32,
 }
 
-impl Clone for Row {
-    fn clone(&self) -> Self {
-        let mut row = Self::default();
-        row.clone_from(self);
-        row
-    }
-
-    fn clone_from(&mut self, source: &Self) {
-        self.id = source.id;
-        self.parent = source.parent;
-        self.depth = source.depth;
-        self.first_child = source.first_child;
-        self.next_sibling = source.next_sibling;
-        self.children = source.children;
-        self.process = source.process;
-        self.label.clone_from(&source.label);
-        self.tag.clone_from(&source.tag);
-        self.figures = source.figures;
-        self.change = source.change;
-        self.memory_age = source.memory_age;
-        self.ended = source.ended;
-        self.card = source.card;
-    }
-}
-
 /// Every app and process at one sample, as rows linked into trees.
 #[derive(Debug, Default)]
 pub struct AppTable {
-    /// The rows; only the first `len` are in use, the rest keep their
-    /// buffers for the next sample.
+    /// The rows, parents before their children.
     rows: Vec<Row>,
-    len: usize,
     /// The first app's row.
     first_app: Option<u32>,
     /// Each row's index, by its identity.
@@ -166,17 +147,13 @@ pub struct AppTable {
     /// Whether time blocked on I/O is measured (the kernel's delay
     /// accounting is on).
     io_measured: bool,
-    /// Every row's card text, one after another: a row's [`Card`] says
+    /// Every row's text, one piece after another: a row's [`Text`]s say
     /// where its pieces are. Written again on each fill, so it holds what
-    /// the rows show and no more, however rows are reused from one sample
-    /// to the next; its buffer is kept, at most twice the most text a
-    /// sample has had.
+    /// the rows show and no more; its buffer is kept, at most twice the
+    /// most text a sample has had.
     text: String,
-    /// The last sample's rows, to keep those that ended.
-    previous: Vec<Row>,
-    previous_len: usize,
-    /// The last sample's card text.
-    previous_text: String,
+    /// The rows that ended, kept aside while a fill writes over the rows.
+    ended: ended::Ended,
     /// Per instance, scratch for merging apps.
     scratch: fill::Scratch,
 }
@@ -188,11 +165,12 @@ impl Clone for AppTable {
         table
     }
 
-    /// Copies the rows in use into this table's, reusing their buffers;
-    /// the previous sample's rows and the scratch are left behind.
+    /// Copies the rows and their text into this table's buffers; the
+    /// rows kept aside and the scratch are left behind.
     fn clone_from(&mut self, source: &Self) {
-        copy_rows(&mut self.rows, &source.rows[..source.len]);
-        self.len = source.len;
+        self.rows.clear();
+        make_room(&mut self.rows, source.rows.len());
+        self.rows.extend_from_slice(&source.rows);
         self.first_app = source.first_app;
         self.index.clone_from(&source.index);
         self.text.clone_from(&source.text);
@@ -202,23 +180,18 @@ impl Clone for AppTable {
 }
 
 impl PartialEq for AppTable {
+    /// Whether they hold the same rows saying the same: where in its
+    /// table's text a row's pieces are is not compared, only what they say.
     fn eq(&self, other: &Self) -> bool {
-        self.rows() == other.rows()
-            && self.text == other.text
-            && self.first_app == other.first_app
+        self.first_app == other.first_app
             && self.read == other.read
             && self.io_measured == other.io_measured
-    }
-}
-
-/// Copies `source` into the start of `rows`, reusing the rows there.
-fn copy_rows(rows: &mut Vec<Row>, source: &[Row]) {
-    make_room(rows, source.len());
-    for (at, row) in source.iter().enumerate() {
-        match rows.get_mut(at) {
-            Some(slot) => slot.clone_from(row),
-            None => rows.push(row.clone()),
-        }
+            && self.rows.len() == other.rows.len()
+            && self
+                .rows
+                .iter()
+                .zip(&other.rows)
+                .all(|(a, b)| a.without_text() == b.without_text() && self.says(a) == other.says(b))
     }
 }
 
@@ -228,6 +201,21 @@ impl Row {
     pub fn pid(&self) -> Option<u32> {
         self.process.map(|(pid, _)| pid)
     }
+
+    /// The row with its text left out: what it holds beside it.
+    fn without_text(self) -> Self {
+        Self {
+            label: Text::default(),
+            tag: Text::default(),
+            card: Card {
+                folder: Text::default(),
+                command: Text::default(),
+                cgroup: Text::default(),
+                ..self.card
+            },
+            ..self
+        }
+    }
 }
 
 impl AppTable {
@@ -235,7 +223,7 @@ impl AppTable {
     /// included.
     #[must_use]
     pub fn rows(&self) -> &[Row] {
-        &self.rows[..self.len]
+        &self.rows
     }
 
     /// The row with identity `id`, and its index.
@@ -260,10 +248,24 @@ impl AppTable {
         }
     }
 
-    /// A piece of a row's card text.
+    /// A piece of a row's text: its label, its tag or a piece of its
+    /// card.
     #[must_use]
     pub fn text(&self, text: Text) -> &str {
         text.of(&self.text)
+    }
+
+    /// What `row`, one of this table's, says: its label, tag, folder,
+    /// command line and cgroup.
+    fn says<'a>(&'a self, row: &Row) -> [&'a str; 5] {
+        [
+            row.label,
+            row.tag,
+            row.card.folder,
+            row.card.command,
+            row.card.cgroup,
+        ]
+        .map(|text| self.text(text))
     }
 
     /// The rows under the row at `at`.

@@ -254,3 +254,7 @@ fn staleness_of(
 #[cfg(test)]
 #[path = "stale_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "stale_turns_tests.rs"]
+mod turns_tests;

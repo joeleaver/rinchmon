@@ -1,11 +1,12 @@
-//! The rows' card text: every row's folder, command line and cgroup, one
-//! after another in a buffer of their table's, each piece at most
-//! [`CARD_TEXT`] bytes.
+//! The rows' text: every row's label and tag, and its card's folder,
+//! command line and cgroup, one after another in a buffer of their
+//! table's, each piece of a card at most [`CARD_TEXT`] bytes.
 //!
 //! One buffer for all of them holds what the rows show and no more. A
 //! buffer per row would not: rows are reused by whichever row comes at
 //! that place on the next sample, so each would grow to the longest text
-//! that ever passed through it, in every copy of the table.
+//! that ever passed through it, in every copy of the table. A row without
+//! buffers is also copied whole, as plain values.
 
 /// The most bytes of each text a name card shows that a row keeps. The
 /// card shows each value on one line of a 420-pixel card, cut with an
@@ -17,7 +18,7 @@ pub const CARD_TEXT: usize = 256;
 /// What ends a text that was cut.
 const MARK: &str = "…";
 
-/// Where one piece of a row's card text is in its table's text: empty by
+/// Where one piece of a row's text is in its table's text: empty by
 /// default.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Text {
@@ -35,10 +36,24 @@ impl Text {
     /// Copies the piece from `from`, the text it was written into, to the
     /// end of `into`, and says where it is there.
     pub(super) fn copy(self, from: &str, into: &mut String) -> Self {
-        let mut shown = Shown::new(into);
-        shown.push(self.of(from));
-        shown.end()
+        Self::written(into, |into| into.push_str(self.of(from)))
     }
+
+    /// The piece `write` adds at the end of `text`, whole: a row's label
+    /// or tag, which is not cut.
+    pub(super) fn written(text: &mut String, write: impl FnOnce(&mut String)) -> Self {
+        let start = text.len();
+        write(text);
+        Self {
+            start: offset(start),
+            end: offset(text.len()),
+        }
+    }
+}
+
+/// A place in a table's text, which a sample's rows keep far below 4 GiB.
+fn offset(at: usize) -> u32 {
+    u32::try_from(at).unwrap_or(u32::MAX)
 }
 
 /// Writes one piece of card text at the end of a table's text, keeping it
@@ -96,7 +111,6 @@ impl<'a> Shown<'a> {
 
     /// Where the piece is.
     pub(super) fn end(self) -> Text {
-        let offset = |at: usize| u32::try_from(at).unwrap_or(u32::MAX);
         Text {
             start: offset(self.start),
             end: offset(self.text.len()),
@@ -159,5 +173,15 @@ mod tests {
         let copied = piece.copy(&from, &mut into);
         assert_eq!(copied.of(&into), "user.slice");
         assert_eq!(Text::default().of(&into), "");
+    }
+
+    #[test]
+    fn a_written_piece_is_kept_whole() {
+        let long = "x".repeat(CARD_TEXT * 2);
+        let mut text = "before".to_owned();
+        let piece = Text::written(&mut text, |text| text.push_str(&long));
+        assert_eq!(piece.of(&text), long);
+        let copied = piece.copy(&text.clone(), &mut text);
+        assert_eq!(copied.of(&text), long, "a copy is not cut either");
     }
 }

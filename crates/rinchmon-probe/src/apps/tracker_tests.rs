@@ -275,8 +275,8 @@ fn a_history_is_kept_while_its_app_lasts_and_reused_after() {
         );
     }
     let history = tracker.apps()[0].history();
-    assert_eq!(history.ram.len(), 3, "the ring holds three samples");
-    assert_eq!(history.ram.back(0), Some(8 * UNIT));
+    assert_eq!(history.memory.len(), 3, "the ring holds three samples");
+    assert_eq!(history.memory.back(0), Some(8 * UNIT));
     assert_eq!(
         history.memory_change(10),
         Some((8 - 2) * UNIT.cast_signed())
@@ -301,8 +301,8 @@ fn a_history_is_kept_while_its_app_lasts_and_reused_after() {
     let apps = tracker.apps();
     assert_eq!(apps.len(), 1);
     assert_eq!(apps[0].name(), "two");
-    assert_eq!(apps[0].history().ram.len(), 1);
-    assert_eq!(apps[0].history().ram.capacity(), 3);
+    assert_eq!(apps[0].history().memory.len(), 1);
+    assert_eq!(apps[0].history().memory.capacity(), 3);
     assert_eq!(apps[0].history().memory_change(10), None);
     assert!(
         tracker.spare.is_empty(),
@@ -373,12 +373,12 @@ fn an_app_ending_between_others_leaves_them_in_line() {
     for (app, rss_kib) in [(0, 1), (1, 3)] {
         let history = apps[app].history();
         assert_eq!(
-            history.ram.len(),
+            history.memory.len(),
             4,
             "{}: kept through the drop",
             apps[app].name()
         );
-        assert_eq!(history.ram.back(0), Some(2 * rss_kib * UNIT));
-        assert_eq!(history.ram.back(3), Some(2 * rss_kib * UNIT));
+        assert_eq!(history.memory.back(0), Some(2 * rss_kib * UNIT));
+        assert_eq!(history.memory.back(3), Some(2 * rss_kib * UNIT));
     }
 }
