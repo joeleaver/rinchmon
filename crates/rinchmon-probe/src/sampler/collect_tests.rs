@@ -392,7 +392,7 @@ fn processes_are_read_only_when_asked_for() {
     let processes = sample.processes.expect("asked for").expect("read");
     assert!(processes.apps.iter().any(|app| app.name() == "Claude"));
     assert_eq!(processes.nodes.len(), processes.processes.len());
-    let read = |processes: &[crate::process::Process]| {
+    let read = |processes: &[Box<crate::process::Process>]| {
         processes
             .iter()
             .filter(|process| process.memory().is_some())

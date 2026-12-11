@@ -11,11 +11,15 @@
 mod fill;
 #[cfg(test)]
 mod tests;
+mod text;
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use rinchmon_probe::apps::Totals;
+use rinchmon_probe::room::make_room;
+
+pub use text::{CARD_TEXT, Text};
 
 /// How long a row stays, greyed out, after its app or process ended.
 pub const ENDED_FOR: Duration = Duration::from_secs(2);
@@ -88,30 +92,21 @@ pub struct Row {
     pub card: Card,
 }
 
-/// The most bytes of each text a name card shows that a row keeps. The
-/// card shows each value on one line of a 420-pixel card, cut with an
-/// ellipsis, so about sixty characters of it are ever seen. A command line
-/// can run to many kilobytes (a browser's does), and a row's buffer reused
-/// by process after process would grow to the longest one seen, in every
-/// copy of the table.
-pub const CARD_TEXT: usize = 256;
-
-/// What a row's name card shows beside its figures.
-#[derive(Debug, Default, PartialEq)]
+/// What a row's name card shows beside its figures. Its text is in its
+/// table's ([`AppTable::text`]), each at most [`CARD_TEXT`] bytes, an
+/// ellipsis marking where it was cut.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Card {
-    /// The process's working folder, or an app's first process's: its
-    /// first [`CARD_TEXT`] bytes.
-    pub folder: String,
-    /// The command line, its arguments joined by spaces: its first
-    /// [`CARD_TEXT`] bytes.
-    pub command: String,
+    /// The process's working folder, or an app's first process's.
+    pub folder: Text,
+    /// The command line, its arguments joined by spaces.
+    pub command: Text,
     /// When it started, after boot.
     pub started: Option<Duration>,
     /// Its nice value.
     pub nice: Option<i8>,
-    /// The last part of its cgroup's path (the unit or scope), up to
-    /// [`CARD_TEXT`] bytes.
-    pub cgroup: String,
+    /// The last part of its cgroup's path (the unit or scope).
+    pub cgroup: Text,
     /// All the memory its cgroup is charged (`memory.current`): its
     /// processes' and the page cache and kernel memory they caused. An
     /// app's, when it is a unit with cgroup v2 accounting.
@@ -128,27 +123,6 @@ pub struct Card {
     /// How many instances an app merges (one per unit, or per heading
     /// process).
     pub instances: u32,
-}
-
-impl Clone for Card {
-    fn clone(&self) -> Self {
-        let mut card = Self::default();
-        card.clone_from(self);
-        card
-    }
-
-    fn clone_from(&mut self, source: &Self) {
-        self.folder.clone_from(&source.folder);
-        self.command.clone_from(&source.command);
-        self.started = source.started;
-        self.nice = source.nice;
-        self.cgroup.clone_from(&source.cgroup);
-        self.charged = source.charged;
-        self.cache = source.cache;
-        self.unmapped = source.unmapped;
-        self.kernel = source.kernel;
-        self.instances = source.instances;
-    }
 }
 
 impl Clone for Row {
@@ -172,7 +146,7 @@ impl Clone for Row {
         self.change = source.change;
         self.memory_age = source.memory_age;
         self.ended = source.ended;
-        self.card.clone_from(&source.card);
+        self.card = source.card;
     }
 }
 
@@ -192,9 +166,17 @@ pub struct AppTable {
     /// Whether time blocked on I/O is measured (the kernel's delay
     /// accounting is on).
     io_measured: bool,
+    /// Every row's card text, one after another: a row's [`Card`] says
+    /// where its pieces are. Written again on each fill, so it holds what
+    /// the rows show and no more, however rows are reused from one sample
+    /// to the next; its buffer is kept, at most twice the most text a
+    /// sample has had.
+    text: String,
     /// The last sample's rows, to keep those that ended.
     previous: Vec<Row>,
     previous_len: usize,
+    /// The last sample's card text.
+    previous_text: String,
     /// Per instance, scratch for merging apps.
     scratch: fill::Scratch,
 }
@@ -213,6 +195,7 @@ impl Clone for AppTable {
         self.len = source.len;
         self.first_app = source.first_app;
         self.index.clone_from(&source.index);
+        self.text.clone_from(&source.text);
         self.read = source.read;
         self.io_measured = source.io_measured;
     }
@@ -221,6 +204,7 @@ impl Clone for AppTable {
 impl PartialEq for AppTable {
     fn eq(&self, other: &Self) -> bool {
         self.rows() == other.rows()
+            && self.text == other.text
             && self.first_app == other.first_app
             && self.read == other.read
             && self.io_measured == other.io_measured
@@ -229,6 +213,7 @@ impl PartialEq for AppTable {
 
 /// Copies `source` into the start of `rows`, reusing the rows there.
 fn copy_rows(rows: &mut Vec<Row>, source: &[Row]) {
+    make_room(rows, source.len());
     for (at, row) in source.iter().enumerate() {
         match rows.get_mut(at) {
             Some(slot) => slot.clone_from(row),
@@ -273,6 +258,12 @@ impl AppTable {
             table: self,
             next: self.first_app,
         }
+    }
+
+    /// A piece of a row's card text.
+    #[must_use]
+    pub fn text(&self, text: Text) -> &str {
+        text.of(&self.text)
     }
 
     /// The rows under the row at `at`.

@@ -9,58 +9,30 @@
 //! whatever the span kept.
 //!
 //! [`ProcessHistories`] keeps one ring per process, by its identity (pid
-//! and start time). A ring comes from a pool, and goes back to it when its
-//! process ends. An update takes back the rings of every process that has
-//! ended before it hands any out, so a process that starts as another ends
-//! takes that one's ring: the rings held are as many as the most processes
-//! there have been at once, plus at most [`SPARE_RINGS`] kept for the next
-//! to start. Past that, a ring given back is freed. While the processes
-//! stay the same, an update allocates nothing.
+//! and start time). A ring is kept as columns ([`Points`]): its CPU always,
+//! its memory, I/O and threads once it has something there to say, so a
+//! kernel thread's history is its CPU alone. A ring's columns come from a
+//! pool, and go back to it when its process ends. An update takes back the
+//! rings of every process that has ended before it hands any out, so a
+//! process that starts as another ends takes that one's storage: the
+//! columns held are as many as the most processes there have been at once
+//! needed, plus at most [`SPARE_RINGS`] of each kind kept for the next to
+//! start. Past that, a column given back is freed. While the processes stay
+//! the same, an update allocates nothing, but for the first point that
+//! needs a column of a process's ring.
 
 use std::time::{Duration, Instant};
 
+use super::points::Spares;
+pub use super::points::{Point, Points};
 use super::{IoCounters, Process};
 use crate::Unavailable;
+use crate::room::make_room;
 
-/// How many rings of processes that ended are kept for new ones; the rest
-/// are freed, so the memory held follows the processes running.
+/// How many rings of processes that ended are kept for new ones (of each
+/// kind of column, [`Points`]); the rest are freed, so the memory held
+/// follows the processes running.
 pub const SPARE_RINGS: usize = 64;
-
-/// One point of a process's history. A value not known is NaN.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Point {
-    /// The CPU it used, in threads' worth (1.0 is one thread's worth over
-    /// the whole span), on average over the span.
-    pub using: f32,
-    /// Its proportional memory (PSS) in bytes, as last read by the end of
-    /// the span; NaN until it is first read, the resident figure that
-    /// stands in for it until then not being comparable.
-    pub ram: f32,
-    /// Its proportional swap (`SwapPss`) in bytes, likewise.
-    pub swap: f32,
-    /// Bytes it caused to be read from storage a second, on average over
-    /// the span; NaN when its I/O could not be read at both ends (another
-    /// user's process, a kernel thread, or one that started within it).
-    pub read: f32,
-    /// Bytes it caused to be written to storage a second, likewise.
-    pub write: f32,
-    /// Its threads at the end of the span.
-    pub threads: u32,
-}
-
-impl Default for Point {
-    /// Nothing known.
-    fn default() -> Self {
-        Self {
-            using: f32::NAN,
-            ram: f32::NAN,
-            swap: f32::NAN,
-            read: f32::NAN,
-            write: f32::NAN,
-            threads: 0,
-        }
-    }
-}
 
 /// How a history is laid out: how many samples a point spans, and how
 /// many points a ring holds.
@@ -91,74 +63,6 @@ impl Default for HistoryShape {
     /// Ten minutes at one sample a second, in 200 points of 3 s.
     fn default() -> Self {
         Self::covering(600, 200)
-    }
-}
-
-/// The last points of one process, oldest dropped first. Its storage is
-/// allocated once; a ring handed back to the pool keeps it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Points {
-    slots: Box<[Point]>,
-    /// Where the next point goes.
-    next: usize,
-    len: usize,
-}
-
-impl Points {
-    /// An empty ring of `capacity` points (at least one).
-    #[must_use]
-    pub fn new(capacity: usize) -> Self {
-        Self {
-            slots: vec![Point::default(); capacity.max(1)].into_boxed_slice(),
-            next: 0,
-            len: 0,
-        }
-    }
-
-    /// A ring with no storage, which allocates nothing: a process's until
-    /// the pool gives it one.
-    fn unallocated() -> Self {
-        Self {
-            slots: Box::default(),
-            next: 0,
-            len: 0,
-        }
-    }
-
-    fn push(&mut self, point: Point) {
-        self.slots[self.next] = point;
-        self.next = (self.next + 1) % self.slots.len();
-        self.len = (self.len + 1).min(self.slots.len());
-    }
-
-    fn clear(&mut self) {
-        self.next = 0;
-        self.len = 0;
-    }
-
-    /// How many points it can hold.
-    #[must_use]
-    pub fn capacity(&self) -> usize {
-        self.slots.len()
-    }
-
-    /// How many points it holds.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.len
-    }
-
-    /// Whether it holds none.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.len == 0
-    }
-
-    /// The points, oldest first.
-    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Point> + ExactSizeIterator {
-        let size = self.slots.len();
-        let oldest = (self.next + size - self.len) % size.max(1);
-        (0..self.len).map(move |index| &self.slots[(oldest + index) % size])
     }
 }
 
@@ -223,8 +127,8 @@ pub struct ProcessHistories {
     entries: Vec<Entry>,
     /// The next update's, taking turns with `entries`.
     next: Vec<Entry>,
-    /// Rings of processes that ended, for new ones.
-    pool: Vec<Points>,
+    /// Columns of rings of processes that ended, for new ones.
+    spares: Spares,
     /// Updates made.
     updates: u64,
     /// When the newest point ended.
@@ -243,7 +147,7 @@ impl ProcessHistories {
             ticks_per_second: super::clock_ticks_per_second().max(1),
             entries: Vec::new(),
             next: Vec::new(),
-            pool: Vec::new(),
+            spares: Spares::default(),
             updates: 0,
             newest: None,
         }
@@ -297,27 +201,28 @@ impl ProcessHistories {
         Some(&self.entries[at]).filter(|entry| entry.id == id)
     }
 
-    /// How many rings are held, the spare ones included: what the
-    /// histories cost is this many times a ring's points.
+    /// How many rings are held, the spare ones included: a ring's CPU
+    /// column each, and its other columns when it has them.
     #[must_use]
     pub fn rings_held(&self) -> usize {
-        self.entries.len() + self.pool.len()
+        self.entries.len() + self.spares.rings()
     }
 
     /// Brings the histories up to `processes` (in order of pid, as a
     /// [`ProcessReader`](super::ProcessReader) gives them), read at `at`:
     /// ended processes give their rings back, new ones are given one, and
     /// when a point ends, every process's is added.
-    pub fn update(&mut self, processes: &[Process], at: Instant) {
+    pub fn update(&mut self, processes: &[Box<Process>], at: Instant) {
         let ends_point = self.ends_point_next();
         self.updates += 1;
         self.follow(processes);
         for (entry, process) in self.entries.iter_mut().zip(processes) {
             match entry.mark {
                 Some(mark) if ends_point => {
-                    entry
-                        .points
-                        .push(point(process, mark, at, self.ticks_per_second));
+                    entry.points.push(
+                        point(process, mark, at, self.ticks_per_second),
+                        &mut self.spares,
+                    );
                     entry.mark = Some(Mark::of(process, at));
                     entry.unread = Unread::of(process);
                 }
@@ -333,19 +238,20 @@ impl ProcessHistories {
 
     /// Lines the entries up with `processes`: those whose process ended
     /// give their rings back first, then each new process is given one.
-    fn follow(&mut self, processes: &[Process]) {
+    fn follow(&mut self, processes: &[Box<Process>]) {
+        make_room(&mut self.next, processes.len());
         let mut old = self.entries.drain(..).peekable();
         for process in processes {
             let id = process.id();
             while let Some(gone) = old.next_if(|entry| entry.id.0 < id.0) {
-                self.pool.push(gone.points);
+                gone.points.release(&mut self.spares);
             }
             match old.next_if(|entry| entry.id.0 == id.0) {
                 Some(entry) if entry.id == id => self.next.push(entry),
                 // The pid now stands for another process.
                 replaced => {
                     if let Some(gone) = replaced {
-                        self.pool.push(gone.points);
+                        gone.points.release(&mut self.spares);
                     }
                     self.next.push(Entry {
                         id,
@@ -356,24 +262,20 @@ impl ProcessHistories {
                 }
             }
         }
-        self.pool.extend(old.map(|gone| gone.points));
-        for entry in &mut self.next {
+        for gone in old {
+            gone.points.release(&mut self.spares);
+        }
+        for (entry, process) in self.next.iter_mut().zip(processes) {
             if entry.points.capacity() == 0 {
-                entry.points = match self.pool.pop() {
-                    Some(mut points) => {
-                        points.clear();
-                        points
-                    }
-                    None => Points::new(self.shape.points),
-                };
+                entry.points = Points::taken(self.shape.points, process, &mut self.spares);
             }
         }
         // What is past the spares is freed.
-        self.pool.truncate(SPARE_RINGS);
+        self.spares.truncate(SPARE_RINGS);
         std::mem::swap(&mut self.entries, &mut self.next);
         // The list the next update fills is grown now, so that update need
         // not grow it while the count is steady.
-        self.next.reserve(self.entries.len());
+        make_room(&mut self.next, self.entries.len());
     }
 }
 

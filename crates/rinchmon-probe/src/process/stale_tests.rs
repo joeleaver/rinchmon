@@ -26,7 +26,7 @@ fn plan(per_sample: usize) -> MemoryPlan {
     }
 }
 
-fn stale(processes: &[Process], at: Instant, plan: &MemoryPlan) -> Vec<u32> {
+fn stale(processes: &[Box<Process>], at: Instant, plan: &MemoryPlan) -> Vec<u32> {
     let mut out = Vec::new();
     stale_memory(
         processes,
@@ -462,7 +462,7 @@ fn processes_on_screen_are_read_again_sooner_and_first() {
     let at = start + Duration::from_secs(9);
     let processes = reader.sample(at, &Reads::default()).expect("lists");
     let mut chosen = Vec::new();
-    let mut choose = |processes: &[Process], at: Instant, on_screen: &[u32]| {
+    let mut choose = |processes: &[Box<Process>], at: Instant, on_screen: &[u32]| {
         stale_memory(
             processes,
             on_screen,

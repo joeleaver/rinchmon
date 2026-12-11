@@ -5,8 +5,8 @@ use crate::test_support::{FakeProcess, fake_process, scratch};
 
 const CGROUP: &str = "/user.slice/user-1000.slice/user@1000.service/app.slice/app-x.scope";
 
-fn pids(processes: &[Process]) -> Vec<u32> {
-    processes.iter().map(Process::pid).collect()
+fn pids(processes: &[Box<Process>]) -> Vec<u32> {
+    processes.iter().map(|process| process.pid()).collect()
 }
 
 #[test]

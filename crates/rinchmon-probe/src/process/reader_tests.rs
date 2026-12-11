@@ -11,7 +11,7 @@ const WRAPPER: u32 = 2_537_082;
 const KTHREADD: u32 = 2;
 const USER_MANAGER: u32 = 2_514;
 
-fn find(processes: &[Process], pid: u32) -> &Process {
+fn find(processes: &[Box<Process>], pid: u32) -> &Process {
     processes
         .iter()
         .find(|process| process.pid() == pid)
@@ -24,7 +24,7 @@ fn reads_every_captured_process_in_order_of_pid() {
     let processes = reader
         .sample(Instant::now(), &Reads::default())
         .expect("the fixture's proc lists");
-    let pids: Vec<u32> = processes.iter().map(Process::pid).collect();
+    let pids: Vec<u32> = processes.iter().map(|process| process.pid()).collect();
     assert_eq!(
         pids,
         [
@@ -158,7 +158,7 @@ fn a_process_that_ends_is_left_out_and_listed() {
         .sample(Instant::now(), &Reads::default())
         .expect("lists")
         .iter()
-        .map(Process::pid)
+        .map(|process| process.pid())
         .collect();
     assert_eq!(pids, [10, 30]);
     assert_eq!(reader.ended(), [(20, 1_000)]);
@@ -169,7 +169,7 @@ fn a_process_that_ends_is_left_out_and_listed() {
         .sample(Instant::now(), &Reads::default())
         .expect("lists")
         .iter()
-        .map(Process::pid)
+        .map(|process| process.pid())
         .collect();
     assert_eq!(pids, [10]);
     assert_eq!(reader.ended(), [(30, 1_000)]);

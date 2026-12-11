@@ -6,9 +6,11 @@ use std::time::{Duration, Instant};
 
 use rinchmon_probe::apps::{App, AppKind, Label, UnitKind, label};
 use rinchmon_probe::process::{Process, clock_ticks_per_second};
+use rinchmon_probe::room::make_room;
 use rinchmon_probe::sampler::Processes;
 
-use super::{AppTable, Change, ENDED_FOR, Row, RowId};
+use super::text::Shown;
+use super::{AppTable, Change, ENDED_FOR, Row, RowId, Text};
 
 /// What filling keeps between samples so as not to allocate.
 #[derive(Debug, Default)]
@@ -30,7 +32,7 @@ fn identity(parts: impl Hash) -> RowId {
 
 /// An app's identity: its desktop entry's when it has one, so that its
 /// instances merge into one row, else its unit's or heading process's.
-fn app_id(app: &App, processes: &[Process]) -> RowId {
+fn app_id(app: &App, processes: &[Box<Process>]) -> RowId {
     if let Some(desktop) = app.desktop_id() {
         return identity(("desktop", desktop));
     }
@@ -67,6 +69,8 @@ impl AppTable {
     /// rows that ended lately.
     pub fn fill(&mut self, processes: Option<&Processes<'_>>, at: Instant, change_over: usize) {
         std::mem::swap(&mut self.rows, &mut self.previous);
+        std::mem::swap(&mut self.text, &mut self.previous_text);
+        self.text.clear();
         self.previous_len = self.len;
         self.len = 0;
         self.first_app = None;
@@ -125,13 +129,14 @@ impl AppTable {
                 row.card.cache = parts.cache;
                 row.card.unmapped = parts.unmapped;
                 row.card.kernel = parts.kernel;
-                match app.first_root() {
-                    Some(root) => fill_card(&mut row.card, &processes[root], ticks),
-                    None => clear_card(&mut row.card),
-                }
-                if let Some(cgroup) = app.cgroup_path() {
-                    set_cgroup(&mut row.card, cgroup);
-                }
+                let root = app.first_root().map(|root| &*processes[root]);
+                fill_card(
+                    &mut row.card,
+                    &mut self.text,
+                    root,
+                    app.cgroup_path(),
+                    ticks,
+                );
                 group
             };
             self.fill_processes(sample, app, group, at, ticks);
@@ -170,9 +175,9 @@ impl AppTable {
                 bytes: change.bytes,
                 full: change.is_full(),
             });
-            let parent = node.parent.map(|parent| &processes[parent]);
+            let parent = node.parent.map(|parent| &*processes[parent]);
             write_label(row, label(process, parent));
-            fill_card(&mut row.card, process, ticks);
+            fill_card(&mut row.card, &mut self.text, Some(process), None, ticks);
             row.card.charged = None;
             row.card.cache = None;
             row.card.unmapped = None;
@@ -219,7 +224,11 @@ impl AppTable {
             slot.figures = row.figures;
             slot.change = row.change;
             slot.memory_age = row.memory_age;
-            slot.card.clone_from(&row.card);
+            slot.card = row.card;
+            let (from, into) = (&self.previous_text, &mut self.text);
+            slot.card.folder = row.card.folder.copy(from, into);
+            slot.card.command = row.card.command.copy(from, into);
+            slot.card.cgroup = row.card.cgroup.copy(from, into);
             slot.ended = Some(ended);
         }
     }
@@ -250,7 +259,9 @@ impl AppTable {
         let index = self.index[&id];
         let row = &mut self.rows[index as usize];
         row.process = Some((pid, 0));
-        set_shown(&mut row.card.command, command);
+        let mut shown = Shown::new(&mut self.text);
+        shown.push(command);
+        row.card.command = shown.end();
     }
 
     /// Ends the row `id` at `at`, as a process that is gone.
@@ -272,6 +283,7 @@ impl AppTable {
     /// indexed, its links and end cleared; the caller fills the rest.
     fn slot(&mut self, id: RowId, parent: Option<u32>) -> u32 {
         if self.len == self.rows.len() {
+            make_room(&mut self.rows, self.len + 1);
             self.rows.push(Row::default());
         }
         let at = u32::try_from(self.len).unwrap_or(u32::MAX);
@@ -373,66 +385,57 @@ fn write_label(row: &mut Row, label: Label<'_>) {
     };
 }
 
-/// Fills a name card's folder, command, start and priority from `process`.
-fn fill_card(card: &mut super::Card, process: &Process, ticks: u64) {
-    set_shown(&mut card.folder, process.cwd().unwrap_or(""));
-    card.command.clear();
-    for (at, arg) in process.args().enumerate() {
+/// Fills a name card's text, start and priority from `process` (an app's
+/// first), writing its text into `text`, the table's: its cgroup is
+/// `cgroup`'s when given (an app's unit), else the process's. With no
+/// process, only the cgroup given is known.
+fn fill_card(
+    card: &mut super::Card,
+    text: &mut String,
+    process: Option<&Process>,
+    cgroup: Option<&str>,
+    ticks: u64,
+) {
+    let Some(process) = process else {
+        card.folder = Text::default();
+        card.command = Text::default();
+        card.started = None;
+        card.nice = None;
+        card.cgroup = shown(text, last_part(cgroup.unwrap_or("")));
+        return;
+    };
+    card.folder = shown(text, process.cwd().unwrap_or(""));
+    let mut command = Shown::new(text);
+    for (at, arg) in process.cmdline().unwrap_or("").split('\0').enumerate() {
         if at > 0 {
-            push_shown(&mut card.command, " ");
+            command.push(" ");
         }
-        push_shown(&mut card.command, arg);
+        command.push(arg);
     }
+    if process.cmdline_cut() {
+        command.mark();
+    }
+    card.command = command.end();
     let start = process.stat().start_ticks;
     card.started = Some(Duration::from_secs(start / ticks) + tick_part(start % ticks, ticks));
     card.nice = Some(process.stat().nice);
-    let cgroup = process
-        .cgroup()
-        .ok()
-        .flatten()
-        .map_or("", |cgroup| cgroup.path);
-    set_cgroup(card, cgroup);
+    let own = process.cgroup().ok().flatten().map(|cgroup| cgroup.path);
+    card.cgroup = shown(text, last_part(cgroup.or(own).unwrap_or("")));
 }
 
-/// Writes the last part of the cgroup path `path`, the one a card shows,
-/// into `card`.
-fn set_cgroup(card: &mut super::Card, path: &str) {
-    set_shown(&mut card.cgroup, path.rsplit('/').next().unwrap_or(""));
+/// The last part of the cgroup path `path`, the one a card shows.
+fn last_part(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or("")
 }
 
-/// Sets the card text `into` to as much of `text` as it keeps
-/// ([`push_shown`]).
-fn set_shown(into: &mut String, text: &str) {
-    into.clear();
-    push_shown(into, text);
-}
-
-/// Adds as much of `text` to the card text `into` as keeps it within
-/// [`CARD_TEXT`](super::CARD_TEXT) bytes, cut between characters. The
-/// buffer is made that size once, so it never grows past it, whatever a
-/// process's command line holds.
-fn push_shown(into: &mut String, text: &str) {
-    if into.capacity() < super::CARD_TEXT {
-        into.reserve_exact(super::CARD_TEXT - into.len());
-    }
-    let room = super::CARD_TEXT.saturating_sub(into.len());
-    let mut end = text.len().min(room);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    into.push_str(&text[..end]);
+/// Writes as much of `piece` as a card keeps at the end of `text`.
+fn shown(text: &mut String, piece: &str) -> Text {
+    let mut shown = Shown::new(text);
+    shown.push(piece);
+    shown.end()
 }
 
 /// `ticks` of a second that has `per_second` of them.
 fn tick_part(ticks: u64, per_second: u64) -> Duration {
     Duration::from_nanos(ticks.saturating_mul(1_000_000_000) / per_second)
-}
-
-/// Empties a name card's text.
-fn clear_card(card: &mut super::Card) {
-    card.folder.clear();
-    card.command.clear();
-    card.started = None;
-    card.nice = None;
-    card.cgroup.clear();
 }

@@ -204,7 +204,7 @@ impl AppTracker {
     /// app that appeared since the last update has them all read; the
     /// others keep what they last read, which their
     /// [`CgroupStats::cpu_using`] is taken over.
-    pub fn update(&mut self, processes: &[Process], at: Instant, reads: CgroupReads) {
+    pub fn update(&mut self, processes: &[Box<Process>], at: Instant, reads: CgroupReads) {
         for app in &mut self.apps {
             app.seen = false;
         }
@@ -247,7 +247,7 @@ impl AppTracker {
     }
 
     /// Puts each process in an app, making the apps not seen before.
-    fn resolve(&mut self, processes: &[Process]) {
+    fn resolve(&mut self, processes: &[Box<Process>]) {
         self.resolved.clear();
         self.resolved.resize(processes.len(), UNRESOLVED);
         for start in 0..processes.len() {
@@ -264,7 +264,7 @@ impl AppTracker {
                 self.chain.push(at);
                 let ppid = processes[at].stat().ppid;
                 let parent = processes
-                    .binary_search_by_key(&ppid, Process::pid)
+                    .binary_search_by_key(&ppid, |process| process.pid())
                     .ok()
                     .filter(|&parent| {
                         ppid > 1

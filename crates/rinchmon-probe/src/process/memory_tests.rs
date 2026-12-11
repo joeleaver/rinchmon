@@ -7,7 +7,7 @@ use crate::test_support::desktop;
 /// A process with a captured `smaps_rollup`.
 const SESSION: u32 = 2_537_086;
 
-fn find(processes: &[Process], pid: u32) -> &Process {
+fn find(processes: &[Box<Process>], pid: u32) -> &Process {
     processes
         .iter()
         .find(|process| process.pid() == pid)

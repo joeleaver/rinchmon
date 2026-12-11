@@ -107,7 +107,7 @@ impl Filter {
         self.stack.extend(table.apps().map(|(at, _)| (at, false)));
         while let Some((at, under)) = self.stack.pop() {
             let Some(row) = table.row(at) else { continue };
-            let matches = self.matches(row);
+            let matches = self.matches(table, row);
             if matches && row.ended.is_none() {
                 // A row without a process is an app.
                 if row.process.is_some() {
@@ -157,12 +157,14 @@ impl Filter {
     }
 
     /// Whether `row` itself matches.
-    fn matches(&self, row: &Row) -> bool {
+    fn matches(&self, table: &AppTable, row: &Row) -> bool {
         if contains_folded(&row.label, &self.needle) {
             return true;
         }
         match row.pid() {
-            Some(pid) => self.pid == Some(pid) || contains_folded(&row.card.command, &self.needle),
+            Some(pid) => {
+                self.pid == Some(pid) || contains_folded(table.text(row.card.command), &self.needle)
+            }
             None => false,
         }
     }

@@ -43,20 +43,25 @@ impl Paced {
     /// say and sampling as `config` says, over a moving copy of the desktop
     /// fixture.
     pub(crate) fn mount(settings: Settings, config: Config) -> io::Result<Self> {
-        let churn = Churn::new(DESKTOP)?;
+        Ok(Self::over(Churn::new(DESKTOP)?, settings, config))
+    }
+
+    /// The overview at its opening size, keeping history as `settings`
+    /// say and sampling as `config` says, over the moving machine `churn`.
+    pub(crate) fn over(churn: Churn, settings: Settings, config: Config) -> Self {
         let source = Source::at(churn.path());
         let app =
             TestApp::builder(move |scope| window(scope, &source, settings, Some(config), None))
                 .window_props(window_props(&settings))
                 .theme(ThemeProviderProps::default())
                 .mount();
-        Ok(Self {
+        Self {
             app,
             churn,
             pause: config.interval,
             figure: String::new(),
             changes: 0,
-        })
+        }
     }
 
     /// Moves the machine's readings on by a sample.

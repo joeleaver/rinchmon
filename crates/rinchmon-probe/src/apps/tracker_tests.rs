@@ -13,7 +13,11 @@ const KONSOLE: &str =
 /// uses, so that a fake process's memory survives `stat`'s count of pages.
 const UNIT: u64 = 64 * 1_024;
 
-fn captured() -> Vec<Process> {
+#[expect(
+    clippy::vec_box,
+    reason = "processes as the reader gives them, which the tracker takes"
+)]
+fn captured() -> Vec<Box<Process>> {
     let mut reader = ProcessReader::new(&desktop());
     reader
         .sample(Instant::now(), &Reads::default())
@@ -27,8 +31,8 @@ fn tracker() -> AppTracker {
 }
 
 /// The pids of each app's processes, walking its tree depth first.
-fn members(tracker: &AppTracker, processes: &[Process], app: usize) -> Vec<u32> {
-    fn walk(nodes: &[Node], processes: &[Process], at: Option<usize>, out: &mut Vec<u32>) {
+fn members(tracker: &AppTracker, processes: &[Box<Process>], app: usize) -> Vec<u32> {
+    fn walk(nodes: &[Node], processes: &[Box<Process>], at: Option<usize>, out: &mut Vec<u32>) {
         let mut at = at;
         while let Some(index) = at {
             out.push(processes[index].pid());
@@ -109,7 +113,7 @@ fn subtrees_add_up() {
     let nodes = tracker.nodes();
     let at = |pid: u32| {
         processes
-            .binary_search_by_key(&pid, Process::pid)
+            .binary_search_by_key(&pid, |process| process.pid())
             .expect("captured")
     };
     let session = &nodes[at(2_537_086)];

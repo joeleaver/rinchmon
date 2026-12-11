@@ -76,7 +76,7 @@ impl Opened {
             self.running = true;
             // As long as a ring, once, so it never grows as points come.
             self.points.reserve_exact(points.capacity());
-            self.points.extend(points.iter().copied());
+            self.points.extend(points.iter());
             self.unread = self
                 .asked
                 .map_or_else(Unread::default, |id| histories.unread(id));

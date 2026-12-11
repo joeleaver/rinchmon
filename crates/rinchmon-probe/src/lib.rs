@@ -41,6 +41,7 @@ mod parse;
 pub mod pressure;
 pub mod process;
 mod rate;
+pub mod room;
 pub mod sampler;
 pub mod schedstat;
 pub mod sensors;

@@ -90,9 +90,12 @@ fn instances_merge_by_desktop_entry_down_to_processes() {
         .expect("the first window");
     assert_eq!(row.depth, 1);
     assert_eq!(row.figures.processes, 2, "it and its child");
-    assert_eq!(row.card.command, "firefox --flag");
+    assert_eq!(table.text(row.card.command), "firefox --flag");
     assert_eq!(row.card.nice, Some(0));
-    assert_eq!(row.card.cgroup, "app-org.mozilla.firefox-900.scope");
+    assert_eq!(
+        table.text(row.card.cgroup),
+        "app-org.mozilla.firefox-900.scope"
+    );
     let child: Vec<_> = table.children(head).map(|(_, row)| row.pid()).collect();
     assert_eq!(child, [Some(901)]);
 }
@@ -218,7 +221,7 @@ fn a_process_row_shows_its_memory_change_marked_while_young() {
 fn a_long_command_line_is_kept_to_what_a_card_shows() {
     let dir = machine();
     // Two-byte characters, so the cut falls inside one unless it is made
-    // between them.
+    // between them; 8,000 bytes, past what the probe keeps too.
     let long = format!("/opt/app/bin/app\0--x={}\0", "é".repeat(4_000));
     std::fs::write(dir.path().join("proc/900/cmdline"), &long).expect("written");
     let mut collectors = collectors(dir.path());
@@ -229,13 +232,55 @@ fn a_long_command_line_is_kept_to_what_a_card_shows() {
         .children(firefox)
         .find(|(_, row)| row.pid() == Some(900))
         .expect("the long process");
-    let command = &row.card.command;
-    assert!(command.len() <= CARD_TEXT && command.len() > CARD_TEXT - 2);
+    let command = table.text(row.card.command);
+    assert!(command.len() <= CARD_TEXT && command.len() > CARD_TEXT - 4);
     assert!(command.starts_with("/opt/app/bin/app --x=éé"));
+    assert!(command.ends_with("é…"), "the cut is marked: {command}");
     assert_eq!(
-        command.capacity(),
-        CARD_TEXT,
-        "the buffer is made its size once"
+        table.text(row.card.cgroup),
+        "app-org.mozilla.firefox-900.scope"
     );
-    assert_eq!(row.card.cgroup, "app-org.mozilla.firefox-900.scope");
+    assert_eq!(
+        table.text.len(),
+        shown_text(&table),
+        "the table's text is what its rows show, and nothing more"
+    );
+}
+
+#[test]
+fn the_text_a_table_keeps_follows_its_rows() {
+    let dir = machine();
+    let long = format!("/opt/app/bin/app\0--x={}\0", "x".repeat(200));
+    std::fs::write(dir.path().join("proc/900/cmdline"), &long).expect("written");
+    let mut collectors = collectors(dir.path());
+    let mut table = AppTable::default();
+    let at = Instant::now();
+    fill(&mut table, &mut collectors, at);
+    let with_long = table.text.len();
+    assert_eq!(with_long, shown_text(&table));
+    // The long one ends: once its row is gone, the text is the rest's.
+    std::fs::remove_dir_all(dir.path().join("proc/900")).expect("ended");
+    fill(&mut table, &mut collectors, at + ENDED_FOR * 2);
+    fill(&mut table, &mut collectors, at + ENDED_FOR * 4);
+    assert!(
+        !table.rows().iter().any(|row| row.pid() == Some(900)),
+        "gone"
+    );
+    assert_eq!(table.text.len(), shown_text(&table));
+    assert!(table.text.len() + 200 < with_long);
+}
+
+/// The bytes of card text `table`'s rows show.
+fn shown_text(table: &AppTable) -> usize {
+    table
+        .rows()
+        .iter()
+        .map(|row| {
+            let card = row.card;
+            [card.folder, card.command, card.cgroup]
+                .into_iter()
+                .map(|piece| table.text(piece).len())
+                .sum::<usize>()
+        })
+        .sum()
 }

@@ -36,6 +36,7 @@
 //! event: it is left out of the sample, and listed in
 //! [`ProcessReader::ended`].
 
+mod column;
 mod files;
 mod history;
 mod io;
@@ -44,6 +45,7 @@ pub(crate) mod listing;
 mod load;
 mod minutes;
 mod parse;
+mod points;
 mod project;
 mod reader;
 mod stale;
@@ -59,6 +61,15 @@ pub use parse::{
 pub use project::{Project, RepoRoot, project_of};
 pub use reader::{Ended, Part, ProcessReader, Reads};
 pub use stale::{MemoryCredit, MemoryPlan, Staleness, stale_memory};
+
+/// The most bytes of a command line a [`Process`] keeps: 4 KiB, the
+/// kernel's `PATH_MAX`, so the program's path and the leading arguments
+/// that name it ([`program`](crate::apps::program) reads up to an
+/// interpreter's script) are kept whole, and sixteen times what a name card
+/// shows. A command line can run to megabytes (the kernel allows each
+/// argument 128 KiB, `MAX_ARG_STRLEN`), and a browser's or a Java
+/// program's often runs past this; what is past it is never shown.
+pub const CMDLINE_KEPT: usize = 4096;
 
 /// The kernel's clock ticks a second, which `stat`'s times count in
 /// ([`ProcStat::start_ticks`] and the CPU times).
@@ -99,7 +110,10 @@ pub struct Process {
     /// one read, which takes a new figure to compare with.
     resident_when_read: u64,
     status: Result<Status, Unavailable>,
+    /// Its command line's first [`CMDLINE_KEPT`] bytes.
     cmdline: String,
+    /// Whether the command line was longer than what is kept.
+    cmdline_cut: bool,
     cmdline_read: Result<(), Unavailable>,
     cwd: String,
     /// The link's target as the kernel wrote it, which need not be UTF-8,
@@ -140,6 +154,7 @@ impl Process {
             resident_when_read: 0,
             status: Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound)),
             cmdline: String::new(),
+            cmdline_cut: false,
             cmdline_read: UNREAD,
             cwd: String::new(),
             cwd_raw: Vec::new(),
@@ -157,7 +172,10 @@ impl Process {
     }
 
     /// Makes a kept process ready to stand for a new one, keeping its
-    /// strings' buffers.
+    /// strings' buffers. The command line's is at most [`CMDLINE_KEPT`]
+    /// bytes, and is fitted to the next one read
+    /// (`files::fit`), so a process kept for reuse never holds much more
+    /// than the last command line it read.
     fn reset(&mut self, pid: u32) {
         self.pid = pid;
         self.read = false;
@@ -169,6 +187,7 @@ impl Process {
         self.resident_when_read = 0;
         self.status = Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound));
         self.cmdline.clear();
+        self.cmdline_cut = false;
         self.cmdline_read = UNREAD;
         self.cwd.clear();
         self.cwd_raw.clear();
@@ -240,8 +259,11 @@ impl Process {
     }
 
     /// Its command line, its arguments separated by NUL characters, as the
-    /// kernel gives it, without the last NUL. Empty for a kernel thread
-    /// and a zombie. Bytes that are not UTF-8 are replaced.
+    /// kernel gives it, without the last NUL: its first [`CMDLINE_KEPT`]
+    /// bytes, cut between characters, and
+    /// [`cmdline_cut`](Self::cmdline_cut) says when there was more. Empty
+    /// for a kernel thread and a zombie. Bytes that are not UTF-8 are
+    /// replaced.
     ///
     /// It is read when the process appears and again when its name
     /// changes, so a process that rewrites its own arguments
@@ -254,10 +276,25 @@ impl Process {
         self.cmdline_read.map(|()| self.cmdline.as_str())
     }
 
+    /// Whether the command line was longer than the [`CMDLINE_KEPT`]
+    /// bytes [`cmdline`](Self::cmdline) keeps of it.
+    #[must_use]
+    pub fn cmdline_cut(&self) -> bool {
+        self.cmdline_cut
+    }
+
     /// Its arguments: the [`cmdline`](Self::cmdline) split at each NUL.
-    /// None when the command line could not be read or is empty.
+    /// None when the command line could not be read or is empty. Of a
+    /// command line that was cut, the word the cut fell in (after the last
+    /// NUL or space kept) is left out, so no argument ends in a part of a
+    /// word: a rewritten title (`setproctitle`), one argument of words
+    /// separated by spaces, keeps its whole words.
     pub fn args(&self) -> impl Iterator<Item = &str> {
-        let text = self.cmdline().unwrap_or("");
+        let mut text = self.cmdline().unwrap_or("");
+        if self.cmdline_cut {
+            let end = text.rfind(['\0', ' ']).unwrap_or(0);
+            text = text[..end].trim_end_matches(['\0', ' ']);
+        }
         text.split('\0').filter(move |_| !text.is_empty())
     }
 

@@ -160,7 +160,7 @@ fn end(proc: &Path, pid: u32) -> io::Result<()> {
 }
 
 /// Gives the process at `dir` `ticks` more of user time.
-fn run(dir: &Path, ticks: u64) -> io::Result<()> {
+pub(crate) fn run(dir: &Path, ticks: u64) -> io::Result<()> {
     let stat = fs::read_to_string(dir.join("stat"))?;
     let (head, fields) = split_stat(&stat)?;
     let mut fields: Vec<String> = fields.split_ascii_whitespace().map(str::to_owned).collect();

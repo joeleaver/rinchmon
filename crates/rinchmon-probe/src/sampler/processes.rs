@@ -122,7 +122,7 @@ impl SharedDemand {
 #[derive(Debug, Clone, Copy)]
 pub struct Processes<'a> {
     /// Every process, in order of pid.
-    pub processes: &'a [Process],
+    pub processes: &'a [Box<Process>],
     /// The apps they make up.
     pub apps: &'a [App],
     /// Each process's place in its app's tree, in the order of
@@ -145,11 +145,13 @@ pub struct Processes<'a> {
 /// reads: all of them when their threads, as `processes` (in order of pid)
 /// last counted them, are within `plan`'s budget, else one of as many
 /// parts as it takes, up to its most.
-fn waits_part(processes: &[Process], asked: &[u32], plan: &ProcessPlan, count: u64) -> Part {
+fn waits_part(processes: &[Box<Process>], asked: &[u32], plan: &ProcessPlan, count: u64) -> Part {
     let threads: u64 = asked
         .iter()
         .filter_map(|&pid| {
-            let at = processes.binary_search_by_key(&pid, Process::pid).ok()?;
+            let at = processes
+                .binary_search_by_key(&pid, |process| process.pid())
+                .ok()?;
             Some(u64::from(processes[at].stat().threads))
         })
         .sum();

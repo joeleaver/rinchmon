@@ -134,7 +134,7 @@ pub struct MemoryCredit {
 /// `scratch` is kept between calls so that a steady sample allocates
 /// nothing. Kernel threads have no memory and are left out.
 pub fn stale_memory(
-    processes: &[Process],
+    processes: &[Box<Process>],
     on_screen: &[u32],
     at: Instant,
     plan: &MemoryPlan,

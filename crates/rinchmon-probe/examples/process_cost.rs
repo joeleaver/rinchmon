@@ -54,7 +54,7 @@ fn main() -> Result<(), ProbeError> {
         processes.len()
     );
     let on_screen = biggest(processes, rows);
-    let every: Vec<u32> = processes.iter().map(Process::pid).collect();
+    let every: Vec<u32> = processes.iter().map(|process| process.pid()).collect();
     each_read(&mut reader, samples, &every, &on_screen)?;
 
     let mut apps = AppTracker::new(&source, 600);
@@ -82,7 +82,7 @@ fn main() -> Result<(), ProbeError> {
 
 /// The pids of the `rows` processes with the most resident memory, in
 /// increasing order.
-fn biggest(processes: &[Process], rows: usize) -> Vec<u32> {
+fn biggest(processes: &[Box<Process>], rows: usize) -> Vec<u32> {
     let mut biggest: Vec<(u64, u32)> = processes
         .iter()
         .map(|process| (process.resident(), process.pid()))
@@ -205,7 +205,7 @@ fn plan(source: &Source, seconds: u32, on_screen: &[u32], memory: MemoryPlan) {
 /// the 95th percentile and the oldest, over the processes it could be read
 /// for; how many show their resident memory because it has not been read
 /// yet, or cannot be; and how many are kernel threads, which have none.
-fn staleness(processes: &[Process], at: Instant) {
+fn staleness(processes: &[Box<Process>], at: Instant) {
     let mut ages: Vec<Duration> = Vec::with_capacity(processes.len());
     let (mut unread, mut unreadable, mut kernel) = (0, 0, 0);
     for process in processes {

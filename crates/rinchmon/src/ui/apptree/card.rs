@@ -65,22 +65,24 @@ pub(super) fn card(
     let opened = untracked(|| {
         latest.with(|frame| {
             let uptime = frame.host.uptime.as_ref().ok().copied();
-            frame
-                .apps
-                .find(id)
-                .map(|(_, row)| (row.card.clone(), uptime))
+            frame.apps.find(id).map(|(_, row)| {
+                let text = |piece| frame.apps.text(piece).to_owned();
+                let card = row.card;
+                let texts = [text(card.folder), text(card.command), text(card.cgroup)];
+                (card, texts, uptime)
+            })
         })
     });
-    let Some((facts, uptime)) = opened else {
+    let Some((facts, [folder, command, cgroup], uptime)) = opened else {
         return rsx! { div {} };
     };
-    let folder = home_relative(&facts.folder);
+    let folder = home_relative(&folder);
     let started = Started(facts.started.zip(uptime), SystemTime::now()).to_string();
     let rows: Vec<(&'static str, String)> = [
         ("Folder", folder),
-        ("Command", facts.command.clone()),
+        ("Command", command),
         ("Started", started),
-        ("cgroup", facts.cgroup.clone()),
+        ("cgroup", cgroup),
     ]
     .into_iter()
     .filter(|(_, value)| !value.is_empty())
