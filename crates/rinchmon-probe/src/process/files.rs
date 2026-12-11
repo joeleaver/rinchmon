@@ -43,6 +43,10 @@ pub(super) struct Files {
     pub(super) sampled: bool,
     /// The processes' `stat` files kept open between samples.
     pub(super) kept: KeptFiles,
+    /// A process the tests end just after its `stat` is read, as one can
+    /// end between two of its reads.
+    #[cfg(test)]
+    pub(super) end_after_stat: Option<u32>,
 }
 
 /// The process ended before its `stat` could be read.
@@ -68,6 +72,11 @@ impl Files {
         // A malformed `stat` is not what the kernel writes; the process is
         // left out rather than shown with nothing known of it.
         let (stat, comm) = parse_stat(&self.buf).map_err(|_| Gone)?;
+        #[cfg(test)]
+        if self.end_after_stat == Some(pid) {
+            std::fs::remove_dir_all(format!("{}/{pid}", self.proc_root))
+                .expect("the test's process ended");
+        }
         let mut replaced = None;
         if process.read && stat.start_ticks != process.stat.start_ticks {
             replaced = Some(process.id());
@@ -123,6 +132,17 @@ impl Files {
                     parse_status(&self.buf).map_err(|error| Unavailable::from(&error))
                 });
                 self.read_cgroup(process);
+                // A process that ended after its `stat` was read has no
+                // `status` or `cgroup` left to read. Kept, it would be in no
+                // unit this sample, and be grouped under its parent: under
+                // pid 1, an app of its own for one sample. It is left out,
+                // as one that ended before its `stat` was read. One still
+                // running whose files cannot be read is kept, as before.
+                if (process.status.is_err() || process.cgroup_read.is_err())
+                    && !self.still_running(process, stat_file)
+                {
+                    return Err(Gone);
+                }
             }
             if exec {
                 self.read_cmdline(process);
@@ -157,6 +177,17 @@ impl Files {
             process.proportional(),
         );
         Ok(replaced)
+    }
+
+    /// Whether `process` is still the one running under its pid: its
+    /// `stat` reads again, with the start time read before.
+    fn still_running(&mut self, process: &Process, stat_file: &mut Option<File>) -> bool {
+        self.set_path(process.pid, "stat");
+        self.kept
+            .read(stat_file, Path::new(&self.path), &mut self.buf)
+            .is_ok()
+            && parse_stat(&self.buf)
+                .is_ok_and(|(stat, _)| stat.start_ticks == process.stat.start_ticks)
     }
 
     /// Points `path` at the file `name` of process `pid`.
