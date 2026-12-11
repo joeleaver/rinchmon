@@ -25,9 +25,9 @@ jobs:
       - uses: ./.github/actions/rust-toolchain
       - uses: ./.github/actions/system-packages
       - uses: ./.github/actions/build-cache
-      - name: The tree soak, twice
+      - name: The tree soak, three times
         run: |
-          for round in 1 2; do
+          for round in 1 2 3; do
             cargo test --release --locked -p rinchmon --test tree_soak -- --ignored --nocapture 2>&1 \
-              | grep -E "growth|test result" | sed 's/; peaks.*//' | cut -c1-400
+              | grep -E "DIAG|growth|test result" | sed 's/; peaks.*//' | cut -c1-900 || true
           done
