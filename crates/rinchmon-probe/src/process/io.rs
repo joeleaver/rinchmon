@@ -9,7 +9,7 @@
 //! when the process dirties it, so a write is counted before it reaches
 //! the disk, and a file truncated before then is counted in
 //! `cancelled_write_bytes` as well (Documentation/filesystems/proc.rst,
-//! "/proc/<pid>/io").
+//! `/proc/<pid>/io`).
 //!
 //! The file is readable only by the process's owner (and with the
 //! `CAP_SYS_PTRACE` capability): another user's process has no I/O to
