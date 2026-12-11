@@ -109,9 +109,10 @@ impl Filter {
             let Some(row) = table.row(at) else { continue };
             let matches = self.matches(row);
             if matches && row.ended.is_none() {
+                // A row without a process is an app.
                 if row.process.is_some() {
                     self.matching.processes += 1;
-                } else if row.parent.is_none() {
+                } else {
                     self.matching.apps += 1;
                 }
             }

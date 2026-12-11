@@ -18,7 +18,8 @@ use crate::ui::Choices;
 pub(in crate::ui) struct TreeFilter {
     /// The text in the field.
     pub(super) text: Signal<String>,
-    /// How many running processes match; `None` while no filter is on.
+    /// How many running apps and processes match; `None` while no filter
+    /// is on.
     pub(super) matching: Signal<Option<Matches>>,
     /// Whether the tree is in Simple mode, which has no filter.
     simple: Memo<bool>,

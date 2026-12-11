@@ -208,6 +208,7 @@ fn a_filter_shows_every_row_it_keeps() {
         table.set_label(app + 1, "app");
     }
     let apps = u32::try_from(2 * SHOWN).expect("a few");
+    // As many processes in app 1 as there are apps.
     let processes = apps;
     for child in 0..processes {
         let id = 1000 + RowId::from(child);
