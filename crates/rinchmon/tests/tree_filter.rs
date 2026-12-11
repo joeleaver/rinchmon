@@ -1,6 +1,6 @@
 //! Typing to filter a tree, in the window: in Advanced mode a panel's keys
 //! go to its filter field, its tree shows what matches and says how many
-//! processes do, Esc clears it, and Simple mode has none.
+//! apps and processes do, Esc clears it, and Simple mode has none.
 
 #[expect(
     dead_code,
@@ -23,7 +23,7 @@ const LOAD_LABELS: &str = "[data-area=load] .rinchmon-apptree-label";
 const LOAD_FIELD: &str = "[data-area=load] .rinchmon-filter-field";
 const MEM_FIELD: &str = "[data-area=mem] .rinchmon-filter-field";
 
-/// Load's count of the processes that match.
+/// Load's count of the apps and processes that match.
 const LOAD_COUNT: &str = "[data-area=load] .rinchmon-filter-count";
 
 /// The desktop's window, once Load's tree shows its apps.
@@ -93,9 +93,15 @@ fn typing_in_a_panel_filters_its_tree_and_esc_clears_it() {
         labels.iter().any(|label| label.contains("konsole")),
         "its process: {labels:?}"
     );
+    // The app, by its name, counted apart from its processes.
     let count = app.text(LOAD_COUNT);
+    let (apps, processes) = count.split_once(" · ").expect("two counts");
     assert!(
-        count.ends_with("process") || count.ends_with("processes"),
+        apps.ends_with(" app") || apps.ends_with(" apps"),
+        "{count:?}"
+    );
+    assert!(
+        processes.ends_with(" process") || processes.ends_with(" processes"),
         "{count:?}"
     );
 

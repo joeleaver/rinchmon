@@ -1,5 +1,5 @@
 //! Typing to filter a tree: which rows match the text, which hold a
-//! match below them, and how many processes match.
+//! match below them, and how many apps and processes match.
 //!
 //! An app matches on its name; a process on its name, its command line
 //! (as much of it as a row keeps, [`CARD_TEXT`](crate::apptable::CARD_TEXT)
@@ -7,7 +7,10 @@
 //! whatever their case. A row shows while a filter is on when it matches,
 //! when it is under a row that matches (an app found by its name keeps its
 //! processes), or when a match is under it; a row with a match under it
-//! opens to show it ([`Order::lines`](super::Order::lines)).
+//! opens to show it ([`Order::lines`](super::Order::lines)). An app found
+//! by its name stays closed, so that a common name doesn't open every
+//! process under it, and is counted as an app, apart from the processes
+//! that match themselves: the count names only rows that show.
 //!
 //! The marks are made again on every sample into buffers kept from one
 //! sample to the next, so a steady sample allocates nothing.
@@ -33,6 +36,16 @@ impl Mark {
     }
 }
 
+/// How many running apps and processes match, each by its own name,
+/// command line or pid.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Matches {
+    /// The apps whose name matches.
+    pub apps: u32,
+    /// The processes that match.
+    pub processes: u32,
+}
+
 /// A tree's filter: the text, and what it makes of the rows of the last
 /// table it was given.
 #[derive(Debug, Default)]
@@ -45,11 +58,10 @@ pub struct Filter {
     pid: Option<u32>,
     /// Each row's mark, by its index in the table.
     marks: Vec<Mark>,
-    /// The processes that match, as of the last marking.
-    matching: u32,
-    /// Rows waiting to be walked, with whether a row above them matches
-    /// and whether their app does.
-    stack: Vec<(u32, bool, bool)>,
+    /// The apps and processes that match, as of the last marking.
+    matching: Matches,
+    /// Rows waiting to be walked, with whether a row above them matches.
+    stack: Vec<(u32, bool)>,
 }
 
 impl Filter {
@@ -86,29 +98,31 @@ impl Filter {
     pub fn mark(&mut self, table: &AppTable) {
         let rows = table.rows();
         self.marks.clear();
-        self.matching = 0;
+        self.matching = Matches::default();
         if !self.is_on() {
             return;
         }
         self.marks.resize(rows.len(), Mark::default());
         self.stack.clear();
-        self.stack
-            .extend(table.apps().map(|(at, _)| (at, false, false)));
-        while let Some((at, under, in_app)) = self.stack.pop() {
+        self.stack.extend(table.apps().map(|(at, _)| (at, false)));
+        while let Some((at, under)) = self.stack.pop() {
             let Some(row) = table.row(at) else { continue };
             let matches = self.matches(row);
-            let running = row.process.is_some() && row.ended.is_none();
-            self.matching += u32::from(running && (matches || in_app));
+            if matches && row.ended.is_none() {
+                if row.process.is_some() {
+                    self.matching.processes += 1;
+                } else if row.parent.is_none() {
+                    self.matching.apps += 1;
+                }
+            }
             self.marks[at as usize] = Mark {
                 matches,
                 under,
                 above: false,
             };
             let below = under || matches;
-            // An app found by its name: every process in it matches.
-            let in_app = in_app || (row.parent.is_none() && matches);
             self.stack
-                .extend(table.children(at).map(|(child, _)| (child, below, in_app)));
+                .extend(table.children(at).map(|(child, _)| (child, below)));
         }
         // Each match marks the rows above it, up to one marked already.
         for at in 0..rows.len() {
@@ -134,11 +148,10 @@ impl Filter {
         self.marks.get(at as usize).copied().unwrap_or_default()
     }
 
-    /// How many running processes match, as of the last marking: those that
-    /// match themselves, and those of an app found by its name. `None` when
-    /// the filter is off.
+    /// How many running apps and processes match, as of the last marking.
+    /// `None` when the filter is off.
     #[must_use]
-    pub fn matching(&self) -> Option<u32> {
+    pub fn matching(&self) -> Option<Matches> {
         self.is_on().then_some(self.matching)
     }
 

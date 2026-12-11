@@ -17,7 +17,7 @@ mod order;
 #[cfg(test)]
 mod tests;
 
-pub use filter::{Filter, Mark};
+pub use filter::{Filter, Mark, Matches};
 pub use order::{Order, RESORT_EVERY, anchor};
 
 use crate::apptable::{AppTable, Row, RowId};

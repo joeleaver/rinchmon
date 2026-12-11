@@ -42,8 +42,12 @@ fn table(order: &[usize]) -> AppTable {
     table
 }
 
-/// The lines `text` filters `table` to, as (row, depth, open).
-fn filtered(table: &AppTable, shown: &Shown, text: &str) -> (Vec<(RowId, u8, bool)>, Option<u32>) {
+/// A line, as (row, depth, open).
+type Seen = (RowId, u8, bool);
+
+/// The lines `text` filters `table` to, and how many (apps, processes)
+/// match.
+fn filtered(table: &AppTable, shown: &Shown, text: &str) -> (Vec<Seen>, Option<(u32, u32)>) {
     let mut order = Order::default();
     order.resort(table, SortBy::Threads, Instant::now());
     let mut filter = Filter::default();
@@ -51,10 +55,16 @@ fn filtered(table: &AppTable, shown: &Shown, text: &str) -> (Vec<(RowId, u8, boo
     filter.mark(table);
     let mut lines = Vec::new();
     order.lines(table, shown, false, &filter, &mut lines);
-    (ids(&lines), filter.matching())
+    (ids(&lines), counts(&filter))
 }
 
-fn ids(lines: &[Line]) -> Vec<(RowId, u8, bool)> {
+fn counts(filter: &Filter) -> Option<(u32, u32)> {
+    filter
+        .matching()
+        .map(|matches| (matches.apps, matches.processes))
+}
+
+fn ids(lines: &[Line]) -> Vec<Seen> {
     lines
         .iter()
         .map(|line| (line.id, line.depth, line.open))
@@ -69,22 +79,31 @@ fn a_match_shows_with_the_rows_above_it_opened() {
     // above it, opened to show it.
     assert_eq!(
         filtered(&table, &shown, "  HTTP.Server "),
-        (vec![(2, 0, true), (20, 1, true), (21, 2, false)], Some(1))
+        (
+            vec![(2, 0, true), (20, 1, true), (21, 2, false)],
+            Some((0, 1))
+        )
     );
     // A process's name: the one that matches, not its parent.
     assert_eq!(
         filtered(&table, &shown, "web content"),
-        (vec![(1, 0, true), (10, 1, true), (11, 2, false)], Some(1))
+        (
+            vec![(1, 0, true), (10, 1, true), (11, 2, false)],
+            Some((0, 1))
+        )
     );
-    // Both of Firefox's processes, by their command lines; the app by its
-    // name. Matches above matches stay open.
+    // Both of Firefox's processes, by their command lines, counted apart
+    // from the app, by its name. Matches above matches stay open.
     assert_eq!(
         filtered(&table, &shown, "firefox"),
-        (vec![(1, 0, true), (10, 1, true), (11, 2, false)], Some(2))
+        (
+            vec![(1, 0, true), (10, 1, true), (11, 2, false)],
+            Some((1, 2))
+        )
     );
     assert_eq!(
         filtered(&table, &shown, "nothing like it"),
-        (vec![], Some(0))
+        (vec![], Some((0, 0)))
     );
 }
 
@@ -95,17 +114,20 @@ fn a_number_matches_its_pid_exactly() {
     // closed: python is under it, but does not match.
     assert_eq!(
         filtered(&table, &Shown::default(), "200"),
-        (vec![(2, 0, true), (20, 1, false)], Some(1))
+        (vec![(2, 0, true), (20, 1, false)], Some((0, 1)))
     );
     // A number in a command line matches as text does.
     assert_eq!(
         filtered(&table, &Shown::default(), "8080"),
-        (vec![(2, 0, true), (20, 1, true), (21, 2, false)], Some(1))
+        (
+            vec![(2, 0, true), (20, 1, true), (21, 2, false)],
+            Some((0, 1))
+        )
     );
     // A sign makes it text: no name or command line holds `+200`.
     assert_eq!(
         filtered(&table, &Shown::default(), "+200"),
-        (vec![], Some(0))
+        (vec![], Some((0, 0)))
     );
 }
 
@@ -113,16 +135,16 @@ fn a_number_matches_its_pid_exactly() {
 fn an_app_found_by_its_name_keeps_its_processes() {
     let table = table(&[0, 1, 2, 3, 4]);
     let mut shown = Shown::default();
-    // containerd is not named Docker, but is in it: counted, and shown
-    // when the app is opened.
+    // containerd is not named Docker, but is in it: shown when the app
+    // is opened. Closed, the app is what is counted, not its process.
     assert_eq!(
         filtered(&table, &shown, "docker"),
-        (vec![(3, 0, false)], Some(1))
+        (vec![(3, 0, false)], Some((1, 0)))
     );
     shown.set_open(3, true, true);
     assert_eq!(
         filtered(&table, &shown, "docker"),
-        (vec![(3, 0, true), (30, 1, false)], Some(1))
+        (vec![(3, 0, true), (30, 1, false)], Some((1, 0)))
     );
 }
 
@@ -185,7 +207,8 @@ fn a_filter_shows_every_row_it_keeps() {
         table.add_row(app + 1, None, 0, 1.0);
         table.set_label(app + 1, "app");
     }
-    let processes = u32::try_from(2 * SHOWN).expect("a few");
+    let apps = u32::try_from(2 * SHOWN).expect("a few");
+    let processes = apps;
     for child in 0..processes {
         let id = 1000 + RowId::from(child);
         table.add_row(id, Some(1), 0, 1.0);
@@ -194,7 +217,13 @@ fn a_filter_shows_every_row_it_keeps() {
     }
     let (lines, matching) = filtered(&table, &Shown::default(), "app");
     assert_eq!(lines.len(), 2 * SHOWN);
-    assert_eq!(matching, Some(processes), "app 1's processes");
+    assert_eq!(
+        matching,
+        Some((apps, 0)),
+        "the apps, and none of app 1's processes"
+    );
+    let (_, matching) = filtered(&table, &Shown::default(), "worker");
+    assert_eq!(matching, Some((0, processes)));
     let (lines, _) = filtered(&table, &Shown::default(), "worker");
     assert_eq!(lines.len(), 1 + 2 * SHOWN, "app 1, open, and its processes");
 }
@@ -218,9 +247,9 @@ fn rows_keep_their_identity_and_place_over_samples() {
     order.lines(&table, &shown, false, &filter, &mut next);
     assert_eq!(lines, next, "the same rows, in the same places");
     assert_eq!(
-        filter.matching(),
-        Some(1),
-        "an ended process is not counted"
+        counts(&filter),
+        Some((1, 1)),
+        "Firefox, and firefox: an ended process is not counted"
     );
 }
 

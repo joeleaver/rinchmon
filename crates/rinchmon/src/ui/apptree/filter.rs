@@ -8,6 +8,7 @@ use rinch::prelude::*;
 use rinch::reactive::{Effect, untracked};
 
 use super::TreeKind;
+use crate::apptree::Matches;
 use crate::settings::Detail;
 use crate::ui::Choices;
 
@@ -18,7 +19,7 @@ pub(in crate::ui) struct TreeFilter {
     /// The text in the field.
     pub(super) text: Signal<String>,
     /// How many running processes match; `None` while no filter is on.
-    pub(super) matching: Signal<Option<u32>>,
+    pub(super) matching: Signal<Option<Matches>>,
     /// Whether the tree is in Simple mode, which has no filter.
     simple: Memo<bool>,
 }
@@ -50,18 +51,33 @@ impl TreeFilter {
     }
 }
 
-/// How many processes match, as the header says it.
+/// How many apps and processes match, as the header says it: each count
+/// that isn't zero, apps first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Matching(Option<u32>);
+struct Matching(Option<Matches>);
 
 impl fmt::Display for Matching {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.0 {
-            None => Ok(()),
-            Some(0) => f.write_str("no match"),
-            Some(1) => f.write_str("1 process"),
-            Some(count) => write!(f, "{count} processes"),
+        let Some(Matches { apps, processes }) = self.0 else {
+            return Ok(());
+        };
+        let counts = [(apps, "app", "apps"), (processes, "process", "processes")];
+        let mut first = true;
+        for (count, one, many) in counts {
+            if count == 0 {
+                continue;
+            }
+            if !first {
+                f.write_str(" · ")?;
+            }
+            first = false;
+            let noun = if count == 1 { one } else { many };
+            write!(f, "{count} {noun}")?;
         }
+        if first {
+            f.write_str("no match")?;
+        }
+        Ok(())
     }
 }
 
@@ -147,14 +163,18 @@ fn typed(key: &str) -> Option<char> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Matching, typed};
+    use super::{Matches, Matching, typed};
 
     #[test]
-    fn the_count_says_how_many_processes_match() {
+    fn the_count_says_how_many_apps_and_processes_match() {
+        let said = |apps, processes| Matching(Some(Matches { apps, processes })).to_string();
         assert_eq!(Matching(None).to_string(), "");
-        assert_eq!(Matching(Some(0)).to_string(), "no match");
-        assert_eq!(Matching(Some(1)).to_string(), "1 process");
-        assert_eq!(Matching(Some(12)).to_string(), "12 processes");
+        assert_eq!(said(0, 0), "no match");
+        assert_eq!(said(0, 1), "1 process");
+        assert_eq!(said(0, 12), "12 processes");
+        assert_eq!(said(1, 0), "1 app");
+        assert_eq!(said(2, 5), "2 apps · 5 processes");
+        assert_eq!(said(1, 1), "1 app · 1 process");
     }
 
     #[test]
