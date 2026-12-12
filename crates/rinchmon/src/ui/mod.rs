@@ -25,6 +25,8 @@ mod glance;
 mod gpus;
 mod load;
 mod memory;
+#[cfg(test)]
+mod motion_tests;
 mod mounts;
 mod temps;
 mod text;

@@ -16,34 +16,50 @@ const START: f64 = 160.0;
 /// The main arc's radius.
 pub(super) const RADIUS: f64 = 25.0;
 
-/// An arc from the start through `share` of the sweep, of radius `radius`,
-/// as a path `d`; nothing for a share too small to see.
+/// The whole arc of radius `radius`, from the start through the sweep, as a
+/// path `d`. A dial's track and its value are both this path: the value is
+/// drawn as a dash along it ([`Fill`]), so a new value moves the dash's end
+/// and rinch can ease it, where a new `d` would redraw the shape.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Arc {
-    /// How much of the sweep it covers, 0 to 1.
-    pub share: Option<f64>,
-    /// Its radius.
-    pub radius: f64,
-}
+pub(super) struct Arc(pub f64);
 
 impl fmt::Display for Arc {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Some(share) = self.share.filter(|share| *share > 0.005) else {
-            return Ok(());
-        };
-        let share = share.min(1.0);
+        let r = self.0;
         let point = |degrees: f64| {
             let radians = degrees.to_radians();
-            (
-                CENTRE.0 + self.radius * radians.cos(),
-                CENTRE.1 + self.radius * radians.sin(),
-            )
+            (CENTRE.0 + r * radians.cos(), CENTRE.1 + r * radians.sin())
         };
         let (x0, y0) = point(START);
-        let (x1, y1) = point(START + SWEEP * share);
-        let large = u8::from(SWEEP * share > 180.0);
-        let r = self.radius;
+        let (x1, y1) = point(START + SWEEP);
+        let large = u8::from(SWEEP > 180.0);
         write!(f, "M{x0:.2} {y0:.2} A{r} {r} 0 {large} 1 {x1:.2} {y1:.2}")
+    }
+}
+
+/// The length a value arc's `pathLength` gives it, which its dash offset
+/// counts in: a share of the arc is that many hundredths of it.
+const PATH_LENGTH: &str = "100";
+
+/// The dash offset that hides a value arc entirely: a dash that ends before
+/// the path starts. The stylesheet's dash pattern (`100 200`, one dash and a
+/// gap twice its length) leaves the rest of the path in the gap.
+const HIDDEN: f64 = 101.0;
+
+/// A value arc's style: its colour, `stroke`, and the dash offset that
+/// shows `share` of the arc (0 to 1). A share too small to see shows
+/// nothing, where a round cap would draw a dot. The stylesheet eases the
+/// offset from one sample to the next.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Fill(pub Option<f64>, pub &'static str);
+
+impl fmt::Display for Fill {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let offset = match self.0.filter(|share| share.is_finite() && *share > 0.005) {
+            Some(share) => 100.0 * (1.0 - share.min(1.0)),
+            None => HIDDEN,
+        };
+        write!(f, "{}; stroke-dashoffset: {offset:.2}", self.1)
     }
 }
 
@@ -58,11 +74,7 @@ fn level_stroke(share: Option<f64>) -> &'static str {
 
 /// A full track's path.
 fn track(radius: f64) -> String {
-    Arc {
-        share: Some(1.0),
-        radius,
-    }
-    .to_string()
+    Arc(radius).to_string()
 }
 
 /// The track's style.
@@ -89,9 +101,10 @@ pub(super) fn dial(
                     style: TRACK,
                 }
                 path {
-                    d: {move || Arc { share: share.get(), radius: RADIUS }},
+                    class: "rinchmon-gauge-fill",
+                    d: {track(RADIUS)}, pathLength: PATH_LENGTH,
                     fill: "none", stroke-width: "6", stroke-linecap: "round",
-                    style: {move || level_stroke(share.get())},
+                    style: {move || Fill(share.get(), level_stroke(share.get()))},
                 }
             }
             div { class: "rinchmon-gauge-figure",
@@ -157,16 +170,22 @@ pub(super) fn rings(label: &'static str, rings: [Ring; 3]) -> NodeHandle {
                 path { d: {track(radius(1))}, fill: "none", stroke-width: "5.5", stroke-linecap: "round", style: TRACK }
                 path { d: {track(radius(2))}, fill: "none", stroke-width: "5.5", stroke-linecap: "round", style: TRACK }
                 path {
-                    d: {move || Arc { share: outer.share.get(), radius: radius(0) }},
-                    fill: "none", stroke-width: "5.5", stroke-linecap: "round", style: {outer.stroke},
+                    class: "rinchmon-gauge-fill",
+                    d: {track(radius(0))}, pathLength: PATH_LENGTH,
+                    fill: "none", stroke-width: "5.5", stroke-linecap: "round",
+                    style: {move || Fill(outer.share.get(), outer.stroke)},
                 }
                 path {
-                    d: {move || Arc { share: middle.share.get(), radius: radius(1) }},
-                    fill: "none", stroke-width: "5.5", stroke-linecap: "round", style: {middle.stroke},
+                    class: "rinchmon-gauge-fill",
+                    d: {track(radius(1))}, pathLength: PATH_LENGTH,
+                    fill: "none", stroke-width: "5.5", stroke-linecap: "round",
+                    style: {move || Fill(middle.share.get(), middle.stroke)},
                 }
                 path {
-                    d: {move || Arc { share: inner.share.get(), radius: radius(2) }},
-                    fill: "none", stroke-width: "5.5", stroke-linecap: "round", style: {inner.stroke},
+                    class: "rinchmon-gauge-fill",
+                    d: {track(radius(2))}, pathLength: PATH_LENGTH,
+                    fill: "none", stroke-width: "5.5", stroke-linecap: "round",
+                    style: {move || Fill(inner.share.get(), inner.stroke)},
                 }
             }
             span { class: "rinchmon-gauge-label", {label} }
@@ -176,41 +195,43 @@ pub(super) fn rings(label: &'static str, rings: [Ring; 3]) -> NodeHandle {
 
 #[cfg(test)]
 mod tests {
-    use super::{Arc, RADIUS};
+    use super::{Arc, Fill, RADIUS};
+
+    const OK: &str = "stroke: var(--rinchmon-color-gauge-ok)";
 
     #[test]
-    fn an_arc_runs_clockwise_from_the_lower_left() {
-        let full = Arc {
-            share: Some(1.0),
-            radius: RADIUS,
-        }
-        .to_string();
-        assert_eq!(full, "M8.51 41.55 A25 25 0 1 1 55.49 41.55");
-        let half = Arc {
-            share: Some(0.5),
-            radius: RADIUS,
-        }
-        .to_string();
-        assert_eq!(half, "M8.51 41.55 A25 25 0 0 1 32.00 8.00");
+    fn the_arc_runs_clockwise_from_the_lower_left() {
+        assert_eq!(
+            Arc(RADIUS).to_string(),
+            "M8.51 41.55 A25 25 0 1 1 55.49 41.55"
+        );
     }
 
     #[test]
-    fn an_empty_arc_draws_nothing() {
+    fn a_fill_shows_its_share_of_the_arc() {
         assert_eq!(
-            Arc {
-                share: Some(0.0),
-                radius: RADIUS
-            }
-            .to_string(),
-            ""
+            Fill(Some(1.0), OK).to_string(),
+            "stroke: var(--rinchmon-color-gauge-ok); stroke-dashoffset: 0.00"
         );
         assert_eq!(
-            Arc {
-                share: None,
-                radius: RADIUS
-            }
-            .to_string(),
-            ""
+            Fill(Some(0.25), OK).to_string(),
+            "stroke: var(--rinchmon-color-gauge-ok); stroke-dashoffset: 75.00"
         );
+        assert_eq!(
+            Fill(Some(1.5), OK).to_string(),
+            "stroke: var(--rinchmon-color-gauge-ok); stroke-dashoffset: 0.00",
+            "a share over 1 fills the arc and no more"
+        );
+    }
+
+    #[test]
+    fn an_empty_fill_draws_nothing() {
+        for share in [Some(0.0), Some(0.004), Some(-1.0), Some(f64::NAN), None] {
+            assert_eq!(
+                Fill(share, OK).to_string(),
+                "stroke: var(--rinchmon-color-gauge-ok); stroke-dashoffset: 101.00",
+                "{share:?}"
+            );
+        }
     }
 }

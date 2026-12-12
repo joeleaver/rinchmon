@@ -380,3 +380,14 @@
   color:var(--rinch-color-dimmed);background:var(--rinchmon-color-graph);border:var(--rinchmon-graph-border);border-radius:var(--rinchmon-graph-radius)}
 .rinchmon-process-graph[data-unavailable=false] .rinchmon-process-unavailable{display:none}
 .rinchmon-process-graph-title{margin:0;font-size:var(--rinch-font-size-xs);font-weight:var(--rinchmon-weight-strong);color:var(--rinch-color-dimmed)}
+/* Motion: each bar's fill and each dial's arc eases to a new sample over a
+   quarter second, through rinch's transitions; graphs step once a sample.
+   A dial's arc is a dash along the whole arc (pathLength 100): its offset
+   is the share left empty, so the pattern is one dash and a gap long enough
+   that no second dash shows. Nothing moves when the desktop asks for
+   reduced motion. */
+.rinchmon-seg,.rinchmon-meter-fill,.rinchmon-temp-fill,.rinchmon-capbar-part{transition:width 250ms ease-out}
+.rinchmon-gauge-fill{stroke-dasharray:100 200;transition:stroke-dashoffset 250ms ease-out}
+@media (prefers-reduced-motion: reduce) {
+  .rinchmon-seg,.rinchmon-meter-fill,.rinchmon-temp-fill,.rinchmon-capbar-part,.rinchmon-gauge-fill{transition:none}
+}
