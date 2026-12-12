@@ -127,10 +127,13 @@ pub struct Process {
     /// the cut fell.
     cmdline_cut: Cut,
     cmdline_read: Result<(), Unavailable>,
+    /// The working folder: the link's target as the kernel wrote it, or a
+    /// lossy copy of it when it is not UTF-8.
     cwd: String,
-    /// The link's target as the kernel wrote it, which need not be UTF-8,
-    /// to tell whether it changed.
-    cwd_raw: Vec<u8>,
+    /// The link's target when it is not UTF-8, to tell whether it changed;
+    /// empty when [`cwd`](Self::cwd) is the target itself, as nearly
+    /// always, so a folder is held once.
+    cwd_not_utf8: Vec<u8>,
     cwd_read: Result<(), Unavailable>,
     project: Option<Project>,
     cgroup: String,
@@ -169,7 +172,7 @@ impl Process {
             cmdline_cut: Cut::Whole,
             cmdline_read: UNREAD,
             cwd: String::new(),
-            cwd_raw: Vec::new(),
+            cwd_not_utf8: Vec::new(),
             cwd_read: UNREAD,
             project: None,
             cgroup: String::new(),
@@ -202,7 +205,7 @@ impl Process {
         self.cmdline_cut = Cut::Whole;
         self.cmdline_read = UNREAD;
         self.cwd.clear();
-        self.cwd_raw.clear();
+        self.cwd_not_utf8.clear();
         self.cwd_read = UNREAD;
         self.project = None;
         self.cgroup.clear();
@@ -321,6 +324,16 @@ impl Process {
     /// `NotFound`.
     pub fn cwd(&self) -> Result<&str, Unavailable> {
         self.cwd_read.map(|()| self.cwd.as_str())
+    }
+
+    /// Whether the working folder last read is `target`, as the kernel
+    /// wrote it.
+    fn cwd_is(&self, target: &[u8]) -> bool {
+        if self.cwd_not_utf8.is_empty() {
+            self.cwd.as_bytes() == target
+        } else {
+            self.cwd_not_utf8 == target
+        }
     }
 
     /// The project its working folder is in, when that folder is in a git
