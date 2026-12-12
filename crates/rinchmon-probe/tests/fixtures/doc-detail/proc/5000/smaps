@@ -1,0 +1,54 @@
+000000400000-000000401000 r--p 00000000 08:01 1001                      /usr/bin/server
+Size:                  4 kB
+Rss:                   4 kB
+Pss:                   4 kB
+Swap:                  0 kB
+VmFlags: rd mr mw me
+000000401000-000000480000 r-xp 00000000 08:01 1001                      /usr/bin/server
+Size:                508 kB
+Rss:                 300 kB
+Pss:                 300 kB
+Swap:                  0 kB
+VmFlags: rd mr mw me
+000000600000-000000700000 rw-p 00000000 00:00 0                         [heap]
+Size:               1024 kB
+Rss:                 900 kB
+Pss:                 900 kB
+Swap:                256 kB
+VmFlags: rd mr mw me
+7f0000000000-7f0000100000 rw-s 00000000 00:01 2002                      /memfd:wayland-shm (deleted)
+Size:               1024 kB
+Rss:                 256 kB
+Pss:                 128 kB
+Swap:                  0 kB
+VmFlags: rd mr mw me
+7f0000100000-7f0000200000 rw-p 00000000 00:00 0
+Size:               1024 kB
+Rss:                 400 kB
+Pss:                 400 kB
+Swap:                256 kB
+VmFlags: rd mr mw me
+7f0000200000-7f0000300000 rw-p 00000000 00:00 0                         [anon:arena]
+Size:               1024 kB
+Rss:                 100 kB
+Pss:                 100 kB
+Swap:                  0 kB
+VmFlags: rd mr mw me
+7f0000300000-7f0000400000 r--p 00000000 08:01 3003                      /usr/share/fonts/a font.ttf
+Size:               1024 kB
+Rss:                  60 kB
+Pss:                  30 kB
+Swap:                  0 kB
+VmFlags: rd mr mw me
+7ffd00000000-7ffd00021000 rw-p 00000000 00:00 0                         [stack]
+Size:                132 kB
+Rss:                  24 kB
+Pss:                  24 kB
+Swap:                  0 kB
+VmFlags: rd mr mw me
+7ffd00100000-7ffd00102000 r-xp 00000000 00:00 0                         [vdso]
+Size:                  8 kB
+Rss:                   8 kB
+Pss:                   0 kB
+Swap:                  0 kB
+VmFlags: rd mr mw me

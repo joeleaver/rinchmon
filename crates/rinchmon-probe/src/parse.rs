@@ -35,6 +35,16 @@ pub(crate) fn seconds(field: &str) -> Option<Duration> {
     Some(Duration::new(secs, nanos))
 }
 
+/// A size written as `   1234 kB`, in bytes.
+pub(crate) fn kibibytes(value: &str, line: usize, name: &str) -> Result<u64, ParseError> {
+    let mut fields = value.split_ascii_whitespace();
+    let count = counter(fields.next(), line, name)?;
+    match fields.next() {
+        Some("kB") => Ok(count.saturating_mul(1024)),
+        _ => Err(ParseError::new(line, format!("`{name}` is not in kB"))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

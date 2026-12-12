@@ -1,7 +1,7 @@
 //! Pure parsers for the files under `/proc/<pid>/`.
 
 use crate::error::ParseError;
-use crate::parse::counter;
+use crate::parse::{counter, kibibytes};
 
 /// The kernel's flag for a kernel thread (`PF_KTHREAD`) in the `flags`
 /// field of `/proc/<pid>/stat`.
@@ -222,16 +222,6 @@ pub fn parse_status(text: &str) -> Result<Status, ParseError> {
         Ok(status)
     } else {
         Err(ParseError::new(1, "no `Uid` line"))
-    }
-}
-
-/// A size written as `   1234 kB`, in bytes.
-fn kibibytes(value: &str, line: usize, name: &str) -> Result<u64, ParseError> {
-    let mut fields = value.split_ascii_whitespace();
-    let count = counter(fields.next(), line, name)?;
-    match fields.next() {
-        Some("kB") => Ok(count.saturating_mul(1024)),
-        _ => Err(ParseError::new(line, format!("`{name}` is not in kB"))),
     }
 }
 
