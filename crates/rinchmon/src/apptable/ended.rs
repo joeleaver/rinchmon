@@ -1,6 +1,6 @@
 //! The rows that ended: before a fill writes the new sample's rows over
 //! the old, the old rows the new sample has no row for are kept aside,
-//! with their text, and after it they are added back, marked, until
+//! with their text and units, and after it they are added back, marked, until
 //! [`ENDED_FOR`] after they ended.
 //!
 //! Only those rows are kept aside, rather than the whole last sample's: on
@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use rinchmon_probe::room::make_room;
 
-use super::{AppTable, ENDED_FOR, Row, RowId, Text};
+use super::{AppTable, ENDED_FOR, Row, RowId, Text, Unit};
 
 /// What became of each of the last sample's rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,8 +28,9 @@ enum Fate {
 #[derive(Debug, Default)]
 pub(super) struct Ended {
     /// The rows, parents before their children, each with its parent's
-    /// identity; their text is in [`text`](Self::text).
-    rows: Vec<(Row, Option<RowId>)>,
+    /// identity and, for an app, its unit; their text is in
+    /// [`text`](Self::text).
+    rows: Vec<(Row, Option<RowId>, Option<Unit>)>,
     /// The rows' text.
     text: String,
     /// What became of each of the last sample's rows, by its index.
@@ -72,9 +73,14 @@ impl AppTable {
             let mut kept = *row;
             kept.ended = Some(ended_at);
             move_text(&mut kept, &self.text, &mut ended.text);
+            let unit = kept
+                .unit
+                .take()
+                .and_then(|at| self.units.get(at as usize))
+                .copied();
             let len = ended.rows.len();
             make_room(&mut ended.rows, len + 1);
-            ended.rows.push((kept, parent));
+            ended.rows.push((kept, parent, unit));
         }
     }
 
@@ -82,7 +88,7 @@ impl AppTable {
     /// parents.
     pub(super) fn add_ended(&mut self) {
         for at in 0..self.ended.rows.len() {
-            let (row, parent) = self.ended.rows[at];
+            let (row, parent, unit) = self.ended.rows[at];
             let parent = match parent {
                 None => None,
                 Some(id) => match self.index.get(&id) {
@@ -91,7 +97,14 @@ impl AppTable {
                 },
             };
             let new = self.slot(row.id, parent);
+            let unit = unit.map(|unit| {
+                let units = self.units.len();
+                make_room(&mut self.units, units + 1);
+                self.units.push(unit);
+                u32::try_from(units).unwrap_or(u32::MAX)
+            });
             let slot = &mut self.rows[new as usize];
+            slot.unit = unit;
             slot.process = row.process;
             slot.label = row.label;
             slot.tag = row.tag;

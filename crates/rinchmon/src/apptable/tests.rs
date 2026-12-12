@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use rinchmon_probe::Source;
 use rinchmon_probe::sampler::{Collectors, ProcessPlan, SharedDemand};
 
-use super::{AppTable, CARD_TEXT, ENDED_FOR, Row};
+use super::{AppTable, CARD_TEXT, ENDED_FOR, Row, Unit};
 
 /// Writes a process under `root`'s `proc/`, in the cgroup `cgroup`, as the
 /// kernel writes its files.
@@ -74,7 +74,7 @@ fn instances_merge_by_desktop_entry_down_to_processes() {
     fill(&mut table, &mut collectors, Instant::now());
     assert!(table.is_read());
     let (at, firefox) = app(&table, "firefox");
-    assert_eq!(firefox.card.instances, 2);
+    assert_eq!(table.unit(firefox).instances, 2);
     assert_eq!(firefox.figures.processes, 4);
     assert_eq!(firefox.depth, 0);
     assert_eq!(table.text(firefox.tag), "app");
@@ -341,4 +341,53 @@ fn shown_text(table: &AppTable) -> usize {
         .iter()
         .map(|row| table.says(row).into_iter().map(str::len).sum::<usize>())
         .sum()
+}
+
+#[test]
+fn an_apps_unit_memory_is_kept_apart_and_stays_with_its_row_when_it_ends() {
+    let dir = machine();
+    let root = dir.path();
+    std::fs::write(
+        root.join("proc/mounts"),
+        "cgroup2 /sys/fs/cgroup cgroup2 rw 0 0\n",
+    )
+    .expect("written");
+    for (scope, bytes) in [("900", "1000"), ("950", "2000")] {
+        let cgroup = root.join(format!(
+            "sys/fs/cgroup{FIREFOX}/app-org.mozilla.firefox-{scope}.scope"
+        ));
+        std::fs::create_dir_all(&cgroup).expect("a cgroup");
+        std::fs::write(cgroup.join("memory.current"), format!("{bytes}\n")).expect("written");
+    }
+    let mut collectors = collectors(root);
+    let mut table = AppTable::default();
+    let start = Instant::now();
+    fill(&mut table, &mut collectors, start);
+    let unit = table.unit(app(&table, "firefox").1);
+    assert_eq!(
+        (unit.instances, unit.charged),
+        (2, Some(3_000)),
+        "both scopes' memory, summed"
+    );
+    for row in table.rows().iter().filter(|row| row.pid().is_some()) {
+        assert_eq!(table.unit(row), Unit::default(), "a process has no unit");
+    }
+    let mut copy = AppTable::default();
+    copy.clone_from(&table);
+    assert_eq!(copy.unit(app(&copy, "firefox").1), unit);
+
+    for pid in [900, 901, 950, 951] {
+        std::fs::remove_dir_all(root.join(format!("proc/{pid}"))).expect("ended");
+    }
+    let later = start + Duration::from_secs(1);
+    fill(&mut table, &mut collectors, later);
+    let (_, ended) = app(&table, "firefox");
+    assert!(ended.ended.is_some(), "greyed for a while");
+    assert_eq!(table.unit(ended), unit, "its unit's memory as last read");
+    fill(&mut table, &mut collectors, later + ENDED_FOR);
+    assert!(
+        table
+            .apps()
+            .all(|(_, row)| table.text(row.label) != "firefox")
+    );
 }
