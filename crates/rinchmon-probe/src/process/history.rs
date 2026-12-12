@@ -218,7 +218,11 @@ impl ProcessHistories {
     /// kept for the next to need one.
     #[must_use]
     pub fn columns_held(&self) -> usize {
-        let running: usize = self.entries.iter().map(|entry| entry.points.columns()).sum();
+        let running: usize = self
+            .entries
+            .iter()
+            .map(|entry| entry.points.columns())
+            .sum();
         running + self.spares.columns()
     }
 

@@ -91,7 +91,9 @@ fn kernel_thread_reading(read: &[u64]) -> Vec<f32> {
 
 /// Whether `rates` hold more than one value.
 fn read_varies(rates: &[f32]) -> bool {
-    rates.windows(2).any(|pair| pair[0] != pair[1])
+    rates
+        .windows(2)
+        .any(|pair| pair[0].to_bits() != pair[1].to_bits())
 }
 
 #[test]
@@ -137,7 +139,8 @@ fn a_process_using_cpu_stores_its_cpu_alone() {
     }
     let points = histories.of((10, 1_000)).expect("running");
     assert_eq!(points.bytes(), POINTS * size_of::<f32>(), "its CPU alone");
-    let ticks = super::super::clock_ticks_per_second() as f32;
+    let ticks =
+        f32::from(u16::try_from(super::super::clock_ticks_per_second()).expect("a hundred or so"));
     let using: Vec<f32> = points.iter().map(|point| point.using).collect();
     assert_eq!(using, [1.0 / ticks, 2.0 / ticks, 3.0 / ticks]);
     assert!(points.iter().all(|point| point.threads == 1));

@@ -245,7 +245,11 @@ fn a_process_that_starts_as_another_ends_takes_its_columns() {
         for pid in [10, 20] {
             busy(&dir, pid, second);
         }
-        step(&mut reader, &mut histories, start + Duration::from_secs(second));
+        step(
+            &mut reader,
+            &mut histories,
+            start + Duration::from_secs(second),
+        );
     }
     assert_eq!(histories.columns_held(), 2, "each one's CPU");
 
@@ -258,7 +262,11 @@ fn a_process_that_starts_as_another_ends_takes_its_columns() {
             busy(&dir, pid, second);
         }
         fake_process(&dir, &process(30));
-        step(&mut reader, &mut histories, start + Duration::from_secs(second));
+        step(
+            &mut reader,
+            &mut histories,
+            start + Duration::from_secs(second),
+        );
         if second == 3 {
             assert_eq!(histories.columns_held(), 2, "one running, one spare");
             assert!(histories.of((20, 1_000)).is_none(), "ended");
@@ -290,7 +298,11 @@ fn a_pid_taken_by_a_new_process_starts_a_new_history() {
     let start = Instant::now();
     for second in 0..3 {
         busy(&dir, 10, second);
-        step(&mut reader, &mut histories, start + Duration::from_secs(second));
+        step(
+            &mut reader,
+            &mut histories,
+            start + Duration::from_secs(second),
+        );
     }
     fake_process(
         &dir,
@@ -322,7 +334,11 @@ fn columns_past_the_spares_are_freed_when_processes_end() {
         for pid in 10..10 + many {
             busy(&dir, pid, second);
         }
-        step(&mut reader, &mut histories, start + Duration::from_secs(second));
+        step(
+            &mut reader,
+            &mut histories,
+            start + Duration::from_secs(second),
+        );
     }
     assert_eq!(
         histories.columns_held(),
@@ -367,7 +383,11 @@ fn entries_follow_processes_that_come_and_go_in_any_mix() {
         for &pid in pids {
             fake_process(&dir, &process(pid));
         }
-        step(&mut reader, &mut histories, start + Duration::from_secs(second));
+        step(
+            &mut reader,
+            &mut histories,
+            start + Duration::from_secs(second),
+        );
         // A process kept has one more point than it had; a new one none.
         let now: Vec<(u32, usize)> = pids
             .iter()
