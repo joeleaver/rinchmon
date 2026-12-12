@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use super::cgroup::{CgroupFiles, CgroupReads, CgroupStats};
+use super::app::{App, AppKind, Key, Unit};
+use super::cgroup::{CgroupFiles, CgroupReads};
 use super::desktop::{desktop_dirs, lookup_name};
 use super::group::{Grouping, UnitKind, grouping};
 use super::history::History;
@@ -18,115 +19,12 @@ use crate::source::Source;
 /// How many histories of apps that went away are kept for new ones.
 const SPARE_HISTORIES: usize = 64;
 
-/// What sort of app it is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum AppKind {
-    /// A systemd unit, of the given kind.
-    Unit(UnitKind),
-    /// Processes outside any unit, grouped under the one that heads them.
-    Processes,
-    /// The kernel's threads.
-    Kernel,
-}
-
-/// What identifies an app from one sample to the next.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Key {
-    /// A unit, by its cgroup path.
-    Cgroup(String),
-    /// Processes headed by the process with this pid and start time.
-    Root(u32, u64),
-    /// The kernel's threads.
-    Kernel,
-}
-
-/// An app: a group of processes, named the way people think of it.
-#[derive(Debug, Clone)]
-pub struct App {
-    key: Key,
-    kind: AppKind,
-    name: String,
-    desktop_id: Option<String>,
-    flatpak: bool,
-    cgroup: Option<CgroupStats>,
-    last_cpu: Option<(Instant, u64)>,
-    /// Whether its cgroup has been read since it appeared.
-    cgroup_read: bool,
-    totals: Totals,
-    first_root: Option<usize>,
-    history: History,
-    seen: bool,
-}
-
-impl App {
-    /// Its name: a desktop app's from its desktop entry, a unit's from the
-    /// unit, a group of processes' from the program heading it.
-    #[must_use]
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// What sort of app it is.
-    #[must_use]
-    pub fn kind(&self) -> AppKind {
-        self.kind
-    }
-
-    /// Its cgroup path, for a unit.
-    #[must_use]
-    pub fn cgroup_path(&self) -> Option<&str> {
-        match &self.key {
-            Key::Cgroup(path) => Some(path),
-            Key::Root(..) | Key::Kernel => None,
-        }
-    }
-
-    /// The desktop entry id its unit carries (`org.kde.konsole`), for an
-    /// app started from a launcher. Several instances of one app (two
-    /// Konsole windows started apart) are apps of their own with the same
-    /// id.
-    #[must_use]
-    pub fn desktop_id(&self) -> Option<&str> {
-        self.desktop_id.as_deref()
-    }
-
-    /// Whether it is a Flatpak.
-    #[must_use]
-    pub fn is_flatpak(&self) -> bool {
-        self.flatpak
-    }
-
-    /// Its cgroup's own accounting at the last sample, for a unit in the
-    /// cgroup v2 hierarchy; `None` on a system without one (cgroup v1
-    /// alone, where systemd's own hierarchy still names the unit).
-    #[must_use]
-    pub fn cgroup(&self) -> Option<&CgroupStats> {
-        self.cgroup.as_ref()
-    }
-
-    /// What its processes use, added up.
-    #[must_use]
-    pub fn totals(&self) -> &Totals {
-        &self.totals
-    }
-
-    /// Its first root process (one whose parent is outside the app), as an
-    /// index into the processes; the others follow through
-    /// [`Node::next_sibling`].
-    #[must_use]
-    pub fn first_root(&self) -> Option<usize> {
-        self.first_root
-    }
-
-    /// Its history: its memory, one value a sample.
-    #[must_use]
-    pub fn history(&self) -> &History {
-        &self.history
-    }
-}
-
 /// Groups each sample's processes into apps, and keeps each app's cgroup
 /// readings and history.
+///
+/// An app started from a launcher is the units of one launch: its own,
+/// and any other app unit of the same name that one of its processes is
+/// the parent of a process in ([`App::units`]).
 ///
 /// While the same apps stay, an update allocates nothing; a new app
 /// allocates its name and key once, and reuses the history of one that
@@ -136,12 +34,14 @@ pub struct AppTracker {
     cgroups: CgroupFiles,
     desktop_dirs: Vec<PathBuf>,
     capacity: usize,
-    apps: Vec<App>,
-    by_cgroup: HashMap<String, usize>,
+    pub(super) apps: Vec<App>,
+    /// Each unit's app, by the unit's cgroup path.
+    pub(super) by_cgroup: HashMap<String, usize>,
     by_root: HashMap<(u32, u64), usize>,
     kernel: Option<usize>,
-    spare: Vec<History>,
-    resolved: Vec<usize>,
+    pub(super) spare: Vec<History>,
+    /// Each process's app, in the order of the processes.
+    pub(super) resolved: Vec<usize>,
     chain: Vec<usize>,
     remap: Vec<usize>,
     nodes: Vec<Node>,
@@ -204,12 +104,17 @@ impl AppTracker {
     /// files an app, a third of the cost of an update on a desktop). An
     /// app that appeared since the last update has them all read; the
     /// others keep what they last read, which their
-    /// [`CgroupStats::cpu_using`] is taken over.
+    /// [`CgroupStats::cpu_using`](super::CgroupStats::cpu_using) is taken over.
     pub fn update(&mut self, processes: &[Box<Process>], at: Instant, reads: CgroupReads) {
         for app in &mut self.apps {
             app.seen = false;
+            for unit in &mut app.units {
+                unit.seen = false;
+            }
         }
         self.resolve(processes);
+        self.join_launches(processes);
+        self.drop_empty_units();
         self.drop_unseen();
         self.give_histories();
         self.nodes.clear();
@@ -233,13 +138,15 @@ impl AppTracker {
             }
         }
         for app in &mut self.apps {
-            if let (Key::Cgroup(path), Some(stats)) = (&app.key, &mut app.cgroup)
-                && (reads != CgroupReads::New || !app.cgroup_read)
-            {
-                let memory_stat = reads == CgroupReads::All || !app.cgroup_read;
-                self.cgroups
-                    .read(path, stats, &mut app.last_cpu, at, memory_stat);
-                app.cgroup_read = true;
+            for unit in &mut app.units {
+                if let Some(stats) = &mut unit.stats
+                    && (reads != CgroupReads::New || !unit.read)
+                {
+                    let memory_stat = reads == CgroupReads::All || !unit.read;
+                    self.cgroups
+                        .read(&unit.path, stats, &mut unit.last_cpu, at, memory_stat);
+                    unit.read = true;
+                }
             }
             app.history.push(&app.totals);
         }
@@ -290,20 +197,7 @@ impl AppTracker {
             let app = *self.kernel.get_or_insert_with(|| {
                 push_app(
                     &mut self.apps,
-                    App {
-                        key: Key::Kernel,
-                        kind: AppKind::Kernel,
-                        name: "Kernel".to_owned(),
-                        desktop_id: None,
-                        flatpak: false,
-                        cgroup: None,
-                        last_cpu: None,
-                        cgroup_read: false,
-                        totals: Totals::default(),
-                        first_root: None,
-                        history: History::unallocated(),
-                        seen: false,
-                    },
+                    App::new(Key::Kernel, AppKind::Kernel, "Kernel".to_owned()),
                 )
             });
             self.apps[app].seen = true;
@@ -318,26 +212,18 @@ impl AppTracker {
             return None;
         };
         let app = if let Some(&app) = self.by_cgroup.get(cgroup) {
+            let at = &mut self.apps[app];
+            if let Some(unit) = at.unit_at(cgroup) {
+                at.units[unit].seen = true;
+            }
             app
         } else {
             let (name, desktop_id, flatpak) = self.name_unit(unit, kind);
-            let app = push_app(
-                &mut self.apps,
-                App {
-                    key: Key::Cgroup(cgroup.to_owned()),
-                    kind: AppKind::Unit(kind),
-                    name,
-                    desktop_id,
-                    flatpak,
-                    cgroup: accounted.then(CgroupStats::default),
-                    last_cpu: None,
-                    cgroup_read: false,
-                    totals: Totals::default(),
-                    first_root: None,
-                    history: History::unallocated(),
-                    seen: false,
-                },
-            );
+            let mut new = App::new(Key::Units, AppKind::Unit(kind), name);
+            new.desktop_id = desktop_id;
+            new.flatpak = flatpak;
+            new.units.push(Unit::new(cgroup, accounted));
+            let app = push_app(&mut self.apps, new);
             self.by_cgroup.insert(cgroup.to_owned(), app);
             app
         };
@@ -355,26 +241,31 @@ impl AppTracker {
             let name = program(process.args(), process.comm()).0.to_owned();
             let app = push_app(
                 &mut self.apps,
-                App {
-                    key: Key::Root(id.0, id.1),
-                    kind: AppKind::Processes,
-                    name,
-                    desktop_id: None,
-                    flatpak: false,
-                    cgroup: None,
-                    last_cpu: None,
-                    cgroup_read: false,
-                    totals: Totals::default(),
-                    first_root: None,
-                    history: History::unallocated(),
-                    seen: false,
-                },
+                App::new(Key::Root(id.0, id.1), AppKind::Processes, name),
             );
             self.by_root.insert(id, app);
             app
         };
         self.apps[app].seen = true;
         app
+    }
+
+    /// Removes from each app the units no process was in at this update,
+    /// such as a scope whose processes all ended while another unit of its
+    /// launch lives on. An app left with no unit had no process either,
+    /// and goes in [`drop_unseen`](Self::drop_unseen).
+    fn drop_empty_units(&mut self) {
+        for app in &mut self.apps {
+            if app.units.iter().all(|unit| unit.seen) {
+                continue;
+            }
+            app.units.retain(|unit| {
+                if !unit.seen {
+                    self.by_cgroup.remove(unit.path.as_str());
+                }
+                unit.seen
+            });
+        }
     }
 
     /// A unit's name, its desktop entry id and whether it is a Flatpak.
@@ -428,8 +319,10 @@ impl AppTracker {
         // the apps past `kept` are the ones to drop.
         for app in self.apps.drain(kept..) {
             match &app.key {
-                Key::Cgroup(path) => {
-                    self.by_cgroup.remove(path.as_str());
+                Key::Units => {
+                    for unit in &app.units {
+                        self.by_cgroup.remove(unit.path.as_str());
+                    }
                 }
                 Key::Root(pid, start) => {
                     self.by_root.remove(&(*pid, *start));
@@ -443,7 +336,14 @@ impl AppTracker {
         }
         for (index, app) in self.apps.iter().enumerate() {
             let slot = match &app.key {
-                Key::Cgroup(path) => self.by_cgroup.get_mut(path.as_str()),
+                Key::Units => {
+                    for unit in &app.units {
+                        if let Some(slot) = self.by_cgroup.get_mut(unit.path.as_str()) {
+                            *slot = index;
+                        }
+                    }
+                    None
+                }
                 Key::Root(pid, start) => self.by_root.get_mut(&(*pid, *start)),
                 Key::Kernel => self.kernel.as_mut(),
             };

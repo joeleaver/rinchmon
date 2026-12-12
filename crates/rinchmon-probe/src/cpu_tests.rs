@@ -1,6 +1,9 @@
 use super::*;
 use crate::test_support::fixture;
 
+/// The fixture's boot time, from its `btime` line.
+const BTIME: u64 = 1_796_831_220;
+
 #[test]
 fn reads_a_real_proc_stat() {
     let mut reader = StatReader::new(&fixture("desktop-32-threads"));
@@ -25,18 +28,20 @@ fn reads_a_real_proc_stat() {
     assert_eq!(stat.forks, 2_668_480);
     assert_eq!(stat.procs_running, 3);
     assert_eq!(stat.procs_blocked, 0);
+    assert_eq!(stat.boot_time, Some(BTIME));
 }
 
 #[test]
 fn a_second_parse_replaces_the_cores() {
     let mut stat = KernelStat::default();
     parse_stat(
-        "cpu 1 2 3 4 5 6 7 8\ncpu0 1 2 3 4 5 6 7 8\ncpu1 1 2 3 4 5 6 7 8\n",
+        "cpu 1 2 3 4 5 6 7 8\ncpu0 1 2 3 4 5 6 7 8\ncpu1 1 2 3 4 5 6 7 8\nbtime 1700000000\n",
         &mut stat,
     )
     .unwrap();
     parse_stat("cpu 1 2 3 4 5 6 7 8\ncpu1 9 2 3 4 5 6 7 8\n", &mut stat).unwrap();
     assert_eq!(stat.cores.len(), 1);
+    assert_eq!(stat.boot_time, None, "no `btime` line this time");
     assert_eq!(
         stat.cores[0].id, 1,
         "an offline core leaves a gap in the ids"

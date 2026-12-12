@@ -13,7 +13,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use rinchmon_probe::Source;
-use rinchmon_probe::apps::{AppKind, AppTracker, CgroupReads, UnitKind};
+use rinchmon_probe::apps::{App, AppKind, AppTracker, CgroupReads, UnitKind};
 use rinchmon_probe::process::{ProcessReader, Reads};
 
 /// Every pid in any of the fixtures, to read the waiting of all of them.
@@ -78,7 +78,7 @@ fn without_systemd_processes_are_grouped_by_parent() {
         ]
     );
     assert!(
-        tracker.apps().iter().all(|app| app.cgroup().is_none()),
+        tracker.apps().iter().all(|app| app.units().is_empty()),
         "no units, so no unit's accounting"
     );
 }
@@ -152,7 +152,11 @@ fn systemd_on_cgroup_v1_names_units_without_their_accounting() {
         )
     );
     assert!(
-        tracker.apps().iter().all(|app| app.cgroup().is_none()),
+        tracker
+            .apps()
+            .iter()
+            .flat_map(App::units)
+            .all(|unit| unit.cgroup().is_none()),
         "no cgroup v2 hierarchy to read"
     );
     assert!(
@@ -170,7 +174,9 @@ fn systemd_hybrid_reads_the_v2_hierarchy_where_it_is_mounted() {
         .position(|(_, _, pids)| pids == &[1100, 1101])
         .expect("the terminal's app");
     assert_eq!(apps[terminal].0, "Terminal");
-    let stats = tracker.apps()[terminal].cgroup().expect("a v2 cgroup");
+    let stats = tracker.apps()[terminal].units()[0]
+        .cgroup()
+        .expect("a v2 cgroup");
     assert_eq!(stats.cpu.map(|cpu| cpu.usage_usec), Ok(4_200_000));
     assert_eq!(stats.cpu_using, Some(0.0), "the counter did not move");
     assert!(

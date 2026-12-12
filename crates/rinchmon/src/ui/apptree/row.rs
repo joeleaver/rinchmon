@@ -5,9 +5,9 @@ use rinch::prelude::*;
 use rinchmon_probe::apps::Totals;
 
 use super::menu;
-use super::text::{Apps, Count, Depth, Figure, Label, MemoryAge, More, tone, young};
+use super::text::{Apps, Count, Depth, Figure, Label, MemoryAge, More, Tag, tone, young};
 use super::{Tree, TreeKind};
-use crate::apptable::{AppTable, Change, Row, RowId, Unit};
+use crate::apptable::{AppTable, Change, Row, RowId, Twin, Unit};
 use crate::apptree::{EVERYTHING, Line};
 use crate::biggest::ShortName;
 use crate::graph::Colour;
@@ -31,6 +31,8 @@ pub(super) struct RowNow {
     pub(super) nice: Option<i8>,
     pub(super) label: ShortName,
     pub(super) tag: ShortName,
+    /// What tells it apart from another app's row of the same label.
+    pub(super) twin: Twin,
 }
 
 impl RowNow {
@@ -54,6 +56,7 @@ impl RowNow {
             nice: row.card.nice,
             label: ShortName::new(table.text(row.label)),
             tag: ShortName::new(table.text(row.tag)),
+            twin: row.twin,
         }
     }
 }
@@ -139,7 +142,7 @@ pub(super) fn line(tree: Tree, line: Line, scope: &mut RenderScope) -> NodeHandl
                     }
                 }
                 span { class: "rinchmon-apptree-label", {move || Label(get().map(|row| row.label))} }
-                span { class: "rinchmon-apptree-tag", {move || Label(get().map(|row| row.tag))} }
+                span { class: "rinchmon-apptree-tag", {move || Tag(get())} }
                 {actions(tree, id, __scope)}
             }
             if !simple.get() {
@@ -164,8 +167,8 @@ pub(super) fn line(tree: Tree, line: Line, scope: &mut RenderScope) -> NodeHandl
             if !simple.get() && (kind == TreeKind::Memory || tree.io.get()) {
                 div {
                     class: "rinchmon-apptree-num",
-                    "data-tone": {move || tone(get(), kind)},
-                    "data-young": {move || if kind == TreeKind::Memory { young(get()) } else { "false" }},
+                    "data-tone": {move || tone(get().and_then(|row| row.change), kind)},
+                    "data-young": {move || if kind == TreeKind::Memory { young(get().and_then(|row| row.change)) } else { "false" }},
                     {move || figure(2)}
                 }
             }

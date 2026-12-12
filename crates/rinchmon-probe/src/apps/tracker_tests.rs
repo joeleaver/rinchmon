@@ -142,7 +142,9 @@ fn a_units_cgroup_is_read() {
     let at = Instant::now();
     tracker.update(&processes, at, CgroupReads::All);
     let (_, claude) = app_named(&tracker, "Claude");
-    let stats = claude.cgroup().expect("a unit has its cgroup read");
+    let stats = claude.units()[0]
+        .cgroup()
+        .expect("a unit has its cgroup read");
     assert!(stats.memory.is_ok_and(|bytes| bytes > 0));
     assert!(stats.swap.is_ok());
     assert!(stats.memory_stat.is_ok());
@@ -162,9 +164,12 @@ fn a_units_cgroup_is_read() {
     assert_eq!(stats.cpu_using, None, "one reading measures no rate");
     tracker.update(&processes, at + Duration::from_secs(1), CgroupReads::All);
     let (_, claude) = app_named(&tracker, "Claude");
-    assert_eq!(claude.cgroup().expect("read").cpu_using, Some(0.0));
+    assert_eq!(
+        claude.units()[0].cgroup().expect("read").cpu_using,
+        Some(0.0)
+    );
     let (_, kernel) = app_named(&tracker, "Kernel");
-    assert!(kernel.cgroup().is_none());
+    assert!(kernel.units().is_empty());
 }
 
 #[test]
@@ -175,19 +180,22 @@ fn cgroups_are_read_again_only_when_asked() {
     tracker.update(&processes, at, CgroupReads::New);
     let (_, claude) = app_named(&tracker, "Claude");
     assert!(
-        claude.cgroup().expect("a unit").cpu.is_ok(),
+        claude.units()[0].cgroup().expect("a unit").cpu.is_ok(),
         "a new app's cgroup is read without being asked"
     );
     tracker.update(&processes, at + Duration::from_secs(1), CgroupReads::New);
     let (_, claude) = app_named(&tracker, "Claude");
     assert_eq!(
-        claude.cgroup().expect("a unit").cpu_using,
+        claude.units()[0].cgroup().expect("a unit").cpu_using,
         None,
         "not read again"
     );
     tracker.update(&processes, at + Duration::from_secs(2), CgroupReads::All);
     let (_, claude) = app_named(&tracker, "Claude");
-    assert_eq!(claude.cgroup().expect("a unit").cpu_using, Some(0.0));
+    assert_eq!(
+        claude.units()[0].cgroup().expect("a unit").cpu_using,
+        Some(0.0)
+    );
 }
 
 #[test]
