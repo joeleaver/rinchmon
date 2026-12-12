@@ -12,10 +12,12 @@
 //!
 //! It counts the whole process's CPU time (the sampler's thread and the
 //! window's), less what the test itself spends moving the fixture on and
-//! reading the window, over a minute of wall time. It leaves out what only
-//! the running app does: presenting each frame to the compositor and the
-//! Wayland connection's traffic. The running app is measured from
-//! `/proc/<pid>/stat` (the budgets card's measurements).
+//! reading the window, over a minute of wall time, with the frames a
+//! 144 Hz display draws while each sample's bars and dials ease (see
+//! `paced`). It leaves out what only the running app does: presenting each
+//! frame to the compositor and the Wayland connection's traffic. The
+//! running app is measured from `/proc/<pid>/stat` (the budgets card's
+//! measurements).
 //!
 //! The window here paints with rinch's software renderer, as rinch's
 //! `TestApp` always does: it has no GPU. The running app presents with the
