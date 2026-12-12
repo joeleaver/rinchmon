@@ -71,13 +71,18 @@ pub(crate) fn point_at_process(app: &mut TestApp) {
     });
 }
 
-/// Opens the process's detail from its row's ⋯ menu.
-pub(crate) fn open_details(app: &mut TestApp) {
+/// Opens the process's row's ⋯ menu.
+pub(crate) fn open_menu(app: &mut TestApp) {
     point_at_process(app);
     app.click_on(format!("{ITS_ROW} .rinchmon-apptree-actions").as_str());
     wait_for(app, "its menu", |app| {
         !app.query_all(".rinchmon-row-menu").is_empty()
     });
+}
+
+/// Opens the process's detail from its row's ⋯ menu.
+pub(crate) fn open_details(app: &mut TestApp) {
+    open_menu(app);
     app.click_on(".rinchmon-row-menu-item[data-action=details]");
     wait_for(app, "the dialog", dialog_open);
 }

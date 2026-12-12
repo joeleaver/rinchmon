@@ -91,9 +91,12 @@ fn a_process_history_opens_from_its_row_menu_and_stays_once_it_ends() {
         !app.query_all("[data-area=load] .rinchmon-row-menu")
             .is_empty()
     });
+    // Details leads the menu; the actions after it are `process_actions`'.
     assert_eq!(
-        texts(&app, "[data-area=load] .rinchmon-row-menu-item"),
-        ["Details"]
+        texts(&app, "[data-area=load] .rinchmon-row-menu-item")
+            .first()
+            .map(String::as_str),
+        Some("Details")
     );
     app.click_on("[data-area=load] .rinchmon-row-menu-item[data-action=details]");
     assert!(
@@ -166,7 +169,10 @@ fn right_click_opens_a_process_menu_and_esc_closes_its_history() {
     let (x, y) = app.center(&its_row[0]);
     app.right_click(x, y);
     wait_for(&mut app, "its menu", |app| {
-        texts(app, ".rinchmon-row-menu-item") == ["Details"]
+        texts(app, ".rinchmon-row-menu-item")
+            .first()
+            .map(String::as_str)
+            == Some("Details")
     });
     app.click_on(".rinchmon-row-menu-item[data-action=details]");
     wait_for_graphs(&mut app);
