@@ -302,12 +302,11 @@ impl Files {
         if changed {
             process.cwd.clear();
             process.cwd_not_utf8.clear();
-            match std::str::from_utf8(target) {
-                Ok(text) => process.cwd.push_str(text),
-                Err(_) => {
-                    process.cwd_not_utf8.extend_from_slice(target);
-                    process.cwd.push_str(&String::from_utf8_lossy(target));
-                }
+            if let Ok(text) = std::str::from_utf8(target) {
+                process.cwd.push_str(text);
+            } else {
+                process.cwd_not_utf8.extend_from_slice(target);
+                process.cwd.push_str(&String::from_utf8_lossy(target));
             }
             process.project =
                 find_repo(source, process.pid, target).and_then(|(root, git_file)| {
