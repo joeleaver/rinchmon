@@ -10,10 +10,7 @@
 //! still the steady loop, and the tests count heap bytes, never wall time.
 //!
 //! [`Paced::show`] then plays the frames a display would draw while the
-//! sample's bars and dials ease ([`DISPLAY_HZ`], over [`EASE_WINDOW`]), on
-//! the test harness's clock, which moves only when told to. Without them
-//! no transition ever ran here, and the budgets measured a window that
-//! never eased.
+//! sample's bars and dials ease ([`easing::play`]).
 
 use std::io;
 use std::thread;
@@ -28,17 +25,8 @@ use rinchmon_probe::Source;
 use rinchmon_probe::sampler::Config;
 
 use crate::churn::Churn;
+use crate::easing;
 use crate::fixture::DESKTOP;
-
-/// The display rate whose frames an ease is drawn at: a high-refresh
-/// desktop display, the costly case the budgets must hold on. rinch draws
-/// a frame only when an animated value's painted output changes, so this
-/// is the most an ease can draw, never a count it is held to.
-const DISPLAY_HZ: u32 = 144;
-
-/// How long after a sample to keep drawing frames: longer than the
-/// stylesheet's longest transition (250 ms), so every ease ends inside it.
-const EASE_WINDOW: Duration = Duration::from_millis(400);
 
 /// Where the Load card shows its figure, which changes with every sample.
 const LOAD_FIGURE: &str = "[data-area=load] .rinchmon-figure";
@@ -86,18 +74,11 @@ impl Paced {
     }
 
     /// Waits a sampling interval, lets the window show what came, and plays
-    /// the frames of the eases it started, one display frame at a time on
-    /// the harness's clock: each step is a turn of the loop, which draws a
-    /// frame when an ease moved something visible.
+    /// the frames of the eases it started.
     pub(crate) fn show(&mut self) {
         thread::sleep(self.pause);
         self.app.settle();
-        let frame = Duration::from_secs(1) / DISPLAY_HZ;
-        let mut played = Duration::ZERO;
-        while played < EASE_WINDOW {
-            self.app.advance_time(frame);
-            played += frame;
-        }
+        easing::play(&mut self.app);
     }
 
     /// Notes what the Load figure shows now, counting each change, so a test

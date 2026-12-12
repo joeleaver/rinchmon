@@ -62,6 +62,7 @@
 //! ```
 
 mod churn;
+mod easing;
 mod fixture;
 mod growth;
 mod heap;

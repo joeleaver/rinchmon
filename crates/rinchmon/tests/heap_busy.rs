@@ -17,6 +17,7 @@
     reason = "the churn's shared support; this one brings its own processes, never the fixture's"
 )]
 mod churn;
+mod easing;
 mod fixture;
 mod generated;
 mod heap;

@@ -25,6 +25,9 @@
 //! The pointer is then moved off the tree, so it re-sorts as it does when
 //! nobody touches it.
 //!
+//! After each sample it plays the frames a 144 Hz display draws while the
+//! bars and dials ease (`easing`).
+//!
 //! It counts the whole process's CPU time (the sampler's thread and the
 //! window's) less what the test spends reading the window, over five
 //! minutes of wall time, after a warm-up long enough for the first reads of
@@ -32,6 +35,8 @@
 //! presenting each frame to the compositor, and paints with the software
 //! renderer where the running app uses the GPU (`cpu_budget.rs` says what
 //! that changes); the running app is measured from `/proc/<pid>/stat`.
+
+mod easing;
 
 use std::collections::HashSet;
 use std::thread;
@@ -47,8 +52,9 @@ use rinchmon_probe::sampler::Config;
 use rustix::time::{ClockId, clock_gettime};
 
 /// The share of one core the window may use, sampling once a second: the
-/// budget `cpu_budget.rs` holds it to, on a fixture.
-const CPU_BUDGET: f64 = 0.03;
+/// budget `cpu_budget.rs` holds it to, on a fixture (its docs say how it
+/// was set).
+const CPU_BUDGET: f64 = 0.10;
 
 /// Where the Load card shows its figure, which changes with every sample.
 const LOAD_FIGURE: &str = "[data-area=load] .rinchmon-figure";
@@ -158,6 +164,7 @@ fn cpu_stays_within_budget_on_this_machine() {
         let due = start + Duration::from_secs(u64::from(second) + 1);
         thread::sleep(due.saturating_duration_since(Instant::now()));
         app.settle();
+        easing::play(&mut app);
         // Reading the figure is the test's own work, left out.
         let before = cpu(ClockId::ThreadCPUTime);
         let now = app

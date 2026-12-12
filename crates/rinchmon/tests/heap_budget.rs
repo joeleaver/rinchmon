@@ -17,6 +17,7 @@
 //! test: nothing else runs while it measures.
 
 mod churn;
+mod easing;
 mod fixture;
 mod heap;
 mod paced;

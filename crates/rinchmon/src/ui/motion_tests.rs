@@ -2,10 +2,9 @@
 //! track (`pathLength` 100), so a sample changes only the dash's offset,
 //! which the stylesheet transitions, and never the path.
 //!
-//! What the eased values are mid-way can't be read in rinch's test harness
-//! yet (joeleaver/rinch#3333), and a bar's percentage width doesn't ease in
-//! rinch yet (joeleaver/rinch#2051); the tests of the easing itself, and of
-//! reduced motion turning it off, come with the rinch bump that fixes them.
+//! The easing itself, and reduced motion turning it off, are tested on the
+//! stylesheet in `tests/motion.rs`, a binary of its own because reduced
+//! motion is set for the whole process.
 
 use rinch::prelude::*;
 use rinch::testing::TestApp;
