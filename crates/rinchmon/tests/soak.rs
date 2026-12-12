@@ -62,7 +62,12 @@
 //! ```
 
 mod churn;
+mod easing;
 mod fixture;
+#[expect(
+    dead_code,
+    reason = "the soaks' shared measure; this soak sets its own limit"
+)]
 mod growth;
 mod heap;
 mod paced;
@@ -73,7 +78,7 @@ use rinchmon::settings::{Interval, Keep, Settings};
 
 use rinchmon_probe::sampler::Config;
 
-use growth::{MAX_GROWTH, WINDOW, slope};
+use growth::{WINDOW, slope};
 use paced::Paced;
 
 /// Windows measured after the warm-up: enough that dips crowding one end
@@ -83,6 +88,18 @@ use paced::Paced;
 /// every round, windows of 40 to 80 rounds), so the soak measures longer:
 /// 640 rounds more.
 const WINDOWS: usize = 20;
+
+/// The most the heap may grow over this soak, in bytes a round, as the
+/// floors' slope: a guard against regressions, no longer a target (the
+/// owner's decision of 2026-12-12, ending the optimisation pass).
+///
+/// Set from the spread measured with no leak on 2026-12-12: main gave
+/// 133.2 bytes a round on CI (63005d8) and 140.6 on a busy desktop
+/// (24bab46), and the motion branch 134.3 and 109.6 there, all above the
+/// −40 to +72 of the runs the notes above were drawn from. 192 is about a
+/// third above the highest, and a leak of 200 bytes a round on the lowest
+/// would measure over 300. The tree soak keeps `growth`'s shared limit.
+const MAX_GROWTH: f64 = 192.0;
 
 /// Sampling every 20 ms, sensors included: quick, so the test runs many
 /// rounds.

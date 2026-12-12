@@ -1,13 +1,16 @@
 //! The window driven as a running rinchmon is: one sample after another
 //! over a machine whose readings move ([`Churn`]), each followed by the
-//! frame that shows it.
+//! frames that show it.
 //!
 //! A round is [`Paced::step`], then [`Paced::show`], then [`Paced::look`]
 //! to check the window kept up. The sampler runs on its own thread, and
 //! each round pauses one sampling interval before letting the window catch
-//! up, so a round is usually one sample and one frame. Nothing measured depends on that: a round that sees no sample or
-//! two is still the steady loop, and the tests count heap bytes, never wall
-//! time.
+//! up, so a round is usually one sample and the frames that show it.
+//! Nothing measured depends on that: a round that sees no sample or two is
+//! still the steady loop, and the tests count heap bytes, never wall time.
+//!
+//! [`Paced::show`] then plays the frames a display would draw while the
+//! sample's dials ease ([`easing::play`]).
 
 use std::io;
 use std::thread;
@@ -22,6 +25,7 @@ use rinchmon_probe::Source;
 use rinchmon_probe::sampler::Config;
 
 use crate::churn::Churn;
+use crate::easing;
 use crate::fixture::DESKTOP;
 
 /// Where the Load card shows its figure, which changes with every sample.
@@ -69,10 +73,12 @@ impl Paced {
         self.churn.step()
     }
 
-    /// Waits a sampling interval and lets the window show what came.
+    /// Waits a sampling interval, lets the window show what came, and plays
+    /// the frames of the eases it started.
     pub(crate) fn show(&mut self) {
         thread::sleep(self.pause);
         self.app.settle();
+        easing::play(&mut self.app);
     }
 
     /// Notes what the Load figure shows now, counting each change, so a test

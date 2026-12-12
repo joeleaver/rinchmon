@@ -12,10 +12,12 @@
 //!
 //! It counts the whole process's CPU time (the sampler's thread and the
 //! window's), less what the test itself spends moving the fixture on and
-//! reading the window, over a minute of wall time. It leaves out what only
-//! the running app does: presenting each frame to the compositor and the
-//! Wayland connection's traffic. The running app is measured from
-//! `/proc/<pid>/stat` (the budgets card's measurements).
+//! reading the window, over a minute of wall time, with the frames a
+//! 144 Hz display draws while each sample's dials ease (see
+//! `paced`). It leaves out what only the running app does: presenting each
+//! frame to the compositor and the Wayland connection's traffic. The
+//! running app is measured from `/proc/<pid>/stat` (the budgets card's
+//! measurements).
 //!
 //! The window here paints with rinch's software renderer, as rinch's
 //! `TestApp` always does: it has no GPU. The running app presents with the
@@ -26,6 +28,7 @@
 //! the GPU path costs, and is the software fallback's.
 
 mod churn;
+mod easing;
 mod fixture;
 mod paced;
 
@@ -39,15 +42,24 @@ use paced::Paced;
 
 /// The share of one core the window may use, sampling once a second.
 ///
-/// Raised to 3 % by the owner on 2026-12-11, when the process and app
-/// trees came in: on this fixture the window measured 2.96 % with the
-/// trees collapsed and 3.04 % expanded, against main's 1.25 % before
-/// process monitoring ("don't worry too much about CPU usage"). The
-/// budget before was 2 %, set on 2026-12-10 when this test
-/// measured 1.48 % on a busy 32-thread desktop, about 80 % of it rinch's
-/// frame (layout from the root, a full repaint) and about 16 % the sampler,
-/// most of that the kernel producing `/proc` and `/sys`.
-const CPU_BUDGET: f64 = 0.03;
+/// Raised to 10 % on 2026-12-12, when the dials began to ease
+/// between samples: on 2026-12-11 the owner chose to keep easing at what it
+/// costs. The running app, in release with the GPU renderer and easing,
+/// measured 8.6 % and 7.6 % of a core over two 2-minute runs (load 18 to
+/// 45, from `/proc/<pid>/stat`), against 5.6 % for main's at the same
+/// load without easing; 10 % is that worst run and a margin of about a
+/// sixth. This test measured 3.85 % on the same day, and
+/// `cpu_budget_live.rs` 5.45 %.
+///
+/// The budget was 3 % from 2026-12-11, when the process and app trees came
+/// in: on this fixture the window measured 2.96 % with the trees collapsed
+/// and 3.04 % expanded, against main's 1.25 % before process monitoring
+/// ("don't worry too much about CPU usage"). Before that it was 2 %, set
+/// on 2026-12-10 when this test measured 1.48 % on a busy 32-thread
+/// desktop, about 80 % of it rinch's frame (layout from the root, a full
+/// repaint) and about 16 % the sampler, most of that the kernel producing
+/// `/proc` and `/sys`.
+const CPU_BUDGET: f64 = 0.10;
 
 /// Samples before measuring, for the window's caches to warm.
 const WARM_UP: usize = 5;
