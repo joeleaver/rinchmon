@@ -1,25 +1,25 @@
-//! One process's history ring, kept as columns ([`Column`]): its CPU
-//! always, and its memory, storage I/O and threads once it has something
-//! to put in them.
+//! One process's history ring, kept as columns ([`Column`]): its CPU,
+//! memory, storage I/O and threads, each stored only once it has more than
+//! one value to hold.
 //!
 //! Much of what a history could hold is never known, or never moves.
 //! Another user's process has its memory and I/O unreadable without
 //! privilege, and a kernel thread its I/O; their columns stay unknown and
-//! take nothing. A kernel thread has no memory of its own (no address
-//! space: its memory reads as none once read) and is one task, so its
-//! memory and threads stand for a run of one value; its ring is its CPU
-//! alone, and its I/O when that can be read (by root or a tracer). A ring
-//! reads back exactly what it was given either way: a column is stored as
-//! soon as a point breaks what it stood for.
+//! take nothing. A column whose points are unknown up to some point and
+//! one value from there on stands for that run rather than being stored:
+//! a process that sleeps uses no CPU and reads and writes nothing, point
+//! after point; one with a single thread keeps it; a kernel thread has no
+//! memory of its own (no address space: its memory reads as none once
+//! read). On a desktop most processes sleep, so most rings store little or
+//! nothing. A ring reads back exactly what it was given either way: a
+//! column is stored as soon as a point breaks the run it stood for.
 //!
-//! A process's columns are taken when its ring is, for what it already
-//! has values for, or at the first point that needs them: once in its
-//! life, not as it runs. They come from [`Spares`], where a ring's columns
-//! go back when its process ends, so a process that starts as another ends
-//! takes that one's storage.
+//! A column is taken at the first point that breaks its run: once in its
+//! process's life, not on every point. Columns come from [`Spares`], where
+//! a ring's columns go back when its process ends, so a process that
+//! starts as another ends takes that one's storage.
 
-use super::Process;
-use super::column::{Column, Place, column};
+use super::column::{Column, Place};
 
 /// One point of a process's history. A value not known is NaN.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -68,9 +68,9 @@ pub(super) struct Spares {
 }
 
 impl Spares {
-    /// How many CPU columns are kept: one a ring.
-    pub(super) fn rings(&self) -> usize {
-        self.using.len()
+    /// How many columns are kept, of every kind.
+    pub(super) fn columns(&self) -> usize {
+        self.using.len() + self.pairs.len() + self.threads.len()
     }
 
     /// Frees all but `most` of each kind of column.
@@ -86,16 +86,16 @@ impl Spares {
 /// columns keep them.
 #[derive(Debug, Clone)]
 pub struct Points {
-    using: Box<[f32]>,
+    /// The CPU used.
+    using: Column<f32>,
     /// RAM and swap.
     memory: Column<[f32; 2]>,
     /// Bytes read and written a second.
     io: Column<[f32; 2]>,
     threads: Column<u32>,
-    /// Whether it is a kernel thread's, whose memory (none) and threads
-    /// (one) stand for a run rather than being stored.
-    kernel: bool,
-    /// Points given in all; the next goes in slot `pushed % capacity`.
+    /// How many points it holds at most; 0 for a ring not given yet.
+    size: usize,
+    /// Points given in all; the next goes in slot `pushed % size`.
     pushed: u64,
     len: usize,
 }
@@ -107,79 +107,63 @@ impl PartialEq for Points {
 }
 
 impl Points {
-    /// A ring with no storage, which allocates nothing: a process's until
-    /// it is given one ([`taken`](Self::taken)).
+    /// A ring that holds no points and can hold none: a process's until it
+    /// is given one ([`new`](Self::new)). It allocates nothing.
     pub(super) fn unallocated() -> Self {
+        Self::new(0)
+    }
+
+    /// An empty ring of `capacity` points. It allocates nothing: a column
+    /// is taken at the first point that needs it ([`push`](Self::push)).
+    pub(super) fn new(capacity: usize) -> Self {
         Self {
-            using: Box::default(),
+            using: Column::Unknown,
             memory: Column::Unknown,
             io: Column::Unknown,
             threads: Column::Unknown,
-            kernel: false,
+            size: capacity,
             pushed: 0,
             len: 0,
         }
     }
 
-    /// An empty ring of `capacity` points (at least one) for `process`,
-    /// its columns taken from `spares` when there are some. Those the
-    /// process already has values for are taken now, so its first point
-    /// need not take them: its memory once read, its I/O once readable,
-    /// and its threads, unless it is a kernel thread.
-    pub(super) fn taken(capacity: usize, process: &Process, spares: &mut Spares) -> Self {
-        let size = capacity.max(1);
-        let kernel = process.stat().kernel_thread;
-        let mut points = Self {
-            using: column(&mut spares.using, size, f32::NAN),
-            kernel,
-            ..Self::unallocated()
-        };
-        if process.proportional() && !kernel {
-            points.memory.store(&mut spares.pairs, size);
-        }
-        if process.io().is_ok() {
-            points.io.store(&mut spares.pairs, size);
-        }
-        if !kernel {
-            points.threads.store(&mut spares.threads, size);
-        }
-        points
-    }
-
     /// Gives its columns back to `spares`.
     pub(super) fn release(self, spares: &mut Spares) {
-        if !self.using.is_empty() {
-            spares.using.push(self.using);
-        }
+        self.using.release(&mut spares.using);
         self.memory.release(&mut spares.pairs);
         self.io.release(&mut spares.pairs);
         self.threads.release(&mut spares.threads);
     }
 
     /// Adds `point`, dropping the oldest when full; a column it is the
-    /// first to need is taken from `spares`.
+    /// first to need is taken from `spares`. Not for a ring that can hold
+    /// none.
     pub(super) fn push(&mut self, point: Point, spares: &mut Spares) {
-        let place = Place {
-            size: self.using.len(),
-            len: self.len,
-            pushed: self.pushed,
-        };
-        self.using[place.slot(self.pushed)] = point.using;
-        let run = self.kernel;
+        debug_assert!(self.size > 0, "pushed to a ring that holds nothing");
+        let place = self.place();
+        self.using.push(point.using, place, &mut spares.using);
         let memory = [point.ram, point.swap];
-        self.memory.push(memory, place, &mut spares.pairs, run);
+        self.memory.push(memory, place, &mut spares.pairs);
         let io = [point.read, point.write];
-        self.io.push(io, place, &mut spares.pairs, false);
-        self.threads
-            .push(point.threads, place, &mut spares.threads, run);
+        self.io.push(io, place, &mut spares.pairs);
+        self.threads.push(point.threads, place, &mut spares.threads);
         self.pushed += 1;
         self.len = (self.len + 1).min(place.size);
+    }
+
+    /// Where the ring is.
+    fn place(&self) -> Place {
+        Place {
+            size: self.size,
+            len: self.len,
+            pushed: self.pushed,
+        }
     }
 
     /// How many points it can hold.
     #[must_use]
     pub fn capacity(&self) -> usize {
-        self.using.len()
+        self.size
     }
 
     /// How many points it holds.
@@ -197,21 +181,24 @@ impl Points {
     /// The bytes its columns take on the heap.
     #[must_use]
     pub fn bytes(&self) -> usize {
-        size_of_val(&*self.using) + self.memory.bytes() + self.io.bytes() + self.threads.bytes()
+        self.using.bytes() + self.memory.bytes() + self.io.bytes() + self.threads.bytes()
+    }
+
+    /// How many of its columns are stored.
+    pub(super) fn columns(&self) -> usize {
+        usize::from(self.using.bytes() > 0)
+            + usize::from(self.memory.bytes() > 0)
+            + usize::from(self.io.bytes() > 0)
+            + usize::from(self.threads.bytes() > 0)
     }
 
     /// The point given `index`th.
     fn at(&self, index: u64) -> Point {
-        let place = Place {
-            size: self.using.len(),
-            len: self.len,
-            pushed: self.pushed,
-        };
-        let slot = place.slot(index);
+        let slot = self.place().slot(index);
         let [ram, swap] = self.memory.at(index, slot);
         let [read, write] = self.io.at(index, slot);
         Point {
-            using: self.using[slot],
+            using: self.using.at(index, slot),
             ram,
             swap,
             read,

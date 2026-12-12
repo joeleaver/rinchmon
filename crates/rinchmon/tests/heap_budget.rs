@@ -41,13 +41,16 @@ static GLOBAL: heap::Counting = heap::Counting;
 
 /// The most live heap the window may hold, in bytes.
 ///
-/// Set by the owner on 2026-12-10. The heap's high-water mark in this test
-/// is 16.4 MiB in a release build and 17.5 MiB in a debug one, and reached
-/// 18.6 MiB on a loaded machine; heaptrack found 17.4 MB live in the
-/// running app, of which rinch's frame-sized buffers (the pixmap and a pool
-/// of clip masks) are 8.75 MB and its theme stylesheets 1.6 MB. 24 MiB
-/// leaves room for the features planned next while still catching a leak
-/// or a buffer that grows past what the window needs.
+/// Set by the owner on 2026-12-10 at 24 MiB, to leave room for the
+/// features planned next; tightened on 2026-12-12 to what the window now
+/// holds. The heap's high-water mark in this test is 15.84 and 15.97 MiB in
+/// a release build and 16.90 and 16.98 MiB in a debug one (measured on
+/// 2026-12-12). It was 20.5 MiB (21.5 in debug) before rinch parsed its
+/// component stylesheets only when a component of the kind is first made
+/// (rinch#3340), and a loaded machine has added about 1.1 MiB to the debug
+/// mark. 19 MiB leaves that and about 5% more, so a leak or a buffer that
+/// grows past what the window needs is caught; a feature that needs more
+/// raises it in the same change, with its measurement.
 ///
 /// The window here paints with rinch's software renderer, as rinch's
 /// `TestApp` always does, so the mark includes the software frame's
@@ -58,7 +61,7 @@ static GLOBAL: heap::Counting = heap::Counting;
 /// allocations included) and 51.7 MB with the software one. Most of that
 /// is the live machine's processes (their history and the app table), which
 /// the fixture here does not have.
-const HEAP_BUDGET: usize = 24 << 20;
+const HEAP_BUDGET: usize = 19 << 20;
 
 /// Rounds before measuring: the window's caches and buffers reach their
 /// steady size.

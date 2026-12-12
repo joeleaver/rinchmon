@@ -68,11 +68,11 @@ pub(super) fn card(
                 let text = |piece| frame.apps.text(piece).to_owned();
                 let card = row.card;
                 let texts = [text(card.folder), text(card.command), text(card.cgroup)];
-                (card, texts, uptime)
+                (card, frame.apps.unit(row), texts, uptime)
             })
         })
     });
-    let Some((facts, [folder, command, cgroup], uptime)) = opened else {
+    let Some((facts, unit, [folder, command, cgroup], uptime)) = opened else {
         return rsx! { div {} };
     };
     let folder = home_relative(&folder);
@@ -91,9 +91,9 @@ pub(super) fn card(
     let unknown = Memo::new(move || {
         tree.kind == TreeKind::Load && now.get().is_some_and(|row| row.figures.waits_unknown > 0)
     });
-    let charged = facts
+    let charged = unit
         .charged
-        .map(|charged| Charged(charged, facts.cache, facts.kernel).to_string());
+        .map(|charged| Charged(charged, unit.cache, unit.kernel).to_string());
     rsx! {
         div {
             class: "rinchmon-hover-card rinchmon-name-card",

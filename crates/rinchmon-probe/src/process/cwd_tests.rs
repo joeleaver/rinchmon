@@ -30,6 +30,38 @@ fn relink_cwd(dir: &tempfile::TempDir, pid: u32, target: &[u8]) {
 }
 
 #[test]
+fn a_folder_that_is_not_utf8_changing_to_its_lossy_spelling_is_a_change() {
+    let (dir, source) = with_repo();
+    for folder in [&b"repo/\xff"[..], "repo/\u{fffd}".as_bytes()] {
+        std::fs::create_dir_all(dir.path().join(OsStr::from_bytes(folder))).expect("made");
+    }
+    fake_process(
+        &dir,
+        &FakeProcess {
+            pid: 80,
+            cwd: Some("/repo"),
+            ..FakeProcess::default()
+        },
+    );
+    relink_cwd(&dir, 80, b"/repo/\xff");
+    let mut reader = ProcessReader::new(&source);
+    let processes = reader.sample(Instant::now(), &REFRESH).expect("lists");
+    assert_eq!(processes[0].cwd(), Ok("/repo/\u{fffd}"));
+    assert_eq!(
+        processes[0].project().map(|p| p.name.as_str()),
+        Some("repo")
+    );
+
+    // Read as text the two are the same, but the folder changed: the
+    // repository is looked for again, and is gone.
+    std::fs::remove_dir_all(dir.path().join("repo/.git")).expect("removed");
+    relink_cwd(&dir, 80, "/repo/\u{fffd}".as_bytes());
+    let processes = reader.sample(Instant::now(), &REFRESH).expect("lists");
+    assert_eq!(processes[0].cwd(), Ok("/repo/\u{fffd}"));
+    assert_eq!(processes[0].project(), None);
+}
+
+#[test]
 fn a_folder_that_is_not_utf8_is_looked_up_once() {
     let (dir, source) = with_repo();
     std::fs::create_dir_all(dir.path().join(OsStr::from_bytes(b"repo/\xff"))).expect("made");

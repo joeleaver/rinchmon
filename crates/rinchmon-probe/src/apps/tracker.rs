@@ -12,6 +12,7 @@ use super::history::History;
 use super::naming::{desktop_id, fallback_name, program, unit_name};
 use super::tree::{self, Node, Totals};
 use crate::process::{CgroupHierarchy, Process};
+use crate::room::make_room;
 use crate::source::Source;
 
 /// How many histories of apps that went away are kept for new ones.
@@ -212,6 +213,7 @@ impl AppTracker {
         self.drop_unseen();
         self.give_histories();
         self.nodes.clear();
+        make_room(&mut self.nodes, self.resolved.len());
         self.nodes.extend(self.resolved.iter().map(|&app| Node {
             app: self.remap[app],
             ..Node::default()
@@ -246,6 +248,7 @@ impl AppTracker {
     /// Puts each process in an app, making the apps not seen before.
     fn resolve(&mut self, processes: &[Box<Process>]) {
         self.resolved.clear();
+        make_room(&mut self.resolved, processes.len());
         self.resolved.resize(processes.len(), UNRESOLVED);
         for start in 0..processes.len() {
             self.chain.clear();

@@ -297,17 +297,19 @@ impl Files {
                 return;
             }
         };
-        let changed = process.cwd_read.is_err() || process.cwd_raw != target;
+        let changed = process.cwd_read.is_err() || !process.cwd_is(target);
         process.cwd_read = Ok(());
         if changed {
-            process.cwd_raw.clear();
-            process.cwd_raw.extend_from_slice(target);
             process.cwd.clear();
-            process
-                .cwd
-                .push_str(&String::from_utf8_lossy(&process.cwd_raw));
+            process.cwd_not_utf8.clear();
+            if let Ok(text) = std::str::from_utf8(target) {
+                process.cwd.push_str(text);
+            } else {
+                process.cwd_not_utf8.extend_from_slice(target);
+                process.cwd.push_str(&String::from_utf8_lossy(target));
+            }
             process.project =
-                find_repo(source, process.pid, &process.cwd_raw).and_then(|(root, git_file)| {
+                find_repo(source, process.pid, target).and_then(|(root, git_file)| {
                     project_of(Some(RepoRoot {
                         root: &root,
                         git_file: git_file.as_deref(),

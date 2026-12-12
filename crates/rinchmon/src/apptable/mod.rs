@@ -13,6 +13,10 @@
 //! ended before writing the new sample's over the old. The window holds
 //! the one other copy, taken from the sampler's ([`Clone::clone_from`]):
 //! the sampler writes its table while the window reads its own.
+//!
+//! What only an app's row has, its unit's charged memory, is kept apart
+//! ([`Unit`], one per app), so the many process rows do not carry room
+//! for it.
 
 mod ended;
 mod fill;
@@ -98,6 +102,9 @@ pub struct Row {
     pub ended: Option<Instant>,
     /// What its name card shows.
     pub card: Card,
+    /// An app's unit memory, as its index in its table's units; `None`
+    /// for a process. Read through [`AppTable::unit`].
+    unit: Option<u32>,
 }
 
 /// What a row's name card shows beside its figures. Its text is in its
@@ -115,6 +122,13 @@ pub struct Card {
     pub nice: Option<i8>,
     /// The last part of its cgroup's path (the unit or scope).
     pub cgroup: Text,
+}
+
+/// What an app's row has beside its card: what its unit's cgroup is
+/// charged, summed over the instances it merges. A process row has none
+/// ([`AppTable::unit`] gives it the default: nothing known, no instances).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Unit {
     /// All the memory its cgroup is charged (`memory.current`): its
     /// processes' and the page cache and kernel memory they caused. An
     /// app's, when it is a unit with cgroup v2 accounting.
@@ -142,6 +156,8 @@ pub struct AppTable {
     first_app: Option<u32>,
     /// Each row's index, by its identity.
     index: HashMap<RowId, u32>,
+    /// The apps' units, each app row holding its index.
+    units: Vec<Unit>,
     /// Whether the processes could be read at all.
     read: bool,
     /// Whether time blocked on I/O is measured (the kernel's delay
@@ -166,14 +182,18 @@ impl Clone for AppTable {
         table
     }
 
-    /// Copies the rows and their text into this table's buffers; the
-    /// rows kept aside and the scratch are left behind.
+    /// Copies the rows, their units and their text into this table's
+    /// buffers; the rows kept aside (with their units) and the scratch are
+    /// left behind.
     fn clone_from(&mut self, source: &Self) {
         self.rows.clear();
         make_room(&mut self.rows, source.rows.len());
         self.rows.extend_from_slice(&source.rows);
         self.first_app = source.first_app;
         self.index.clone_from(&source.index);
+        self.units.clear();
+        make_room(&mut self.units, source.units.len());
+        self.units.extend_from_slice(&source.units);
         self.text.clone_from(&source.text);
         self.read = source.read;
         self.io_measured = source.io_measured;
@@ -182,17 +202,18 @@ impl Clone for AppTable {
 
 impl PartialEq for AppTable {
     /// Whether they hold the same rows saying the same: where in its
-    /// table's text a row's pieces are is not compared, only what they say.
+    /// table's text a row's pieces are, and where in its units its unit
+    /// is, is not compared, only what they say.
     fn eq(&self, other: &Self) -> bool {
         self.first_app == other.first_app
             && self.read == other.read
             && self.io_measured == other.io_measured
             && self.rows.len() == other.rows.len()
-            && self
-                .rows
-                .iter()
-                .zip(&other.rows)
-                .all(|(a, b)| a.without_text() == b.without_text() && self.says(a) == other.says(b))
+            && self.rows.iter().zip(&other.rows).all(|(a, b)| {
+                a.without_text() == b.without_text()
+                    && self.says(a) == other.says(b)
+                    && self.unit(a) == other.unit(b)
+            })
     }
 }
 
@@ -203,9 +224,10 @@ impl Row {
         self.process.map(|(pid, _)| pid)
     }
 
-    /// The row with its text left out: what it holds beside it.
+    /// The row with its text and unit left out: what it holds beside them.
     fn without_text(self) -> Self {
         Self {
+            unit: None,
             label: Text::default(),
             tag: Text::default(),
             card: Card {
@@ -232,6 +254,16 @@ impl AppTable {
     pub fn find(&self, id: RowId) -> Option<(u32, &Row)> {
         let at = *self.index.get(&id)?;
         self.rows().get(at as usize).map(|row| (at, row))
+    }
+
+    /// What `row`, one of this table's, has of its unit: an app's
+    /// charged memory; the default (nothing known) for a process.
+    #[must_use]
+    pub fn unit(&self, row: &Row) -> Unit {
+        row.unit
+            .and_then(|at| self.units.get(at as usize))
+            .copied()
+            .unwrap_or_default()
     }
 
     /// The row at `at`.

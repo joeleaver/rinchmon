@@ -7,7 +7,7 @@ use rinchmon_probe::apps::Totals;
 use super::menu;
 use super::text::{Apps, Count, Depth, Figure, Label, MemoryAge, More, tone, young};
 use super::{Tree, TreeKind};
-use crate::apptable::{AppTable, Card, Change, Row, RowId};
+use crate::apptable::{AppTable, Change, Row, RowId, Unit};
 use crate::apptree::{EVERYTHING, Line};
 use crate::biggest::ShortName;
 use crate::graph::Colour;
@@ -41,6 +41,7 @@ impl RowNow {
 
     /// What `row`, one of `table`'s, shows.
     pub(super) fn of(table: &AppTable, row: &Row) -> Self {
+        let unit = table.unit(row);
         Self {
             children: row.children,
             pid: row.pid(),
@@ -48,8 +49,8 @@ impl RowNow {
             change: row.change,
             memory_age: row.memory_age.map(|age| age.as_secs()),
             ended: row.ended.is_some(),
-            cache: row.card.unmapped,
-            kernel: row.card.kernel,
+            cache: unit.unmapped,
+            kernel: unit.kernel,
             nice: row.card.nice,
             label: ShortName::new(table.text(row.label)),
             tag: ShortName::new(table.text(row.tag)),
@@ -62,7 +63,7 @@ impl RowNow {
 pub(super) fn bar_scale(table: &AppTable, kind: TreeKind, simple: bool) -> f64 {
     table
         .apps()
-        .map(|(_, row)| kind.bar_total(&row.figures, &row.card, simple))
+        .map(|(_, row)| kind.bar_total(&row.figures, &table.unit(row), simple))
         .fold(0.0, f64::max)
 }
 
@@ -195,7 +196,7 @@ fn actions(tree: Tree, id: RowId, scope: &mut RenderScope) -> NodeHandle {
 impl TreeKind {
     /// What a row's bar adds up to, for the tree's scale: in Simple,
     /// without the segments only Advanced draws.
-    pub(super) fn bar_total(self, figures: &Totals, card: &Card, simple: bool) -> f64 {
+    pub(super) fn bar_total(self, figures: &Totals, unit: &Unit, simple: bool) -> f64 {
         match self {
             Self::Load => {
                 f64::from(figures.using)
@@ -210,7 +211,7 @@ impl TreeKind {
                 let beyond = if simple {
                     0
                 } else {
-                    card.unmapped.unwrap_or(0) + card.kernel.unwrap_or(0)
+                    unit.unmapped.unwrap_or(0) + unit.kernel.unwrap_or(0)
                 };
                 (figures.ram + figures.swap + beyond) as f64
             }
@@ -296,7 +297,7 @@ mod tests {
     use rinchmon_probe::apps::Totals;
 
     use super::TreeKind;
-    use crate::apptable::Card;
+    use crate::apptable::Unit;
 
     #[test]
     fn a_memory_bar_adds_the_cache_no_process_maps_in_advanced_alone() {
@@ -307,15 +308,15 @@ mod tests {
         };
         // A gigabyte file mapped and touched: in the processes' RAM, and in
         // the cgroup's page cache, of which only 50 bytes are unmapped.
-        let card = Card {
+        let unit = Unit {
             cache: Some(950),
             unmapped: Some(50),
             kernel: Some(10),
-            ..Card::default()
+            ..Unit::default()
         };
-        let advanced = TreeKind::Memory.bar_total(&figures, &card, false);
+        let advanced = TreeKind::Memory.bar_total(&figures, &unit, false);
         assert!((advanced - 1_160.0).abs() < f64::EPSILON, "{advanced}");
-        let simple = TreeKind::Memory.bar_total(&figures, &card, true);
+        let simple = TreeKind::Memory.bar_total(&figures, &unit, true);
         assert!(
             (simple - 1_100.0).abs() < f64::EPSILON,
             "Simple draws RAM and swap: {simple}"

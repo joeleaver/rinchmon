@@ -9,17 +9,20 @@
 //! whatever the span kept.
 //!
 //! [`ProcessHistories`] keeps one ring per process, by its identity (pid
-//! and start time). A ring is kept as columns ([`Points`]): its CPU always,
-//! its memory, I/O and threads once it has something there to say, so a
-//! kernel thread's history is its CPU alone. A ring's columns come from a
-//! pool, and go back to it when its process ends. An update takes back the
-//! rings of every process that has ended before it hands any out, so a
-//! process that starts as another ends takes that one's storage: the
-//! columns held are as many as the most processes there have been at once
-//! needed, plus at most [`SPARE_RINGS`] of each kind kept for the next to
-//! start. Past that, a column given back is freed. While the processes stay
-//! the same, an update allocates nothing, but for the first point that
-//! needs a column of a process's ring.
+//! and start time), in one list ordered as the processes are, which each
+//! update brings up to the processes in place. A ring is kept as columns
+//! ([`Points`]), each stored only once it has more than one value to hold:
+//! a process that sleeps, as most do, has its CPU and I/O (none) stand for
+//! a run, as a single thread's count and a kernel thread's memory (none)
+//! do. A ring's columns come from a pool, and go back to it when its
+//! process ends. An update takes back the rings of every process that has
+//! ended before it hands any out, so a process that starts as another ends
+//! takes that one's storage: the columns held are as many as the processes
+//! running need, plus at most [`SPARE_COLUMNS`] of each kind kept for the
+//! next to need one. Past that, a column given back is freed. While the
+//! processes stay the same, an update allocates nothing, but for the first
+//! point that breaks a run of a process's column: at most once a column in
+//! a process's life, and from the spares when there are any.
 
 use std::time::{Duration, Instant};
 
@@ -29,10 +32,10 @@ use super::{IoCounters, Process};
 use crate::Unavailable;
 use crate::room::make_room;
 
-/// How many rings of processes that ended are kept for new ones (of each
-/// kind of column, [`Points`]); the rest are freed, so the memory held
-/// follows the processes running.
-pub const SPARE_RINGS: usize = 64;
+/// How many columns of rings of processes that ended are kept for the next
+/// to need one, of each kind ([`Points`]); the rest are freed, so the memory
+/// held follows the processes running.
+pub const SPARE_COLUMNS: usize = 64;
 
 /// How a history is laid out: how many samples a point spans, and how
 /// many points a ring holds.
@@ -118,6 +121,19 @@ struct Entry {
     unread: Unread,
 }
 
+impl Entry {
+    /// The entry of the process `id`, just found, with an empty ring of
+    /// `capacity` points.
+    fn new(id: (u32, u64), capacity: usize) -> Self {
+        Self {
+            id,
+            points: Points::new(capacity),
+            mark: None,
+            unread: Unread::default(),
+        }
+    }
+}
+
 /// Every live process's history, in pooled rings of a fixed size.
 #[derive(Debug)]
 pub struct ProcessHistories {
@@ -125,8 +141,6 @@ pub struct ProcessHistories {
     ticks_per_second: u64,
     /// One per process of the last update, in its order (by pid).
     entries: Vec<Entry>,
-    /// The next update's, taking turns with `entries`.
-    next: Vec<Entry>,
     /// Columns of rings of processes that ended, for new ones.
     spares: Spares,
     /// Updates made.
@@ -146,7 +160,6 @@ impl ProcessHistories {
             },
             ticks_per_second: super::clock_ticks_per_second().max(1),
             entries: Vec::new(),
-            next: Vec::new(),
             spares: Spares::default(),
             updates: 0,
             newest: None,
@@ -201,11 +214,17 @@ impl ProcessHistories {
         Some(&self.entries[at]).filter(|entry| entry.id == id)
     }
 
-    /// How many rings are held, the spare ones included: a ring's CPU
-    /// column each, and its other columns when it has them.
+    /// How many columns are stored, the spare ones included: those of
+    /// the running processes' rings that hold more than a run, and those
+    /// kept for the next to need one.
     #[must_use]
-    pub fn rings_held(&self) -> usize {
-        self.entries.len() + self.spares.rings()
+    pub fn columns_held(&self) -> usize {
+        let running: usize = self
+            .entries
+            .iter()
+            .map(|entry| entry.points.columns())
+            .sum();
+        running + self.spares.columns()
     }
 
     /// Brings the histories up to `processes` (in order of pid, as a
@@ -236,46 +255,47 @@ impl ProcessHistories {
         }
     }
 
-    /// Lines the entries up with `processes`: those whose process ended
-    /// give their rings back first, then each new process is given one.
+    /// Lines the entries up with `processes`, in place: those whose
+    /// process ended give their rings back first, then each new process is
+    /// given an empty one, which allocates nothing.
     fn follow(&mut self, processes: &[Box<Process>]) {
-        make_room(&mut self.next, processes.len());
-        let mut old = self.entries.drain(..).peekable();
-        for process in processes {
-            let id = process.id();
-            while let Some(gone) = old.next_if(|entry| entry.id.0 < id.0) {
-                gone.points.release(&mut self.spares);
+        let spares = &mut self.spares;
+        let mut next = 0;
+        self.entries.retain_mut(|entry| {
+            while processes
+                .get(next)
+                .is_some_and(|process| process.pid() < entry.id.0)
+            {
+                next += 1;
             }
-            match old.next_if(|entry| entry.id.0 == id.0) {
-                Some(entry) if entry.id == id => self.next.push(entry),
-                // The pid now stands for another process.
-                replaced => {
-                    if let Some(gone) = replaced {
-                        gone.points.release(&mut self.spares);
-                    }
-                    self.next.push(Entry {
-                        id,
-                        points: Points::unallocated(),
-                        mark: None,
-                        unread: Unread::default(),
-                    });
-                }
+            // A pid now standing for another process ended the old one.
+            let running = processes
+                .get(next)
+                .is_some_and(|process| process.id() == entry.id);
+            if !running {
+                std::mem::replace(&mut entry.points, Points::unallocated()).release(spares);
             }
-        }
-        for gone in old {
-            gone.points.release(&mut self.spares);
-        }
-        for (entry, process) in self.next.iter_mut().zip(processes) {
-            if entry.points.capacity() == 0 {
-                entry.points = Points::taken(self.shape.points, process, &mut self.spares);
-            }
-        }
+            running
+        });
         // What is past the spares is freed.
-        self.spares.truncate(SPARE_RINGS);
-        std::mem::swap(&mut self.entries, &mut self.next);
-        // The list the next update fills is grown now, so that update need
-        // not grow it while the count is steady.
-        make_room(&mut self.next, self.entries.len());
+        self.spares.truncate(SPARE_COLUMNS);
+        // The entries kept are in order, each the entry of one of the
+        // processes: they are moved to their processes' places, from the
+        // last back, and the places left are given new entries. A place is
+        // written only once the entry there has moved.
+        let mut kept = self.entries.len();
+        make_room(&mut self.entries, processes.len());
+        self.entries
+            .resize_with(processes.len(), || Entry::new((0, 0), 0));
+        for (at, process) in processes.iter().enumerate().rev() {
+            let id = process.id();
+            if kept > 0 && self.entries[kept - 1].id == id {
+                kept -= 1;
+                self.entries.swap(kept, at);
+            } else {
+                self.entries[at] = Entry::new(id, self.shape.points);
+            }
+        }
     }
 }
 

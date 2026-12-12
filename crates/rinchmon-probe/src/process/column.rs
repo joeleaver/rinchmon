@@ -1,12 +1,12 @@
 //! One column of a history ring ([`Points`](super::Points)): a value per
 //! point, stored only once there is something to store.
 //!
-//! A column whose points have all been unknown holds nothing. One that may
-//! stand for a run ([`push`](Column::push) is told when) holds nothing
-//! either while its points are unknown up to some point and one value from
-//! there on, as a kernel thread's memory and threads are. The first point
-//! that breaks that allocates the column, once, filled with what the
-//! points before it were.
+//! A column whose points have all been unknown holds nothing. Nor does one
+//! whose points are unknown up to some point and one value from there on:
+//! it stands for that run, as a sleeping process's CPU and I/O (none) and
+//! a kernel thread's memory and threads do. The first point that breaks
+//! the run allocates the column, once, filled with what the points before
+//! it were.
 
 /// A value a column holds: compared exactly, bit for bit, so a stored
 /// value reads back as it was given.
@@ -16,6 +16,14 @@ pub(super) trait Value: Copy {
 
     /// Whether `self` and `other` are the same, bit for bit.
     fn same(self, other: Self) -> bool;
+}
+
+impl Value for f32 {
+    const UNKNOWN: Self = f32::NAN;
+
+    fn same(self, other: Self) -> bool {
+        self.to_bits() == other.to_bits()
+    }
 }
 
 impl Value for [f32; 2] {
@@ -79,27 +87,16 @@ impl<T: Value> Column<T> {
         }
     }
 
-    /// Stores the column now, for a ring that has no points yet, when it
-    /// holds nothing: the process has a value to give it.
-    pub(super) fn store(&mut self, spares: &mut Vec<Box<[T]>>, size: usize) {
-        if matches!(self, Self::Unknown) {
-            *self = Self::Stored(column(spares, size, T::UNKNOWN));
-        }
-    }
-
     /// Sets the point given `place.pushed`th, in its slot, to `value`.
-    /// `run` says whether the column may stand for a run of one value
-    /// rather than be stored: a known value is otherwise the first it
-    /// stores.
-    pub(super) fn push(&mut self, value: T, place: Place, spares: &mut Vec<Box<[T]>>, run: bool) {
+    /// A column still standing for a run is stored, from `spares` when
+    /// there is one, at the first value that breaks it.
+    pub(super) fn push(&mut self, value: T, place: Place, spares: &mut Vec<Box<[T]>>) {
         let index = place.pushed;
         match self {
             Self::Unknown if value.same(T::UNKNOWN) => {}
-            Self::Unknown if run => {
-                *self = Self::Same { value, from: index };
-            }
+            Self::Unknown => *self = Self::Same { value, from: index },
             Self::Same { value: same, .. } if value.same(*same) => {}
-            Self::Unknown | Self::Same { .. } => {
+            Self::Same { .. } => {
                 let mut values = column(spares, place.size, T::UNKNOWN);
                 let held = u64::try_from(place.len).unwrap_or(u64::MAX);
                 for earlier in index.saturating_sub(held)..index {

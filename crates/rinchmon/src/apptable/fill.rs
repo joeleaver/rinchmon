@@ -10,7 +10,7 @@ use rinchmon_probe::room::make_room;
 use rinchmon_probe::sampler::Processes;
 
 use super::text::Shown;
-use super::{AppTable, Change, Row, RowId, Text};
+use super::{AppTable, Change, Row, RowId, Text, Unit};
 
 /// What filling keeps between samples so as not to allocate.
 #[derive(Debug, Default)]
@@ -81,6 +81,7 @@ impl AppTable {
         self.set_ended_aside(&ids, at);
         self.scratch.ids = ids;
         self.rows.clear();
+        self.units.clear();
         self.text.clear();
         self.first_app = None;
         self.index.clear();
@@ -101,6 +102,7 @@ impl AppTable {
     fn fill_apps(&mut self, sample: &Processes<'_>, at: Instant, change_over: usize) {
         let processes = sample.processes;
         self.scratch.rows_of.clear();
+        make_room(&mut self.scratch.rows_of, processes.len());
         self.scratch.rows_of.resize(processes.len(), u32::MAX);
         let ticks = clock_ticks_per_second().max(1);
         for (at_app, app) in sample.apps.iter().enumerate() {
@@ -117,13 +119,9 @@ impl AppTable {
                         ..known
                     }),
                 };
-                row.card.instances += 1;
-                let charged = app.cgroup().and_then(|stats| stats.memory.ok());
-                row.card.charged = sum(row.card.charged, charged);
-                let parts = breakdown(app);
-                row.card.cache = sum(row.card.cache, parts.cache);
-                row.card.unmapped = sum(row.card.unmapped, parts.unmapped);
-                row.card.kernel = sum(row.card.kernel, parts.kernel);
+                if let Some(unit) = row.unit.and_then(|at| self.units.get_mut(at as usize)) {
+                    unit.add(app);
+                }
                 group
             } else {
                 let group = self.slot(id, None);
@@ -132,12 +130,12 @@ impl AppTable {
                 row.tag = whole(&mut self.text, kind_tag(app.kind()));
                 row.figures = *app.totals();
                 row.change = app_change(app, change_over);
-                row.card.instances = 1;
-                row.card.charged = app.cgroup().and_then(|stats| stats.memory.ok());
-                let parts = breakdown(app);
-                row.card.cache = parts.cache;
-                row.card.unmapped = parts.unmapped;
-                row.card.kernel = parts.kernel;
+                row.unit = Some(u32::try_from(self.units.len()).unwrap_or(u32::MAX));
+                let units = self.units.len();
+                make_room(&mut self.units, units + 1);
+                let mut unit = Unit::default();
+                unit.add(app);
+                self.units.push(unit);
                 let root = app.first_root().map(|root| &*processes[root]);
                 fill_card(
                     &mut row.card,
@@ -188,11 +186,6 @@ impl AppTable {
             let parent = node.parent.map(|parent| &*processes[parent]);
             write_label(row, &mut self.text, label(process, parent));
             fill_card(&mut row.card, &mut self.text, Some(process), None, ticks);
-            row.card.charged = None;
-            row.card.cache = None;
-            row.card.unmapped = None;
-            row.card.kernel = None;
-            row.card.instances = 0;
             let mut child = node.first_child;
             while let Some(at) = child {
                 self.scratch.stack.push(at);
@@ -277,27 +270,19 @@ impl AppTable {
     }
 }
 
-/// The sum of two figures known for some instances: known when either is.
-/// The page cache and kernel memory `app`'s cgroup is charged, when it is
-/// a unit whose `memory.stat` was read.
-fn breakdown(app: &App) -> Breakdown {
-    let stat = app.cgroup().and_then(|stats| stats.memory_stat.ok());
-    Breakdown {
-        cache: stat.and_then(|stat| stat.file),
-        unmapped: stat.and_then(|stat| stat.unmapped_file()),
-        kernel: stat.and_then(|stat| stat.kernel_memory()),
+impl Unit {
+    /// Adds the instance `app`: one more instance, and what its cgroup is
+    /// charged, all of it and the page cache and kernel memory in it when
+    /// it is a unit whose `memory.stat` was read.
+    fn add(&mut self, app: &App) {
+        self.instances += 1;
+        let charged = app.cgroup().and_then(|stats| stats.memory.ok());
+        self.charged = sum(self.charged, charged);
+        let stat = app.cgroup().and_then(|stats| stats.memory_stat.ok());
+        self.cache = sum(self.cache, stat.and_then(|stat| stat.file));
+        self.unmapped = sum(self.unmapped, stat.and_then(|stat| stat.unmapped_file()));
+        self.kernel = sum(self.kernel, stat.and_then(|stat| stat.kernel_memory()));
     }
-}
-
-/// What a unit's cgroup is charged beside its processes' memory, from its
-/// `memory.stat`.
-struct Breakdown {
-    /// All its page cache.
-    cache: Option<u64>,
-    /// The page cache no process maps.
-    unmapped: Option<u64>,
-    /// Its kernel memory, network buffers included.
-    kernel: Option<u64>,
 }
 
 /// How `app`'s memory changed over its last `samples` samples.
@@ -309,6 +294,7 @@ fn app_change(app: &App, samples: usize) -> Option<Change> {
     })
 }
 
+/// The sum of two figures known for some instances: known when either is.
 fn sum<T: std::ops::Add<Output = T>>(a: Option<T>, b: Option<T>) -> Option<T> {
     match (a, b) {
         (Some(a), Some(b)) => Some(a + b),

@@ -5,6 +5,7 @@ use std::cmp::Reverse;
 use std::time::Instant;
 
 use crate::process::Process;
+use crate::room::make_room;
 
 /// What a process, a subtree or an app uses, added up.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -155,6 +156,7 @@ pub(super) fn link(processes: &[Box<Process>], nodes: &mut [Node], scratch: &mut
     }
     let Scratch { depth, order, .. } = scratch;
     order.clear();
+    make_room(order, nodes.len());
     order.extend(0..nodes.len());
     order.sort_unstable_by_key(|&index| Reverse(depth[index]));
     for &index in order.iter() {
@@ -171,6 +173,7 @@ pub(super) fn link(processes: &[Box<Process>], nodes: &mut [Node], scratch: &mut
 fn depths(nodes: &mut [Node], scratch: &mut Scratch) {
     let Scratch { depth, chain, .. } = scratch;
     depth.clear();
+    make_room(depth, nodes.len());
     depth.resize(nodes.len(), UNKNOWN);
     for start in 0..nodes.len() {
         chain.clear();
