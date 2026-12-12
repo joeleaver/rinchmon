@@ -210,12 +210,14 @@ impl View {
     /// What the dialog shows of `detail`.
     pub(super) fn of(detail: &Detail) -> Self {
         // A kernel thread has no memory, files or environment of its own:
-        // what reading them gives is not its.
+        // what reading them gives is not its, and nor is why reading them
+        // failed (its smaps_rollup gives ESRCH, its fd/ and environ refuse
+        // anyone but root), as if privilege would show something.
         let own = |part_gap: Option<Gap>| -> Option<Note> {
             match part_gap {
-                Some(gap) => Some(note(gap)),
-                None if detail.kernel_thread => Some(Note::KernelThread),
-                None => None,
+                Some(gap @ (Gap::NotRead | Gap::Ended)) => Some(note(gap)),
+                _ if detail.kernel_thread => Some(Note::KernelThread),
+                gap => gap.map(note),
             }
         };
         Self {

@@ -92,6 +92,9 @@ impl Backing {
             || name.starts_with("/memfd:")
             || name.starts_with("/dev/shm/")
             || name.starts_with("/SYSV")
+            // A shared anonymous mapping (MAP_SHARED | MAP_ANONYMOUS) is
+            // backed by an unlinked shmem file the kernel names so.
+            || name == "/dev/zero (deleted)"
         {
             Self::Shared
         } else if name.starts_with('/') {

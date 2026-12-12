@@ -107,6 +107,9 @@ fn sockets_the_captures_cannot_show_are_resolved_from_the_documentation() {
             "12 AnonInode anon_inode:[timerfd]",
             "13 Other net:[4026531840]",
             "14 Path /dev/null",
+            // Open again on sockets above: described on each descriptor.
+            "15 Socket socket:[9006] = Unix stream connected",
+            "16 Socket socket:[9002] = TCP close wait 192.168.1.2:80 192.168.1.100:54321",
         ]
     );
     let unix = files.open[4].socket.unwrap();

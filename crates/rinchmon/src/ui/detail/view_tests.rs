@@ -1,8 +1,9 @@
+use std::io::ErrorKind;
 use std::time::Instant;
 
 use rinchmon_probe::Source;
 use rinchmon_probe::Unavailable;
-use rinchmon_probe::detail::{Detail, DetailReader, Section};
+use rinchmon_probe::detail::{Detail, DetailReader, Gap, Section};
 
 use super::super::rows::size;
 use super::{Fact, Listed, Note, View};
@@ -114,7 +115,7 @@ fn memory_shows_its_parts_and_its_mappings_largest_first() {
 #[test]
 fn files_name_sockets_by_protocol_state_and_ends() {
     let files = read(SERVER, &ALL).files.expect("files read");
-    assert_eq!(files.summary, "12 open");
+    assert_eq!(files.summary, "14 open");
     assert_eq!(
         rows(&files, |row| format!(
             "{} {} {}",
@@ -133,6 +134,8 @@ fn files_name_sockets_by_protocol_state_and_ends() {
             "12 anon anon_inode:[timerfd]",
             "13 other net:[4026531840]",
             "14 file /dev/null",
+            "15 socket Unix stream connected",
+            "16 socket TCP close wait 192.168.1.2:80 → 192.168.1.100:54321",
         ]
     );
 }
@@ -175,6 +178,34 @@ fn threads_environment_and_limits_are_listed() {
 }
 
 #[test]
+fn a_kernel_threads_refused_reads_say_it_is_a_kernel_thread() {
+    // Its rollup failed to read (the fixture's stand-in for ESRCH); as a
+    // user, its fd/ and environ refuse too. Neither is the reason to show.
+    let mut reader = DetailReader::new(&Source::at(DOC));
+    let mut detail = Detail::default();
+    for section in [Section::Memory, Section::Files, Section::Environment] {
+        reader.read((4242, 50), section, &mut detail, Instant::now());
+    }
+    assert!(
+        detail.rollup.gap.is_some(),
+        "the fixture refuses the rollup"
+    );
+    let refused = Gap::Unavailable(Unavailable::Unreadable(ErrorKind::PermissionDenied));
+    detail.files.gap = Some(refused);
+    detail.environment.gap = Some(refused);
+    let view = View::of(&detail);
+    assert_eq!(view.rollup.map(|_| ()), Err(Note::KernelThread));
+    assert_eq!(view.files.map(|_| ()), Err(Note::KernelThread));
+    assert_eq!(view.environment.map(|_| ()), Err(Note::KernelThread));
+    // Still loading, or ended, is said as it is.
+    detail.files.gap = Some(Gap::NotRead);
+    detail.environment.gap = Some(Gap::Ended);
+    let view = View::of(&detail);
+    assert_eq!(view.files.map(|_| ()), Err(Note::Loading));
+    assert_eq!(view.environment.map(|_| ()), Err(Note::Ended));
+}
+
+#[test]
 fn a_kernel_thread_has_no_memory_files_or_environment_of_its_own() {
     let view = read((4242, 50), &ALL);
     for part in [
@@ -214,9 +245,7 @@ fn an_ended_process_says_so_everywhere() {
 
 #[test]
 fn what_cannot_be_read_says_why() {
-    let denied = Note::Unavailable(Unavailable::Unreadable(
-        std::io::ErrorKind::PermissionDenied,
-    ));
+    let denied = Note::Unavailable(Unavailable::Unreadable(ErrorKind::PermissionDenied));
     assert!(
         denied.to_string().starts_with("Not available: "),
         "{denied}"

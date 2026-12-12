@@ -1,7 +1,7 @@
 use std::io::ErrorKind;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::*;
 use crate::test_support::{copy_fixture, fixture};
@@ -76,6 +76,40 @@ fn every_section_reads_and_earlier_ones_are_kept() {
 }
 
 #[test]
+fn threads_cpu_is_never_measured_across_another_tab() {
+    let mut reader = DetailReader::new(&fixture("doc-detail"));
+    let mut detail = Detail::default();
+    let start = Instant::now();
+    let cpus = |detail: &Detail| -> Vec<Option<f64>> {
+        let threads = detail.threads.get().expect("threads read");
+        threads.threads.iter().map(|thread| thread.cpu).collect()
+    };
+    reader.read(SERVER, Section::Threads, &mut detail, start);
+    reader.read(
+        SERVER,
+        Section::Threads,
+        &mut detail,
+        start + Duration::from_secs(1),
+    );
+    assert!(
+        cpus(&detail).iter().all(Option::is_some),
+        "shown twice in a row"
+    );
+    reader.read(
+        SERVER,
+        Section::Memory,
+        &mut detail,
+        start + Duration::from_secs(2),
+    );
+    let later = start + Duration::from_secs(300);
+    reader.read(SERVER, Section::Threads, &mut detail, later);
+    assert!(
+        cpus(&detail).iter().all(Option::is_none),
+        "not a 5-minute average"
+    );
+}
+
+#[test]
 fn a_cgroup_v1_process_is_placed_by_systemds_hierarchy() {
     let detail = read(&fixture("doc-detail"), SERVER, &[Section::Limits]);
     let cgroup = detail.cgroup.get().unwrap();
@@ -102,7 +136,9 @@ fn a_kernel_thread_is_marked_and_has_nothing_of_its_own() {
     );
     assert!(detail.kernel_thread);
     assert_eq!(detail.mappings.get().unwrap().group_count, 0);
-    assert_eq!(detail.rollup.get(), Some(&Rollup::default()));
+    // The kernel refuses a kernel thread's rollup (ESRCH); the fixture
+    // has none.
+    assert!(matches!(detail.rollup.gap, Some(Gap::Unavailable(_))));
     assert_eq!(detail.files.get().unwrap().count, 0);
     assert_eq!(detail.environment.get().unwrap().count, 0);
 }

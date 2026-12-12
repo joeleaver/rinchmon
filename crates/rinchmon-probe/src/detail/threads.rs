@@ -75,6 +75,12 @@ impl ThreadReader {
         }
     }
 
+    /// Forgets the last read, so the next gives no CPU: a figure from a
+    /// read long ago would be an average over all that time, shown as now.
+    pub(super) fn forget(&mut self) {
+        self.before_at = None;
+    }
+
     /// Reads `pid`'s threads at `at` into `threads`, replacing what it
     /// held.
     ///

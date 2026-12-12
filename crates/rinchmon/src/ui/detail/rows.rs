@@ -1,7 +1,7 @@
 //! The rows of each part of a read, written out for the dialog.
 
 use rinchmon_probe::detail::{
-    Backing, Bound, Detail, FILES_KEPT, FileKind, MAPPING_GROUPS_KEPT, THREADS_KEPT, VARIABLES_KEPT,
+    Backing, Bound, Detail, FileKind, MAPPING_GROUPS_KEPT, THREADS_KEPT, VARIABLES_KEPT,
 };
 
 use super::view::{Fact, FileRow, LimitRow, Listed, MappingRow, ThreadRow, VariableRow};
@@ -184,7 +184,8 @@ pub(super) fn files(detail: &Detail) -> Listed<FileRow> {
     let summary = format!("{} open", files.count);
     let cut = (files.count > files.open.len()).then(|| {
         format!(
-            "Showing the {FILES_KEPT} lowest-numbered of {}.",
+            "Showing the {} lowest-numbered of {}.",
+            files.open.len(),
             files.count
         )
     });

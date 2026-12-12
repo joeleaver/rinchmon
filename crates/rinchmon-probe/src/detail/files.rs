@@ -5,6 +5,7 @@
 
 use std::fmt::Write as _;
 use std::io;
+use std::ops::Range;
 use std::path::PathBuf;
 
 use super::sockets::{
@@ -177,14 +178,15 @@ impl FileReader {
                 let Some(socket) = parse_unix_line(line) else {
                     continue;
                 };
-                if let Some(at) = take(&mut self.wanted, socket.inode) {
+                if let Some(run) = wanted_run(&self.wanted, socket.inode) {
                     let local = files.texts.push(socket.path);
-                    files.open[at].socket = Some(Socket {
+                    let socket = Socket {
                         protocol: Protocol::Unix(socket.kind),
                         state: socket.state,
                         local,
                         remote: Span::default(),
-                    });
+                    };
+                    resolve(&mut self.wanted, run, files, socket);
                 }
             }
         }
@@ -193,14 +195,15 @@ impl FileReader {
                 let Some(socket) = parse_netlink_line(line) else {
                     continue;
                 };
-                if let Some(at) = take(&mut self.wanted, socket.inode) {
+                if let Some(run) = wanted_run(&self.wanted, socket.inode) {
                     let local = files.texts.push_fmt(format_args!("port {}", socket.port));
-                    files.open[at].socket = Some(Socket {
+                    let socket = Socket {
                         protocol: Protocol::Netlink(socket.family),
                         state: SocketState::Stateless,
                         local,
                         remote: Span::default(),
-                    });
+                    };
+                    resolve(&mut self.wanted, run, files, socket);
                 }
             }
         }
@@ -220,7 +223,7 @@ impl FileReader {
             let Some(socket) = parse_inet_line(line, self.order) else {
                 continue;
             };
-            let Some(at) = take(&mut self.wanted, socket.inode) else {
+            let Some(run) = wanted_run(&self.wanted, socket.inode) else {
                 continue;
             };
             let (protocol, state, local) = match protocol {
@@ -251,12 +254,13 @@ impl FileReader {
             } else {
                 files.texts.push_fmt(format_args!("{}", socket.remote))
             };
-            files.open[at].socket = Some(Socket {
+            let socket = Socket {
                 protocol,
                 state,
                 local,
                 remote,
-            });
+            };
+            resolve(&mut self.wanted, run, files, socket);
         }
     }
 }
@@ -271,16 +275,21 @@ fn datagram_state(state: u8) -> SocketState {
     }
 }
 
-/// Takes `inode` from the sorted list of sockets still to resolve: the
-/// index of its open file, when it was wanted.
-fn take(wanted: &mut Vec<(u64, usize)>, inode: u64) -> Option<usize> {
-    let at = wanted.partition_point(|&(wanted, _)| wanted < inode);
-    match wanted.get(at) {
-        Some(&(found, index)) if found == inode => {
-            wanted.remove(at);
-            Some(index)
-        }
-        _ => None,
+/// Where `inode` stands in the sorted list of sockets still to resolve:
+/// the run of its entries, one per descriptor open on it, when it was
+/// wanted.
+fn wanted_run(wanted: &[(u64, usize)], inode: u64) -> Option<Range<usize>> {
+    let start = wanted.partition_point(|&(wanted, _)| wanted < inode);
+    let end = wanted.partition_point(|&(wanted, _)| wanted <= inode);
+    (start < end).then_some(start..end)
+}
+
+/// Gives `socket` to every descriptor of `run` in `wanted`, and takes them
+/// from the list: a socket open on several descriptors (stdout and stderr
+/// both on the journal) is described on each.
+fn resolve(wanted: &mut Vec<(u64, usize)>, run: Range<usize>, files: &mut Files, socket: Socket) {
+    for (_, at) in wanted.drain(run) {
+        files.open[at].socket = Some(socket);
     }
 }
 

@@ -10,7 +10,8 @@
 //! sampler's work is unchanged. What cannot be read says why.
 //!
 //! The dialog closes by its ✕, a click outside it, or Esc. A process that
-//! ends keeps what was read, marked ended, until then.
+//! ends says so in its header and in each tab, in place of what was read,
+//! until then.
 
 mod history;
 mod rows;

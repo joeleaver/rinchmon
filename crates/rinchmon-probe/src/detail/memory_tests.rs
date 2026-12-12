@@ -45,7 +45,7 @@ fn a_rollup_before_linux_5_9_has_no_proportional_parts() {
 }
 
 #[test]
-fn a_kernel_threads_rollup_is_empty() {
+fn an_empty_rollup_is_all_zero() {
     assert_eq!(parse_rollup(""), Ok(Rollup::default()));
 }
 
@@ -141,6 +141,8 @@ fn what_backs_a_mapping_follows_its_name() {
     assert_eq!(Backing::of("/dev/shm/pulse-shm-1"), Backing::Shared);
     assert_eq!(Backing::of("/SYSV00000000 (deleted)"), Backing::Shared);
     assert_eq!(Backing::of("[anon_shmem:gpu]"), Backing::Shared);
+    assert_eq!(Backing::of("/dev/zero (deleted)"), Backing::Shared);
+    assert_eq!(Backing::of("/dev/zero"), Backing::File);
     assert_eq!(Backing::of("[stack:1234]"), Backing::Stack);
     assert_eq!(Backing::of("[vvar]"), Backing::Kernel);
     assert_eq!(Backing::of("[uprobes]"), Backing::Kernel);

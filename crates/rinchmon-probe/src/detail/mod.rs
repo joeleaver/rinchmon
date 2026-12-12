@@ -170,6 +170,8 @@ pub struct DetailReader {
     bytes: Vec<u8>,
     files: FileReader,
     threads: ThreadReader,
+    /// The section the last read showed.
+    last: Option<Section>,
 }
 
 impl DetailReader {
@@ -182,6 +184,7 @@ impl DetailReader {
             bytes: Vec::new(),
             files: FileReader::new(),
             threads: ThreadReader::new(clock_ticks_per_second()),
+            last: None,
         }
     }
 
@@ -208,6 +211,12 @@ impl DetailReader {
             return;
         };
         detail.kernel_thread = kernel_thread;
+        // Threads' CPU is measured between reads of them shown one after
+        // another, never across the time another tab was shown.
+        if section == Section::Threads && self.last != Some(Section::Threads) {
+            self.threads.forget();
+        }
+        self.last = Some(section);
         let gap = self.read_cgroup(pid, &mut detail.cgroup.value).err();
         detail.cgroup.gap = gap;
         match section {
