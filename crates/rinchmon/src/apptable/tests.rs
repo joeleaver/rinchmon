@@ -8,7 +8,7 @@ use super::{AppTable, CARD_TEXT, ENDED_FOR, Row, Unit};
 
 /// Writes a process under `root`'s `proc/`, in the cgroup `cgroup`, as the
 /// kernel writes its files.
-fn process(root: &Path, pid: u32, parent: u32, comm: &str, cgroup: &str) {
+pub(super) fn process(root: &Path, pid: u32, parent: u32, comm: &str, cgroup: &str) {
     let dir = root.join(format!("proc/{pid}"));
     std::fs::create_dir_all(&dir).expect("a process directory");
     let mut fields = vec![String::from("0"); 50];
@@ -44,13 +44,14 @@ fn machine() -> tempfile::TempDir {
 }
 
 /// Fills a table from `collectors` at `at`.
-fn fill(table: &mut AppTable, collectors: &mut Collectors, at: Instant) {
+pub(super) fn fill(table: &mut AppTable, collectors: &mut Collectors, at: Instant) {
     let sample = collectors.take(at, false);
+    let boot_time = sample.cpu.as_ref().ok().and_then(|cpu| cpu.stat.boot_time);
     let processes = sample.processes.and_then(Result::ok);
-    table.fill(processes.as_ref(), at, 600);
+    table.fill(processes.as_ref(), at, 600, boot_time);
 }
 
-fn collectors(root: &Path) -> Collectors {
+pub(super) fn collectors(root: &Path) -> Collectors {
     let source = Source::at(root.to_path_buf());
     Collectors::new(&source).with_processes(
         &source,
@@ -59,7 +60,7 @@ fn collectors(root: &Path) -> Collectors {
     )
 }
 
-fn app<'a>(table: &'a AppTable, name: &str) -> (u32, &'a Row) {
+pub(super) fn app<'a>(table: &'a AppTable, name: &str) -> (u32, &'a Row) {
     table
         .apps()
         .find(|(_, row)| table.text(row.label) == name)
@@ -232,7 +233,7 @@ fn command_of(table: &AppTable, pid: u32) -> &str {
 #[test]
 fn processes_that_cannot_be_read_leave_no_rows() {
     let mut table = AppTable::default();
-    table.fill(None, Instant::now(), 600);
+    table.fill(None, Instant::now(), 600, None);
     assert!(!table.is_read());
     assert_eq!(table.rows().len(), 0);
 }

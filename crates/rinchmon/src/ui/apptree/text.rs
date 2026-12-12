@@ -2,10 +2,11 @@
 //! straight into the text they show without allocating.
 
 use std::fmt;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::TreeKind;
 use super::row::RowNow;
-use crate::apptable::Change;
+use crate::apptable::{Change, Twin};
 use crate::biggest::ShortName;
 use crate::graph::Unit;
 
@@ -14,8 +15,8 @@ use crate::graph::Unit;
 const GREW: i64 = 512 << 20;
 
 /// Whether a row's last figure stands out: a memory row that grew fast.
-pub(super) fn tone(row: Option<RowNow>, kind: TreeKind) -> &'static str {
-    match (kind, row.and_then(|row| row.change)) {
+pub(super) fn tone(change: Option<Change>, kind: TreeKind) -> &'static str {
+    match (kind, change) {
         (TreeKind::Memory, Some(change)) if change.bytes >= GREW => "up",
         _ => "",
     }
@@ -23,8 +24,8 @@ pub(super) fn tone(row: Option<RowNow>, kind: TreeKind) -> &'static str {
 
 /// Whether a row's change is since it was first seen, less than ten
 /// minutes ago, rather than over ten minutes.
-pub(super) fn young(row: Option<RowNow>) -> &'static str {
-    match row.and_then(|row| row.change) {
+pub(super) fn young(change: Option<Change>) -> &'static str {
+    match change {
         Some(Change { full: false, .. }) => "true",
         _ => "false",
     }
@@ -36,6 +37,56 @@ pub(super) struct Label(pub(super) Option<ShortName>);
 impl fmt::Display for Label {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.map_or(Ok(()), |name| name.fmt(f))
+    }
+}
+
+/// A row's tag, and what tells it apart from another app's row of the
+/// same name: `app · since 13:21`, `app · pid 4120`.
+pub(super) struct Tag(pub(super) Option<RowNow>);
+
+impl fmt::Display for Tag {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Some(row) = self.0 else {
+            return Ok(());
+        };
+        row.tag.fmt(f)?;
+        let gap = if row.tag.is_empty() { "" } else { " · " };
+        match row.twin {
+            Twin::None => Ok(()),
+            Twin::Since(since) => {
+                f.write_str(gap)?;
+                Since(since, SystemTime::now()).fmt(f)
+            }
+            Twin::Pid(pid) => write!(f, "{gap}pid {pid}"),
+        }
+    }
+}
+
+/// `since 13:21`: when something started, `since` seconds after the
+/// epoch, in the local time zone, with its day when that is not `now`'s
+/// (`since 10 Dec 13:21`).
+pub(super) struct Since(pub(super) u64, pub(super) SystemTime);
+
+impl fmt::Display for Since {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        const MONTHS: [&str; 12] = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ];
+        let zone = jiff::tz::TimeZone::system();
+        let local = |when: SystemTime| {
+            jiff::Timestamp::try_from(when)
+                .ok()
+                .map(|when| when.to_zoned_datetime(zone.clone()).datetime())
+        };
+        let Some(when) = local(UNIX_EPOCH + Duration::from_secs(self.0)) else {
+            return Ok(());
+        };
+        f.write_str("since ")?;
+        if local(self.1).is_none_or(|now| now.date() != when.date()) {
+            let month = MONTHS[usize::try_from(when.month() - 1).unwrap_or(0) % 12];
+            write!(f, "{} {month} ", when.day())?;
+        }
+        write!(f, "{:02}:{:02}", when.hour(), when.minute())
     }
 }
 
@@ -199,8 +250,11 @@ impl fmt::Display for More {
 
 #[cfg(test)]
 mod tests {
-    use super::{MemoryAge, RowNow, young};
-    use crate::apptable::{AppTable, Change, Row};
+    use std::time::{Duration, UNIX_EPOCH};
+
+    use super::{MemoryAge, RowNow, Since, Tag, young};
+    use crate::apptable::{AppTable, Change, Row, Twin};
+    use crate::biggest::ShortName;
 
     fn row(processes: u32, resident_only: u32, age: Option<u64>) -> RowNow {
         let mut row = RowNow::of(&AppTable::default(), &Row::default());
@@ -240,7 +294,7 @@ mod tests {
         let with = |change| {
             let mut now = row(1, 0, None);
             now.change = change;
-            young(Some(now))
+            young(now.change)
         };
         assert_eq!(
             with(Some(Change {
@@ -257,5 +311,37 @@ mod tests {
             "false"
         );
         assert_eq!(with(None), "false");
+    }
+
+    #[test]
+    fn a_twin_is_told_apart_after_its_tag() {
+        let tag = |tag: &str, twin| {
+            let mut now = row(1, 0, None);
+            now.tag = ShortName::new(tag);
+            now.twin = twin;
+            Tag(Some(now)).to_string()
+        };
+        assert_eq!(tag("app", Twin::None), "app");
+        assert_eq!(tag("app", Twin::Pid(4_120)), "app · pid 4120");
+        assert_eq!(tag("", Twin::Pid(4_120)), "pid 4120");
+        let since = tag("app", Twin::Since(1_800_000_000));
+        assert!(since.starts_with("app · since "), "{since}");
+        assert_eq!(Tag(None).to_string(), "");
+    }
+
+    #[test]
+    fn a_start_is_a_time_of_day_with_its_day_when_not_today() {
+        let start = 1_800_000_000;
+        let when = UNIX_EPOCH + Duration::from_secs(start);
+        let local = jiff::Timestamp::try_from(when)
+            .expect("a timestamp")
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
+            .datetime();
+        let time = format!("{:02}:{:02}", local.hour(), local.minute());
+        let today = Since(start, when + Duration::from_secs(1)).to_string();
+        assert_eq!(today, format!("since {time}"));
+        let later = Since(start, when + Duration::from_hours(72)).to_string();
+        // 2027-01-15 08:00 UTC: 14 or 15 January in any time zone.
+        assert_eq!(later, format!("since {} Jan {time}", local.day()));
     }
 }

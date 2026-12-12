@@ -4,13 +4,13 @@ use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::{Duration, Instant};
 
-use rinchmon_probe::apps::{App, AppKind, Label, UnitKind, label};
+use rinchmon_probe::apps::{self, App, AppKind, CgroupMemory, Label, UnitKind, label};
 use rinchmon_probe::process::{Process, clock_ticks_per_second};
 use rinchmon_probe::room::make_room;
 use rinchmon_probe::sampler::Processes;
 
 use super::text::Shown;
-use super::{AppTable, Change, Row, RowId, Text, Unit};
+use super::{AppTable, Change, Row, RowId, Text, Twin, Unit};
 
 /// What filling keeps between samples so as not to allocate.
 #[derive(Debug, Default)]
@@ -22,6 +22,10 @@ pub(super) struct Scratch {
     /// The identity of each app's row, in the sample's order of apps,
     /// then of each process's, in its order of processes.
     ids: Vec<RowId>,
+    /// The apps' rows, in order of label, to find those named alike.
+    pub(super) twins: Vec<u32>,
+    /// What tells each of those apart.
+    pub(super) marks: Vec<(u32, Twin)>,
 }
 
 /// An identity built from `parts`, the same on every sample of a run.
@@ -68,9 +72,16 @@ fn kind_tag(kind: AppKind) -> &'static str {
 impl AppTable {
     /// Fills the table from `processes` taken at `at`; an app's memory
     /// change is taken over its last `change_over` samples (ten minutes'
-    /// worth). `None` (the processes could not be read) leaves only the
-    /// rows that ended lately.
-    pub fn fill(&mut self, processes: Option<&Processes<'_>>, at: Instant, change_over: usize) {
+    /// worth), and an app's start is a time of day from `boot_time`, when
+    /// the system booted in seconds since the epoch. `None` (the processes
+    /// could not be read) leaves only the rows that ended lately.
+    pub fn fill(
+        &mut self,
+        processes: Option<&Processes<'_>>,
+        at: Instant,
+        change_over: usize,
+        boot_time: Option<u64>,
+    ) {
         let mut ids = std::mem::take(&mut self.scratch.ids);
         ids.clear();
         if let Some(sample) = processes {
@@ -95,6 +106,7 @@ impl AppTable {
                     .memory_read
                     .map(|read| at.saturating_duration_since(read));
             }
+            self.mark_twins(boot_time);
         }
         self.add_ended();
     }
@@ -137,13 +149,7 @@ impl AppTable {
                 unit.add(app);
                 self.units.push(unit);
                 let root = app.first_root().map(|root| &*processes[root]);
-                fill_card(
-                    &mut row.card,
-                    &mut self.text,
-                    root,
-                    app.cgroup_path(),
-                    ticks,
-                );
+                fill_card(&mut row.card, &mut self.text, root, Some(app), ticks);
                 group
             };
             self.fill_processes(sample, app, group, at, ticks);
@@ -271,17 +277,19 @@ impl AppTable {
 }
 
 impl Unit {
-    /// Adds the instance `app`: one more instance, and what its cgroup is
-    /// charged, all of it and the page cache and kernel memory in it when
-    /// it is a unit whose `memory.stat` was read.
+    /// Adds the instance `app`: one more instance, and what each of its
+    /// units' cgroups is charged (a launch split across two has both), all
+    /// of it and the page cache and kernel memory in it where a unit's
+    /// `memory.stat` was read. A figure is known when any unit's is.
     fn add(&mut self, app: &App) {
         self.instances += 1;
-        let charged = app.cgroup().and_then(|stats| stats.memory.ok());
-        self.charged = sum(self.charged, charged);
-        let stat = app.cgroup().and_then(|stats| stats.memory_stat.ok());
-        self.cache = sum(self.cache, stat.and_then(|stat| stat.file));
-        self.unmapped = sum(self.unmapped, stat.and_then(|stat| stat.unmapped_file()));
-        self.kernel = sum(self.kernel, stat.and_then(|stat| stat.kernel_memory()));
+        for stats in app.units().iter().filter_map(apps::Unit::cgroup) {
+            self.charged = sum(self.charged, stats.memory.as_ref().ok().copied());
+            let stat = stats.memory_stat.as_ref().ok();
+            self.cache = sum(self.cache, stat.and_then(|stat| stat.file));
+            self.unmapped = sum(self.unmapped, stat.and_then(CgroupMemory::unmapped_file));
+            self.kernel = sum(self.kernel, stat.and_then(CgroupMemory::kernel_memory));
+        }
     }
 }
 
@@ -336,23 +344,25 @@ fn write_label(row: &mut Row, text: &mut String, label: Label<'_>) {
     }
 }
 
-/// Fills a name card's text, start and priority from `process` (an app's
-/// first), writing its text into `text`, the table's: its cgroup is
-/// `cgroup`'s when given (an app's unit), else the process's. With no
-/// process, only the cgroup given is known.
+/// Fills a name card's text, start, pid and priority from `process` (an
+/// app's first), writing its text into `text`, the table's: its cgroup is
+/// its units' when `app` is given and a unit, else the process's. With no
+/// process, only the units are known.
 fn fill_card(
     card: &mut super::Card,
     text: &mut String,
     process: Option<&Process>,
-    cgroup: Option<&str>,
+    app: Option<&App>,
     ticks: u64,
 ) {
+    let units = app.map_or(&[][..], App::units);
     let Some(process) = process else {
         card.folder = Text::default();
         card.command = Text::default();
         card.started = None;
+        card.pid = None;
         card.nice = None;
-        card.cgroup = shown(text, last_part(cgroup.unwrap_or("")));
+        card.cgroup = unit_names(text, units);
         return;
     };
     card.folder = shown(text, process.cwd().unwrap_or(""));
@@ -369,9 +379,28 @@ fn fill_card(
     card.command = command.end();
     let start = process.stat().start_ticks;
     card.started = Some(Duration::from_secs(start / ticks) + tick_part(start % ticks, ticks));
+    card.pid = Some(process.pid());
     card.nice = Some(process.stat().nice);
-    let own = process.cgroup().ok().flatten().map(|cgroup| cgroup.path);
-    card.cgroup = shown(text, last_part(cgroup.or(own).unwrap_or("")));
+    card.cgroup = if units.is_empty() {
+        let own = process.cgroup().ok().flatten().map(|cgroup| cgroup.path);
+        shown(text, last_part(own.unwrap_or("")))
+    } else {
+        unit_names(text, units)
+    };
+}
+
+/// Writes the names of `units`, the last part of each one's cgroup path,
+/// as much of them as a card keeps, at the end of `text`: `a.scope,
+/// b.service` for a launch split across two.
+fn unit_names(text: &mut String, units: &[apps::Unit]) -> Text {
+    let mut shown = Shown::new(text);
+    for (at, unit) in units.iter().enumerate() {
+        if at > 0 {
+            shown.push(", ");
+        }
+        shown.push(last_part(unit.path()));
+    }
+    shown.end()
 }
 
 /// The last part of the cgroup path `path`, the one a card shows.

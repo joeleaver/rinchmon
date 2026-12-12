@@ -336,7 +336,9 @@ impl Frame {
             .processes
             .as_ref()
             .and_then(|read| read.as_ref().ok());
-        self.apps.fill(processes, sample.taken, self.change_over);
+        let boot_time = sample.cpu.as_ref().ok().and_then(|cpu| cpu.stat.boot_time);
+        self.apps
+            .fill(processes, sample.taken, self.change_over, boot_time);
         self.opened.fill(processes, sample.taken);
         self.chips_read = sample.sensors.is_some();
         if let Some(chips) = sample.sensors {

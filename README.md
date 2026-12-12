@@ -41,7 +41,11 @@ unavailable, with the reason, or leaves the card or row out.
   A unit's CPU comes from its `cpu.stat`, which has existed whether or not
   the cpu controller is on since Linux 4.15, and its memory from
   `memory.current`, written where the memory controller is on. Without
-  systemd or cgroup v2, apps are grouped by parent process.
+  systemd or cgroup v2, apps are grouped by parent process. An app that
+  splits one launch across two units (Chromium and Electron apps move their
+  main process into a scope of their own) is shown as one app; apps that
+  are still named alike are told apart by when they started, from
+  `/proc/stat`'s boot time.
 - **Temperatures:** hwmon drivers' sensors in `/sys/class/hwmon`, and
   thermal zones in `/sys/class/thermal` (most ARM boards report their CPU's
   temperature only there). A sensor that is both a thermal zone and a

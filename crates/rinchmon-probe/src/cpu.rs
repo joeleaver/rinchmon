@@ -129,11 +129,16 @@ pub struct KernelStat {
     pub procs_running: u64,
     /// Threads blocked on I/O now.
     pub procs_blocked: u64,
+    /// When the system booted, in seconds since the Unix epoch (`btime`):
+    /// what a process's start, counted from boot, is a time of day from.
+    /// The kernel moves it when the wall clock is set. `None` when the
+    /// line is absent.
+    pub boot_time: Option<u64>,
 }
 
 /// Parses `/proc/stat` into `into`, reusing its core list.
 ///
-/// Lines the probe does not use (`intr`, `softirq`, `btime`, …) are skipped.
+/// Lines the probe does not use (`intr`, `softirq`, …) are skipped.
 ///
 /// # Errors
 ///
@@ -141,6 +146,7 @@ pub struct KernelStat {
 /// or a `cpu` line or a counter the probe uses is malformed.
 pub fn parse_stat(text: &str, into: &mut KernelStat) -> Result<(), ParseError> {
     into.cores.clear();
+    into.boot_time = None;
     let mut saw_total = false;
     for (index, line) in text.lines().enumerate() {
         let number = index + 1;
@@ -155,6 +161,8 @@ pub fn parse_stat(text: &str, into: &mut KernelStat) -> Result<(), ParseError> {
                 .map_err(|_| ParseError::new(number, format!("bad core name {key:?}")))?;
             let times = parse_times(fields, number)?;
             into.cores.push(CoreTimes { id, times });
+        } else if key == "btime" {
+            into.boot_time = Some(parse_counter(fields.next(), number, key)?);
         } else {
             let slot = match key {
                 "ctxt" => &mut into.context_switches,

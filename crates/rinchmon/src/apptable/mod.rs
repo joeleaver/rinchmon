@@ -1,5 +1,6 @@
 //! The app trees' rows: every app, merged by its desktop entry, and the
-//! processes in it, as plain owned values the window reads.
+//! processes in it, as plain owned values the window reads. Apps whose
+//! rows are named alike are told apart ([`Twin`]).
 //!
 //! The sampler's callback fills an [`AppTable`] from each sample's
 //! [`Processes`](rinchmon_probe::sampler::Processes), in place: a row holds
@@ -23,6 +24,7 @@ mod fill;
 #[cfg(test)]
 mod tests;
 mod text;
+mod twins;
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -31,6 +33,7 @@ use rinchmon_probe::apps::Totals;
 use rinchmon_probe::room::make_room;
 
 pub use text::{CARD_TEXT, Text};
+pub use twins::Twin;
 
 /// How long a row stays, greyed out, after its app or process ended.
 pub const ENDED_FOR: Duration = Duration::from_secs(2);
@@ -87,6 +90,8 @@ pub struct Row {
     /// What else names it, in small type after the label: an app's kind, a
     /// process's role or what a session runs. Empty when nothing does.
     pub tag: Text,
+    /// What tells an app's row apart from another app's of the same label.
+    pub twin: Twin,
     /// What it uses: an app's processes together, a process and those
     /// under it.
     pub figures: Totals,
@@ -118,9 +123,13 @@ pub struct Card {
     pub command: Text,
     /// When it started, after boot.
     pub started: Option<Duration>,
+    /// The process's pid, or an app's first process's.
+    pub pid: Option<u32>,
     /// Its nice value.
     pub nice: Option<i8>,
-    /// The last part of its cgroup's path (the unit or scope).
+    /// The last part of its cgroup's path (the unit or scope): for an app,
+    /// of each of its units' (`a.scope, b.service` for a launch split
+    /// across two).
     pub cgroup: Text,
 }
 
@@ -142,8 +151,8 @@ pub struct Unit {
     /// The kernel memory its cgroup is charged, network buffers included
     /// ([`CgroupMemory::kernel_memory`](rinchmon_probe::apps::CgroupMemory::kernel_memory)).
     pub kernel: Option<u64>,
-    /// How many instances an app merges (one per unit, or per heading
-    /// process).
+    /// How many instances an app merges (one per launch, a launch split
+    /// across units counting once, or one per heading process).
     pub instances: u32,
 }
 
