@@ -182,8 +182,9 @@ impl Clone for AppTable {
         table
     }
 
-    /// Copies the rows, their units and their text into this table's buffers; the
-    /// rows kept aside and the scratch are left behind.
+    /// Copies the rows, their units and their text into this table's
+    /// buffers; the rows kept aside (with their units) and the scratch are
+    /// left behind.
     fn clone_from(&mut self, source: &Self) {
         self.rows.clear();
         make_room(&mut self.rows, source.rows.len());

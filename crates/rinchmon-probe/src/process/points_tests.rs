@@ -233,3 +233,29 @@ fn a_run_broken_after_the_ring_wrapped_keeps_the_points_it_held() {
     assert_eq!(stored[0], [0.0, 0.0]);
     assert_eq!(stored[1], [5.0, 0.0]);
 }
+
+#[test]
+fn a_value_that_becomes_unknown_breaks_its_run() {
+    let mut spares = Vec::new();
+    let mut column = Column::Unknown;
+    let size = 4;
+    let values = [[5.0, 0.0], [5.0, 0.0], [f32::NAN; 2]];
+    for (pushed, value) in values.into_iter().enumerate() {
+        let place = Place {
+            size,
+            len: pushed.min(size),
+            pushed: pushed as u64,
+        };
+        column.push(value, place, &mut spares);
+    }
+    assert!(
+        matches!(column, Column::Stored(_)),
+        "memory that stops being readable is stored: {column:?}"
+    );
+    // Compared bit for bit, so that an unknown point (NaN) counts.
+    let bits = |[a, b]: [f32; 2]| [a.to_bits(), b.to_bits()];
+    let read: Vec<[u32; 2]> = (0..3)
+        .map(|index| bits(column.at(index, index as usize)))
+        .collect();
+    assert_eq!(read, values.map(bits));
+}

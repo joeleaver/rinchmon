@@ -37,7 +37,7 @@ use fixture::DESKTOP;
 use rinchmon::process_graphs;
 use rinchmon_probe::Source;
 use rinchmon_probe::process::{
-    HistoryShape, Point, Points, Process, ProcessHistories, SPARE_RINGS,
+    HistoryShape, Point, Points, Process, ProcessHistories, SPARE_COLUMNS,
 };
 use rinchmon_probe::sampler::{Collectors, ProcessPlan, SharedDemand};
 
@@ -72,16 +72,16 @@ const _: () = assert!(FULL_RING == POINTS * size_of::<Point>());
 const COLUMNS: usize = 4;
 
 /// The kinds of spare column kept: CPU, a pair (memory or I/O) and
-/// threads, [`SPARE_RINGS`] of each.
+/// threads, [`SPARE_COLUMNS`] of each.
 const SPARE_KINDS: usize = 3;
 
-/// The most the spare columns kept for new rings can take: [`SPARE_RINGS`]
+/// The most the spare columns kept for new rings can take: [`SPARE_COLUMNS`]
 /// of each kind, CPU, a pair (memory or I/O) and threads.
-const SPARES_MOST: usize = SPARE_RINGS * (CPU_COLUMN + PAIR_COLUMN + THREADS_COLUMN);
+const SPARES_MOST: usize = SPARE_COLUMNS * (CPU_COLUMN + PAIR_COLUMN + THREADS_COLUMN);
 
 /// The most the lists of spare columns can grow by when [`ENDED`]
 /// processes end at once: each list holds every column given back before
-/// all but [`SPARE_RINGS`] are freed, so each grows once, to a pointer for
+/// all but [`SPARE_COLUMNS`] are freed, so each grows once, to a pointer for
 /// each ring that ended, and keeps that room.
 const SPARE_LISTS_MOST: usize = 3 * ENDED.next_power_of_two() * size_of::<Box<[f32]>>();
 
@@ -164,13 +164,13 @@ impl Rig {
         let running = processes.processes.len();
         let held = processes.histories.columns_held();
         assert!(
-            held <= COLUMNS * running + SPARE_KINDS * SPARE_RINGS,
+            held <= COLUMNS * running + SPARE_KINDS * SPARE_COLUMNS,
             "the sampler holds {held} columns for {running} processes"
         );
         let before = heap::live();
         histories.update(processes.processes, self.at);
         let cost = heap::live().cast_signed() - before.cast_signed();
-        assert!(histories.columns_held() <= COLUMNS * running + SPARE_KINDS * SPARE_RINGS);
+        assert!(histories.columns_held() <= COLUMNS * running + SPARE_KINDS * SPARE_COLUMNS);
         inspect(processes.processes, histories);
         Ok((running, cost))
     }
@@ -321,7 +321,7 @@ fn ended_rings_are_freed(rig: &mut Rig, measured: &mut ProcessHistories) -> io::
     let (running, cost) = rig.sample(measured, true, &mut |_, _| {})?;
     let freed = usize::try_from(-cost).unwrap_or(0);
     assert!(
-        measured.columns_held() <= COLUMNS * running + SPARE_KINDS * SPARE_RINGS,
+        measured.columns_held() <= COLUMNS * running + SPARE_KINDS * SPARE_COLUMNS,
         "{} columns held for {running} processes",
         measured.columns_held()
     );

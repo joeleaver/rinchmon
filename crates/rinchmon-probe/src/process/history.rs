@@ -18,10 +18,11 @@
 //! process ends. An update takes back the rings of every process that has
 //! ended before it hands any out, so a process that starts as another ends
 //! takes that one's storage: the columns held are as many as the processes
-//! running need, plus at most [`SPARE_RINGS`] of each kind kept for the
+//! running need, plus at most [`SPARE_COLUMNS`] of each kind kept for the
 //! next to need one. Past that, a column given back is freed. While the
 //! processes stay the same, an update allocates nothing, but for the first
-//! point that breaks a run of a process's column.
+//! point that breaks a run of a process's column: at most once a column in
+//! a process's life, and from the spares when there are any.
 
 use std::time::{Duration, Instant};
 
@@ -34,7 +35,7 @@ use crate::room::make_room;
 /// How many columns of rings of processes that ended are kept for the next
 /// to need one, of each kind ([`Points`]); the rest are freed, so the memory
 /// held follows the processes running.
-pub const SPARE_RINGS: usize = 64;
+pub const SPARE_COLUMNS: usize = 64;
 
 /// How a history is laid out: how many samples a point spans, and how
 /// many points a ring holds.
@@ -277,7 +278,7 @@ impl ProcessHistories {
             running
         });
         // What is past the spares is freed.
-        self.spares.truncate(SPARE_RINGS);
+        self.spares.truncate(SPARE_COLUMNS);
         // The entries kept are in order, each the entry of one of the
         // processes: they are moved to their processes' places, from the
         // last back, and the places left are given new entries. A place is

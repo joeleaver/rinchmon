@@ -323,7 +323,7 @@ fn a_pid_taken_by_a_new_process_starts_a_new_history() {
 #[test]
 fn columns_past_the_spares_are_freed_when_processes_end() {
     let (dir, source) = scratch();
-    let many = u32::try_from(SPARE_RINGS).expect("small") + 40;
+    let many = u32::try_from(SPARE_COLUMNS).expect("small") + 40;
     let mut reader = ProcessReader::new(&source);
     let mut histories = ProcessHistories::new(HistoryShape {
         samples_per_point: 1,
@@ -350,7 +350,7 @@ fn columns_past_the_spares_are_freed_when_processes_end() {
     step(&mut reader, &mut histories, start + Duration::from_secs(3));
     assert_eq!(
         histories.columns_held(),
-        1 + SPARE_RINGS,
+        1 + SPARE_COLUMNS,
         "the one running, and the spares"
     );
 }

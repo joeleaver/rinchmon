@@ -352,6 +352,9 @@ fn an_apps_unit_memory_is_kept_apart_and_stays_with_its_row_when_it_ends() {
         "cgroup2 /sys/fs/cgroup cgroup2 rw 0 0\n",
     )
     .expect("written");
+    let init = root.join("sys/fs/cgroup/init.scope");
+    std::fs::create_dir_all(&init).expect("a cgroup");
+    std::fs::write(init.join("memory.current"), "7000\n").expect("written");
     for (scope, bytes) in [("900", "1000"), ("950", "2000")] {
         let cgroup = root.join(format!(
             "sys/fs/cgroup{FIREFOX}/app-org.mozilla.firefox-{scope}.scope"
@@ -372,18 +375,32 @@ fn an_apps_unit_memory_is_kept_apart_and_stays_with_its_row_when_it_ends() {
     for row in table.rows().iter().filter(|row| row.pid().is_some()) {
         assert_eq!(table.unit(row), Unit::default(), "a process has no unit");
     }
+    let other = |table: &AppTable| {
+        table
+            .apps()
+            .find(|(_, row)| table.unit(row).charged == Some(7_000))
+            .map(|(_, row)| (row.id, table.unit(row)))
+            .expect("init's unit")
+    };
+    let init = other(&table);
     let mut copy = AppTable::default();
     copy.clone_from(&table);
     assert_eq!(copy.unit(app(&copy, "firefox").1), unit);
+    assert_eq!(other(&copy), init);
 
     for pid in [900, 901, 950, 951] {
         std::fs::remove_dir_all(root.join(format!("proc/{pid}"))).expect("ended");
     }
+    // Twice while it stays: an ended row is set aside again on each fill.
+    for second in 1..=2 {
+        let later = start + Duration::from_secs(second);
+        fill(&mut table, &mut collectors, later);
+        let (_, ended) = app(&table, "firefox");
+        assert!(ended.ended.is_some(), "greyed for a while");
+        assert_eq!(table.unit(ended), unit, "its unit's memory as last read");
+        assert_eq!(other(&table), init, "another app keeps its own");
+    }
     let later = start + Duration::from_secs(1);
-    fill(&mut table, &mut collectors, later);
-    let (_, ended) = app(&table, "firefox");
-    assert!(ended.ended.is_some(), "greyed for a while");
-    assert_eq!(table.unit(ended), unit, "its unit's memory as last read");
     fill(&mut table, &mut collectors, later + ENDED_FOR);
     assert!(
         table
