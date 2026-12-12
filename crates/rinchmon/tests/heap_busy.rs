@@ -48,34 +48,41 @@ const FEW: usize = 200;
 
 /// The most live heap the window may hold at [`BUSY`] processes, in bytes.
 ///
-/// Measured on 2026-12-11 in a debug build: 35.5 MiB at 2,000 processes
-/// and 24.9 MiB at 200 (35.2 MiB and 25.0 MiB in release). Before an
-/// app's history kept one ring of its memory, the table its rows once and
-/// their labels in its text buffer, it was 41.8 MiB and 30.3 MiB; before
-/// command lines were cut at
-/// [`CMDLINE_KEPT`](rinchmon_probe::process::CMDLINE_KEPT), processes boxed,
-/// history rings kept as columns, the trees' text kept in one buffer a
-/// table and lists grown by an eighth rather than doubled, 57.7 MiB and
-/// 32.0 MiB. 37 MiB leaves about 4% for the scatter between runs and
-/// machines while catching any of those coming back. Of the 25 MiB a
-/// window over 200 processes holds, about 9 MiB is rinch's frame-sized
-/// buffers and 3.5 MiB the 77 apps' ten minutes of history: 6,000 samples
-/// of 8 bytes each at this test's 100 ms, ten times what the default
-/// 1 s interval keeps.
-const BUSY_BUDGET: usize = 37 << 20;
+/// Measured on 2026-12-12: 31.15 and 31.33 MiB at 2,000 processes in a
+/// debug build, 31.14 and 31.17 MiB in release; 24.4 MiB at 200. Before a
+/// history column was stored only once its values moved, entries were
+/// merged in place rather than built anew in a second list, the trackers'
+/// lists grew to what is wanted, a working folder was held once and an
+/// app's unit memory was kept apart from the process rows, it was 35.5
+/// MiB (35.4 in release). Before an app's history kept one ring of its
+/// memory, the table its rows once and their labels in its text buffer,
+/// it was 41.8 MiB and 30.3 MiB; before command lines were cut at
+/// [`CMDLINE_KEPT`](rinchmon_probe::process::CMDLINE_KEPT), processes
+/// boxed, history rings kept as columns, the trees' text kept in one
+/// buffer a table and lists grown by an eighth rather than doubled, 57.7
+/// MiB and 32.0 MiB. 32.5 MiB leaves about 4% for the scatter between
+/// runs and machines while catching any of those coming back. Of the
+/// 24.4 MiB a window over 200 processes holds, about 9 MiB is rinch's
+/// frame-sized buffers and 3.5 MiB the 77 apps' ten minutes of history:
+/// 6,000 samples of 8 bytes each at this test's 100 ms, ten times what the
+/// default 1 s interval keeps.
+const BUSY_BUDGET: usize = (32 << 20) + (1 << 19);
 
 /// The most heap each process may add, in bytes: the slope of the peak
 /// from [`FEW`] processes to [`BUSY`].
 ///
-/// Measured on 2026-12-11: 6,085 to 6,136 bytes a process in a debug
-/// build, 5,993 in release, of which its history ring and entry take about
-/// 2,550 (800 bytes of CPU, and its memory, I/O and threads when it has
-/// them), and the rest its `Process`, command line and its two rows: the
-/// sampler's table's and the window's copy, their text in each table's
-/// one buffer. It was 6,670 with three copies of each row and their
-/// labels and tags on the heap, and 14,950 before that. 6.5 KiB leaves
-/// about 6%.
-const PER_PROCESS: usize = 6_656;
+/// Measured on 2026-12-12: 3,937 and 4,048 bytes a process in a debug
+/// build, 3,906 and 3,941 in release. Of that, its `Process` takes 736
+/// bytes and its command line about 360; its history about 1,200: an
+/// entry of about 240 bytes and the columns whose values moved (800 bytes
+/// for its CPU, which in this test most processes use); and its two rows,
+/// the sampler's table's and the window's copy, about 290 bytes each with
+/// about 140 of text in each table's one buffer; the trackers and the
+/// trees' order take the rest. It was 6,105 before a history's columns
+/// were stored only once they moved and an app's unit memory kept apart
+/// from the rows, 6,670 with three copies of each row and their labels
+/// and tags on the heap, and 14,950 before that. 4,224 leaves about 4%.
+const PER_PROCESS: usize = 4_224;
 
 /// Sampling every 100 ms: quick, while leaving a debug build time to read
 /// thousands of processes.
