@@ -15,5 +15,6 @@ kernel's own (`include/net/tcp_states.h`, `include/uapi/linux/netlink.h`,
   namespace has no `raw6` table, as a kernel without IPv6. Its mappings
   include a deleted `memfd`, a named anonymous mapping, a path with a space
   and the `[vdso]`.
-- `proc/4242`: a kernel thread: empty `smaps`, `environ` and `fd/`.
+- `proc/4242`: a kernel thread: empty `smaps`, `environ` and `fd/`; one
+  thread, itself, and the default limits a kernel thread has.
 - `proc/6000`: a zombie, which has ended though its pid is still listed.

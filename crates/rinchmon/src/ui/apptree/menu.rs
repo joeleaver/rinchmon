@@ -11,32 +11,32 @@ use crate::apptable::{Row, RowId};
 /// Something that can be done with a row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Action {
-    /// Opens a process's history.
-    History,
+    /// Opens a process's detail.
+    Details,
 }
 
 impl Action {
     /// Every action, in the menu's order.
-    pub(super) const ALL: [Self; 1] = [Self::History];
+    pub(super) const ALL: [Self; 1] = [Self::Details];
 
     /// Its words in the menu.
     fn label(self) -> &'static str {
         match self {
-            Self::History => "History",
+            Self::Details => "Details",
         }
     }
 
     /// Its `data-action`.
     fn key(self) -> &'static str {
         match self {
-            Self::History => "history",
+            Self::Details => "details",
         }
     }
 
     /// Whether it can be done with `row`.
     pub(super) fn applies(self, row: &Row) -> bool {
         match self {
-            Self::History => row.process.is_some(),
+            Self::Details => row.process.is_some(),
         }
     }
 
@@ -44,13 +44,19 @@ impl Action {
     /// still applies.
     pub(super) fn run(self, tree: Tree, id: RowId) {
         match self {
-            Self::History => {
+            Self::Details => {
                 let opening = tree.data.latest.with(|frame| {
                     let (_, row) = frame.apps.find(id)?;
-                    Some((row.process?, frame.apps.text(row.label).to_owned()))
+                    // Its app is the row at the top of its branch.
+                    let mut app = row;
+                    while let Some(parent) = app.parent {
+                        app = frame.apps.row(parent)?;
+                    }
+                    let text = |row: &Row| frame.apps.text(row.label).to_owned();
+                    Some((row.process?, text(row), text(app)))
                 });
-                if let Some((process, label)) = opening {
-                    tree.open.open(process, label);
+                if let Some((process, label, app)) = opening {
+                    tree.open.open(process, label, app);
                 }
             }
         }

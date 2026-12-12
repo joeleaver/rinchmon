@@ -95,7 +95,6 @@ impl ThreadReader {
         let task = source.proc_path(format!("{pid}/task"));
         self.lister.numbers(&task, &mut self.tids)?;
         self.tids.sort_unstable();
-        threads.count = self.tids.len();
         // The ticks of the read before count only for the same process.
         let elapsed = match self.before_at {
             Some((before_pid, before)) if before_pid == pid => {
@@ -139,6 +138,8 @@ impl ThreadReader {
                 cpu,
             });
         }
+        // A thread that ended since the listing is not counted.
+        threads.count = threads.threads.len();
         std::mem::swap(&mut self.before, &mut self.now);
         self.before_at = Some((pid, at));
         threads.threads.sort_by(|a, b| {

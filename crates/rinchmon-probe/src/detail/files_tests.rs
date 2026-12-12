@@ -145,3 +145,17 @@ fn a_process_whose_files_cannot_be_listed_says_why() {
     assert_eq!(error.kind(), ErrorKind::NotFound);
     assert_eq!(files.count, 0);
 }
+
+#[test]
+fn a_descriptor_closed_while_listed_is_not_counted() {
+    let (dir, source) = scratch();
+    let fd = dir.path().join("proc/7/fd");
+    std::fs::create_dir_all(&fd).unwrap();
+    std::os::unix::fs::symlink("/dev/null", fd.join("0")).unwrap();
+    // Listed, but no longer a link when it is read.
+    std::fs::write(fd.join("1"), "").unwrap();
+    let mut files = Files::default();
+    FileReader::new().read(&source, 7, &mut files).unwrap();
+    assert_eq!(files.count, 1);
+    assert_eq!(described(&files), ["0 Path /dev/null"]);
+}

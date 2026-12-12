@@ -18,6 +18,7 @@
 mod apptree;
 mod bar;
 mod cards;
+mod detail;
 mod dialog;
 mod gauge;
 mod glance;
@@ -25,7 +26,6 @@ mod gpus;
 mod load;
 mod memory;
 mod mounts;
-mod process;
 mod temps;
 mod text;
 mod zoom;
@@ -211,8 +211,8 @@ pub fn Overview(
     let posting = Arc::clone(&handoff);
     // What the app trees ask the sampler to read beyond its plan.
     let demand = create_context(SharedDemand::default());
-    // The process whose history is open, which the trees' rows open.
-    let open = create_context(process::Open::new());
+    // The process whose detail is open, which the trees' rows open.
+    let open = create_context(detail::Open::new());
     open.ask(demand.clone());
     let plan = ProcessPlan {
         history: ten_minutes,
@@ -220,6 +220,8 @@ pub fn Overview(
         ..ProcessPlan::default()
     };
     let source = &run.source.0;
+    // What the detail dialog reads its process from.
+    let detail_source = Source::clone(source);
     let collectors = Collectors::new(source).with_processes(source, plan, demand);
     let started = Sampler::start_with(collectors, run.sampling, move |sample| {
         posting.post(sample, SystemTime::now(), |posted| tick.send(posted));
@@ -277,7 +279,7 @@ pub fn Overview(
             {cards::disks(__scope, data)}
             {gpus::cards(__scope, data)}
             if open.is_open() {
-                {process::dialog(__scope, data, open)}
+                {detail::dialog(__scope, data, open, &detail_source)}
             }
         }
     }

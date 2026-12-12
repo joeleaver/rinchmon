@@ -27,7 +27,7 @@ use rinchmon_probe::sampler::SharedDemand;
 
 pub(super) use filter::{TreeFilter, filter_field};
 
-use super::process::Open;
+use super::detail::Open;
 use super::{Choices, Data};
 use crate::apptable::{AppTable, Row, RowId};
 use crate::apptree::{Filter, Line, Order, Shown, SortBy, anchor};

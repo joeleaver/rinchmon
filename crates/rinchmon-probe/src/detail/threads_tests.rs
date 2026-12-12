@@ -155,3 +155,16 @@ fn a_process_that_has_gone_has_no_threads_to_list() {
         .unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::NotFound);
 }
+
+#[test]
+fn a_thread_that_ends_while_listed_is_not_counted() {
+    let (dir, source) = copy_fixture("doc-detail");
+    // Listed, but gone before its `stat` is read.
+    std::fs::create_dir_all(dir.path().join("proc/5000/task/5002")).unwrap();
+    let mut threads = Threads::default();
+    ThreadReader::new(100)
+        .read(&source, 5_000, Instant::now(), &mut threads)
+        .unwrap();
+    assert_eq!(threads.count, 2);
+    assert_eq!(threads.threads.len(), 2);
+}

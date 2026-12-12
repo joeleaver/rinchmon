@@ -138,6 +138,8 @@ impl FileReader {
             self.path.clone_from(&fd_dir);
             self.path.push(&self.name);
             let Ok(target) = self.lister.read_link(&self.path) else {
+                // Closed since the listing: not counted.
+                files.count -= 1;
                 continue;
             };
             let (kind, inode) = classify(target);
