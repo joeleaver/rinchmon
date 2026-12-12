@@ -42,26 +42,26 @@ static GLOBAL: heap::Counting = heap::Counting;
 /// The most live heap the window may hold, in bytes.
 ///
 /// Set by the owner on 2026-12-10 at 24 MiB, to leave room for the
-/// features planned next; tightened on 2026-12-12 to what the window now
-/// holds. The heap's high-water mark in this test is 15.84 and 15.97 MiB in
-/// a release build and 16.90 and 16.98 MiB in a debug one (measured on
-/// 2026-12-12). It was 20.5 MiB (21.5 in debug) before rinch parsed its
-/// component stylesheets only when a component of the kind is first made
-/// (rinch#3340), and a loaded machine has added about 1.1 MiB to the debug
-/// mark. 19 MiB leaves that and about 5% more, so a leak or a buffer that
-/// grows past what the window needs is caught; a feature that needs more
-/// raises it in the same change, with its measurement.
+/// features planned next. On 2026-12-12 the owner ended the optimisation
+/// pass ("stop worrying too much about budget"), so this is a regression
+/// guard with that room kept, not a target. The heap's high-water mark in
+/// this test is 15.84 and 15.97 MiB in a release build and 16.90 and 16.98
+/// MiB in a debug one (measured on 2026-12-12), after rinch began parsing
+/// its component stylesheets only when a component of the kind is first
+/// made (rinch#3340). A leak, or a buffer that grows well past what the
+/// window needs, still fails it.
 ///
 /// The window here paints with rinch's software renderer, as rinch's
 /// `TestApp` always does, so the mark includes the software frame's
 /// buffers. The running app presents with the GPU renderer where one starts
 /// (the README's "Renderer"), whose frame lives in video memory: on
-/// 2026-12-11, over the same minute of the running app on a live desktop,
-/// heaptrack's peak was 45.7 MB with the GPU renderer (the GPU driver's own
-/// allocations included) and 51.7 MB with the software one. Most of that
-/// is the live machine's processes (their history and the app table), which
-/// the fixture here does not have.
-const HEAP_BUDGET: usize = 19 << 20;
+/// 2026-12-12, over about three minutes of the running app on a live
+/// desktop with about 1,550 to 1,800 processes, heaptrack's peak was
+/// 25.27 MB with the GPU renderer (the GPU driver's own allocations
+/// included) and 24.62 MB with the software one. About 7 MB of that grows
+/// with the live machine's processes, which the fixture here does not
+/// have; `heap_busy` covers them.
+const HEAP_BUDGET: usize = 24 << 20;
 
 /// Rounds before measuring: the window's caches and buffers reach their
 /// steady size.
