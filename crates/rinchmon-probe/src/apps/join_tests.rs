@@ -224,6 +224,27 @@ fn an_app_opened_by_another_stays_apart() {
 }
 
 #[test]
+fn apps_named_only_from_their_ids_stay_apart() {
+    // Neither has a desktop entry, so each is named from the end of its
+    // id: the same name, which says nothing of whether they are one app.
+    const TOOL_A: &str = "app-org.one.Tool-500.scope";
+    const TOOL_B: &str = "app-com.two.Tool-501.scope";
+    let (dir, source) = machine(&[
+        (500, MANAGER_PID, Some(TOOL_A), "tool"),
+        (501, 500, Some(TOOL_B), "tool"),
+    ]);
+    let mut sampler = Sampler::new(&dir, &source);
+    let processes = sampler.sample();
+    assert_eq!(
+        sampler.apps(&processes),
+        [
+            row("Tool", &[TOOL_A], &[500]),
+            row("Tool", &[TOOL_B], &[501]),
+        ]
+    );
+}
+
+#[test]
 fn a_launch_stays_one_app_after_the_process_joining_it_ends() {
     let (dir, source) = machine(&SPLIT);
     let mut sampler = Sampler::new(&dir, &source);

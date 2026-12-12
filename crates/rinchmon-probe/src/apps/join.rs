@@ -23,9 +23,14 @@
 //! its own name. Once joined, the units stay one app while either has a
 //! process: the process that joined them may end, or be reparented, without
 //! the app coming apart. The app first seen hosts the other, so the app
-//! that was already showing keeps its place and history.
+//! that was already showing keeps its place and history; when both are
+//! first seen together, the one first in order of pid hosts.
+//!
+//! An app that opens a window of its own in a new unit (a launcher that
+//! gives each window its own scope) is joined the same way: it is the
+//! same app, of the same name.
 
-use super::app::{AppKind, Key};
+use super::app::{App, AppKind};
 use super::group::UnitKind;
 use super::tracker::AppTracker;
 use crate::process::Process;
@@ -52,17 +57,13 @@ impl AppTracker {
     }
 
     /// Whether the apps `a` and `b` can be one launch: both apps started
-    /// from a launcher (with a desktop entry id), named the same.
+    /// from a launcher, named the same by their desktop entries. A name
+    /// made from an id when no entry is found (`Editor` from
+    /// `org.a.Editor` and from `com.b.Editor`) says nothing of the app.
     fn one_launch(&self, a: usize, b: usize) -> bool {
         let (a, b) = (&self.apps[a], &self.apps[b]);
-        let launched = |kind| kind == AppKind::Unit(UnitKind::App);
-        launched(a.kind)
-            && launched(b.kind)
-            && a.key == Key::Units
-            && b.key == Key::Units
-            && a.desktop_id.is_some()
-            && b.desktop_id.is_some()
-            && a.name == b.name
+        let launched = |app: &App| app.kind == AppKind::Unit(UnitKind::App) && app.named_by_entry;
+        launched(a) && launched(b) && a.name == b.name
     }
 
     /// Moves the app `joined`'s units and processes into the app `host`,

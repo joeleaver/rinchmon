@@ -1,6 +1,7 @@
-//! Telling apart the apps of one name: separate launches of one app, or
-//! two apps whose desktop entries are named the same, each a row of its
-//! own that would otherwise read the same.
+//! Telling apart the top-level rows of one name: separate launches of one
+//! app, two apps whose desktop entries are named the same, or two groups
+//! of processes headed by the same program, each a row of its own that
+//! would otherwise read the same.
 
 use super::AppTable;
 

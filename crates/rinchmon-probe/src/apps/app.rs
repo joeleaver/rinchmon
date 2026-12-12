@@ -79,6 +79,8 @@ pub struct App {
     pub(super) name: String,
     pub(super) desktop_id: Option<String>,
     pub(super) flatpak: bool,
+    /// Whether its name is its desktop entry's.
+    pub(super) named_by_entry: bool,
     /// Its units, the one it was first seen in first; empty for an app
     /// that is not a unit.
     pub(super) units: Vec<Unit>,
@@ -97,6 +99,7 @@ impl App {
             name,
             desktop_id: None,
             flatpak: false,
+            named_by_entry: false,
             units: Vec::new(),
             totals: Totals::default(),
             first_root: None,

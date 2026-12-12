@@ -151,8 +151,8 @@ pub struct Unit {
     /// The kernel memory its cgroup is charged, network buffers included
     /// ([`CgroupMemory::kernel_memory`](rinchmon_probe::apps::CgroupMemory::kernel_memory)).
     pub kernel: Option<u64>,
-    /// How many instances an app merges (one per unit, or per heading
-    /// process).
+    /// How many instances an app merges (one per launch, a launch split
+    /// across units counting once, or one per heading process).
     pub instances: u32,
 }
 

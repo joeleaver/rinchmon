@@ -4,6 +4,8 @@
 
 use std::time::Instant;
 
+use rinchmon_probe::Source;
+use rinchmon_probe::apps;
 use rinchmon_probe::process::clock_ticks_per_second;
 
 use super::super::tests::{app, collectors, fill, process};
@@ -86,6 +88,21 @@ fn a_launch_split_across_units_is_one_row_naming_both() {
         (301, 300, "tool", "app-com.example.Tool@ab12.service"),
         (302, 1, "tool", "app-com.example.Tool@ab12.service"),
     ]);
+    // Both ids have desktop entries named "Tool": a launch is joined only
+    // on names its entries give.
+    let source = Source::at(dir.path().to_path_buf());
+    let applications = apps::desktop_dirs(&source)
+        .into_iter()
+        .next()
+        .expect("a desktop entry directory");
+    std::fs::create_dir_all(&applications).expect("applications");
+    for id in ["org.example.Tool", "com.example.Tool"] {
+        std::fs::write(
+            applications.join(format!("{id}.desktop")),
+            "[Desktop Entry]\nType=Application\nName=Tool\n",
+        )
+        .expect("a desktop entry");
+    }
     let table = filled(&dir);
     assert_eq!(twins(&table), [("Tool".to_owned(), Twin::None)]);
     let (_, tool) = app(&table, "Tool");

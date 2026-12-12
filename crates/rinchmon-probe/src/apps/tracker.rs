@@ -218,10 +218,11 @@ impl AppTracker {
             }
             app
         } else {
-            let (name, desktop_id, flatpak) = self.name_unit(unit, kind);
-            let mut new = App::new(Key::Units, AppKind::Unit(kind), name);
-            new.desktop_id = desktop_id;
-            new.flatpak = flatpak;
+            let named = self.name_unit(unit, kind);
+            let mut new = App::new(Key::Units, AppKind::Unit(kind), named.name);
+            new.desktop_id = named.desktop_id;
+            new.flatpak = named.flatpak;
+            new.named_by_entry = named.from_entry;
             new.units.push(Unit::new(cgroup, accounted));
             let app = push_app(&mut self.apps, new);
             self.by_cgroup.insert(cgroup.to_owned(), app);
@@ -268,16 +269,27 @@ impl AppTracker {
         }
     }
 
-    /// A unit's name, its desktop entry id and whether it is a Flatpak.
-    fn name_unit(&self, unit: &str, kind: UnitKind) -> (String, Option<String>, bool) {
+    /// A unit's name, its desktop entry id, whether it is a Flatpak, and
+    /// whether its name is its desktop entry's.
+    fn name_unit(&self, unit: &str, kind: UnitKind) -> UnitName {
         if kind == UnitKind::App
             && let Some((id, flatpak)) = desktop_id(unit)
         {
-            let name = lookup_name(&self.desktop_dirs, &id)
-                .unwrap_or_else(|| fallback_name(&id).to_owned());
-            return (name, Some(id), flatpak);
+            let entry = lookup_name(&self.desktop_dirs, &id);
+            let from_entry = entry.is_some();
+            return UnitName {
+                name: entry.unwrap_or_else(|| fallback_name(&id).to_owned()),
+                desktop_id: Some(id),
+                flatpak,
+                from_entry,
+            };
         }
-        (unit_name(unit), None, false)
+        UnitName {
+            name: unit_name(unit),
+            desktop_id: None,
+            flatpak: false,
+            from_entry: false,
+        }
     }
 
     /// Gives each app made in this update a history of `capacity` samples:
@@ -319,11 +331,9 @@ impl AppTracker {
         // the apps past `kept` are the ones to drop.
         for app in self.apps.drain(kept..) {
             match &app.key {
-                Key::Units => {
-                    for unit in &app.units {
-                        self.by_cgroup.remove(unit.path.as_str());
-                    }
-                }
+                // Its units went in `drop_empty_units`, or to the app it
+                // was joined to, and their paths with them.
+                Key::Units => debug_assert!(app.units.is_empty()),
                 Key::Root(pid, start) => {
                     self.by_root.remove(&(*pid, *start));
                 }
@@ -352,6 +362,16 @@ impl AppTracker {
             }
         }
     }
+}
+
+/// What a unit is named.
+struct UnitName {
+    name: String,
+    desktop_id: Option<String>,
+    flatpak: bool,
+    /// Whether `name` is its desktop entry's, rather than made from its id
+    /// or the unit's name.
+    from_entry: bool,
 }
 
 /// Adds `app`, returning its index. Its history is given after the apps
