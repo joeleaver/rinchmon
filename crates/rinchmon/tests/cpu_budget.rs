@@ -13,7 +13,7 @@
 //! It counts the whole process's CPU time (the sampler's thread and the
 //! window's), less what the test itself spends moving the fixture on and
 //! reading the window, over a minute of wall time, with the frames a
-//! 144 Hz display draws while each sample's bars and dials ease (see
+//! 144 Hz display draws while each sample's dials ease (see
 //! `paced`). It leaves out what only the running app does: presenting each
 //! frame to the compositor and the Wayland connection's traffic. The
 //! running app is measured from `/proc/<pid>/stat` (the budgets card's
@@ -42,7 +42,7 @@ use paced::Paced;
 
 /// The share of one core the window may use, sampling once a second.
 ///
-/// Raised to 10 % on 2026-12-12, when the bars and dials began to ease
+/// Raised to 10 % on 2026-12-12, when the dials began to ease
 /// between samples: on 2026-12-11 the owner chose to keep easing at what it
 /// costs. The running app, in release with the GPU renderer and easing,
 /// measured 8.6 % and 7.6 % of a core over two 2-minute runs (load 18 to

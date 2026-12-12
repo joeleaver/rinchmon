@@ -55,7 +55,7 @@ pub(super) struct Fill(pub Option<f64>, pub &'static str);
 
 impl fmt::Display for Fill {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let offset = match self.0.filter(|share| share.is_finite() && *share > 0.005) {
+        let offset = match self.0.filter(|share| *share > 0.005) {
             Some(share) => 100.0 * (1.0 - share.min(1.0)),
             None => HIDDEN,
         };
@@ -221,6 +221,11 @@ mod tests {
             Fill(Some(1.5), OK).to_string(),
             "stroke: var(--rinchmon-color-gauge-ok); stroke-dashoffset: 0.00",
             "a share over 1 fills the arc and no more"
+        );
+        assert_eq!(
+            Fill(Some(f64::INFINITY), OK).to_string(),
+            "stroke: var(--rinchmon-color-gauge-ok); stroke-dashoffset: 0.00",
+            "an endless share fills the arc, as it fills a bar"
         );
     }
 

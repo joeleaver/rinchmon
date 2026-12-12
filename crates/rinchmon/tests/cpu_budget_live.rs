@@ -26,7 +26,7 @@
 //! nobody touches it.
 //!
 //! After each sample it plays the frames a 144 Hz display draws while the
-//! bars and dials ease (`easing`).
+//! dials ease (`easing`).
 //!
 //! It counts the whole process's CPU time (the sampler's thread and the
 //! window's) less what the test spends reading the window, over five

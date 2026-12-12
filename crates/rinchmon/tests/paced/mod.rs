@@ -10,7 +10,7 @@
 //! still the steady loop, and the tests count heap bytes, never wall time.
 //!
 //! [`Paced::show`] then plays the frames a display would draw while the
-//! sample's bars and dials ease ([`easing::play`]).
+//! sample's dials ease ([`easing::play`]).
 
 use std::io;
 use std::thread;

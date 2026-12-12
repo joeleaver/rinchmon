@@ -1,4 +1,5 @@
-//! The frames a display draws while a sample's bars and dials ease.
+//! The frames a display draws while a sample's dials ease (and its bars,
+//! once rinch eases a percentage width: joeleaver/rinch#2051).
 //!
 //! rinch's test harness keeps its own clock, which moves only when told
 //! to, so a test that only settles never runs a transition: a budget
