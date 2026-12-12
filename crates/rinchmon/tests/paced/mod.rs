@@ -40,6 +40,7 @@ pub(crate) struct Paced {
     pause: Duration,
     figure: String,
     changes: usize,
+    eased: usize,
 }
 
 impl Paced {
@@ -65,6 +66,7 @@ impl Paced {
             pause: config.interval,
             figure: String::new(),
             changes: 0,
+            eased: 0,
         }
     }
 
@@ -78,7 +80,9 @@ impl Paced {
     pub(crate) fn show(&mut self) {
         thread::sleep(self.pause);
         self.app.settle();
-        easing::play(&mut self.app);
+        if easing::play(&mut self.app) {
+            self.eased += 1;
+        }
     }
 
     /// Notes what the Load figure shows now, counting each change, so a test
@@ -100,5 +104,11 @@ impl Paced {
     /// How many times [`Paced::look`] saw the Load figure change.
     pub(crate) fn changes(&self) -> usize {
         self.changes
+    }
+
+    /// How many rounds caught a dial easing to its new value
+    /// ([`easing::play`]).
+    pub(crate) fn eased(&self) -> usize {
+        self.eased
     }
 }

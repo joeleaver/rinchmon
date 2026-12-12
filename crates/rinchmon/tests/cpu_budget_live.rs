@@ -114,44 +114,12 @@ fn cpu_stays_within_budget_on_this_machine() {
     .theme(ThemeProviderProps::default())
     .mount();
 
-    // A few samples, for the apps to be there to open.
-    let start = Instant::now();
-    for second in 1..=3 {
-        thread::sleep(
-            (start + Duration::from_secs(second)).saturating_duration_since(Instant::now()),
-        );
-        app.settle();
-    }
-    // Each app in view is opened once, found by its label: the apps
-    // re-sort as samples come, so a row's place is not its app's. Those
-    // opened push the rest out of view.
-    let mut tried = HashSet::new();
-    let shown =
-        |app: &TestApp| app.query_all(MEMORY_PROCESSES).len() - app.query_all(MEMORY_MORE).len();
-    while shown(&app) < SHOWN {
-        let labels = app.query_all(MEMORY_LABELS);
-        let Some(next) = labels
-            .iter()
-            .map(|label| app.text(label))
-            .position(|label| !tried.contains(&label))
-        else {
-            break;
-        };
-        tried.insert(app.text(&labels[next]));
-        app.click_on(&app.query_all(MEMORY_APPS)[next]);
-        app.settle();
-    }
-    app.mouse_move(0.0, 0.0);
-    let opened = shown(&app);
-    assert!(opened > 0, "no process rows to open in the Memory tree");
-    println!(
-        "{opened} process rows open in the Memory tree, of {} apps",
-        tried.len()
-    );
+    open_rows(&mut app);
 
     let start = Instant::now();
     let mut figure = String::new();
     let mut changes = 0;
+    let mut eased = 0;
     let (mut wall, mut process, mut own) = (start, Duration::ZERO, Duration::ZERO);
     for second in 0..WARM_UP + MEASURED {
         if second == WARM_UP {
@@ -159,12 +127,15 @@ fn cpu_stays_within_budget_on_this_machine() {
             process = cpu(ClockId::ProcessCPUTime);
             own = Duration::ZERO;
             changes = 0;
+            eased = 0;
         }
         // The frame and the sampler run here, and are what is measured.
         let due = start + Duration::from_secs(u64::from(second) + 1);
         thread::sleep(due.saturating_duration_since(Instant::now()));
         app.settle();
-        easing::play(&mut app);
+        if easing::play(&mut app) {
+            eased += 1;
+        }
         // Reading the figure is the test's own work, left out.
         let before = cpu(ClockId::ThreadCPUTime);
         let now = app
@@ -188,6 +159,12 @@ fn cpu_stays_within_budget_on_this_machine() {
         "the Load figure changed only {changes} times in {MEASURED} seconds: the \
          window did not keep up with the samples, so this measured nothing"
     );
+    eprintln!("a dial caught easing in {eased} seconds");
+    assert!(
+        eased > 0,
+        "no dial was ever caught easing to a new sample: the easing frames ran no \
+         transition, so this measured a window that doesn't ease"
+    );
     eprintln!(
         "{:.3} % of a core ({used:?} over {:?}; the test's own work, left out: {own:?})",
         share * 100.0,
@@ -198,6 +175,46 @@ fn cpu_stays_within_budget_on_this_machine() {
         "the window used {:.3} % of a core on this machine, over its budget of {:.3} %",
         share * 100.0,
         CPU_BUDGET * 100.0
+    );
+}
+
+/// Opens the Memory tree's apps until [`SHOWN`] process rows are on
+/// screen, or no app is left in view to open, then moves the pointer off
+/// the tree.
+fn open_rows(app: &mut TestApp) {
+    // A few samples, for the apps to be there to open.
+    let start = Instant::now();
+    for second in 1..=3 {
+        thread::sleep(
+            (start + Duration::from_secs(second)).saturating_duration_since(Instant::now()),
+        );
+        app.settle();
+    }
+    // Each app in view is opened once, found by its label: the apps
+    // re-sort as samples come, so a row's place is not its app's. Those
+    // opened push the rest out of view.
+    let mut tried = HashSet::new();
+    let shown =
+        |app: &TestApp| app.query_all(MEMORY_PROCESSES).len() - app.query_all(MEMORY_MORE).len();
+    while shown(app) < SHOWN {
+        let labels = app.query_all(MEMORY_LABELS);
+        let Some(next) = labels
+            .iter()
+            .map(|label| app.text(label))
+            .position(|label| !tried.contains(&label))
+        else {
+            break;
+        };
+        tried.insert(app.text(&labels[next]));
+        app.click_on(&app.query_all(MEMORY_APPS)[next]);
+        app.settle();
+    }
+    app.mouse_move(0.0, 0.0);
+    let opened = shown(app);
+    assert!(opened > 0, "no process rows to open in the Memory tree");
+    println!(
+        "{opened} process rows open in the Memory tree, of {} apps",
+        tried.len()
     );
 }
 
