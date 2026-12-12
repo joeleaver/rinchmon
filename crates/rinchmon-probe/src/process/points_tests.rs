@@ -254,8 +254,8 @@ fn a_value_that_becomes_unknown_breaks_its_run() {
     );
     // Compared bit for bit, so that an unknown point (NaN) counts.
     let bits = |[a, b]: [f32; 2]| [a.to_bits(), b.to_bits()];
-    let read: Vec<[u32; 2]> = (0..3)
-        .map(|index| bits(column.at(index, index as usize)))
+    let read: Vec<[u32; 2]> = (0..3_u8)
+        .map(|index| bits(column.at(u64::from(index), usize::from(index))))
         .collect();
     assert_eq!(read, values.map(bits));
 }
