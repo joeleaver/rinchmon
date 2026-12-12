@@ -49,12 +49,48 @@ unavailable, with the reason, or leaves the card or row out.
 - **Disk models and kinds:** `/sys/class/block`; **link speed and kind of
   interface:** `/sys/class/net`; **zram:** `/sys/block/zram*/mm_stat`.
 
+### Renderer
+
+The window is drawn on the GPU, through Vulkan, by rinch's GPU renderer
+(Vello on wgpu). On a machine where the GPU renderer cannot start (no
+Vulkan driver, a virtual machine without a virtual GPU, or only a driver
+that renders on the CPU, such as Mesa's lavapipe) rinchmon draws with
+rinch's software renderer instead, and says so in its log. To use the
+software renderer anyway, set `RINCH_RENDERER=software`.
+
+On a machine with two GPUs, rinch picks the high-performance one, the
+discrete GPU, and holds it for as long as the window is open. On a laptop
+whose compositor runs on the integrated GPU, that keeps the discrete one
+awake (joeleaver/rinch#3364); set `RINCH_RENDERER=software` there until
+rinch picks the GPU the compositor uses. Drawing on the GPU also makes
+rinchmon one of that GPU's clients, so it appears in its own per-process
+GPU figures.
+
+The GPU renderer costs less CPU and memory than the software one, but it
+holds some video memory and takes longer to show the first frame.
+Measured on one desktop (AMD RX 9070 XT, Mesa RADV, release build,
+sampling once a second, 2026-12-11), both renderers side by side for two
+minutes with other work running:
+
+| | GPU | Software |
+|---|---|---|
+| CPU (one core) | 4.2 % | 4.8 % |
+| Paint and present, a frame | 2.8 ms | 8.0 ms |
+| Memory (PSS) | 44 MB | 52 MB |
+| Video memory | 87 MB at start, 110 MB after 45 min | none |
+| First frame (median of five) | 166 ms | 97 ms |
+
+Most of the CPU is sampling and layout, which cost the same either way.
+The video memory grows in steps with the largest frame drawn so far: rinch
+keeps Vello's working buffers at the most a frame has needed.
+
 ### GPUs
 
 Every card in `/sys/class/drm` is listed, with its driver's name, whether or
 not the driver reports anything else.
 
-rinchmon never keeps a GPU awake. A runtime-suspended card is not read, since
+Reading a GPU never keeps it awake (drawing on one can: see "Renderer"
+above). A runtime-suspended card is not read, since
 reading it would wake it, and shows as asleep. Many of a driver's values
 take a runtime-PM reference to read, which restarts the card's autosuspend
 timer; on a card under runtime PM (`power/control` is `auto`) they are read
@@ -108,7 +144,8 @@ What each driver gives:
 
 The toolchain is pinned in `rust-toolchain.toml`; rustup installs it.
 Building needs fontconfig's development files (`libfontconfig-dev` on
-Debian and Ubuntu) and `pkg-config`.
+Debian and Ubuntu) and `pkg-config`. The GPU renderer needs nothing more
+to build: the Vulkan loader is opened at run time.
 
 ```sh
 cargo build --workspace

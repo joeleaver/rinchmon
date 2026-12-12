@@ -29,8 +29,9 @@
 //! window's) less what the test spends reading the window, over five
 //! minutes of wall time, after a warm-up long enough for the first reads of
 //! every process's proportional memory. Like `cpu_budget.rs`, it leaves out
-//! presenting each frame to the compositor, about 0.16 % of a core on the
-//! machine measured; the running app is measured from `/proc/<pid>/stat`.
+//! presenting each frame to the compositor, and paints with the software
+//! renderer where the running app uses the GPU (`cpu_budget.rs` says what
+//! that changes); the running app is measured from `/proc/<pid>/stat`.
 
 use std::collections::HashSet;
 use std::thread;

@@ -13,10 +13,17 @@
 //! It counts the whole process's CPU time (the sampler's thread and the
 //! window's), less what the test itself spends moving the fixture on and
 //! reading the window, over a minute of wall time. It leaves out what only
-//! the running app does: presenting each frame to the compositor (the copy
-//! into the window's shared buffer) and the Wayland connection's traffic,
-//! about 0.16 % of a core on the machine measured. The running app is
-//! measured from `/proc/<pid>/stat` (the budgets card's measurements).
+//! the running app does: presenting each frame to the compositor and the
+//! Wayland connection's traffic. The running app is measured from
+//! `/proc/<pid>/stat` (the budgets card's measurements).
+//!
+//! The window here paints with rinch's software renderer, as rinch's
+//! `TestApp` always does: it has no GPU. The running app presents with the
+//! GPU renderer where one starts (the README's "Renderer"), which painted
+//! and presented a frame in 2.8 ms on average against the software
+//! renderer's 7.4 ms to paint alone (`RINCH_PERF`, release, the same
+//! window and machine, 2026-12-11), so this test's figure is above what
+//! the GPU path costs, and is the software fallback's.
 
 mod churn;
 mod fixture;
