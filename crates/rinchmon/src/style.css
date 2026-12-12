@@ -341,12 +341,12 @@
 .rinchmon-detail-context{margin:0;display:flex;gap:12px;font-size:var(--rinch-font-size-xs);color:var(--rinch-color-dimmed)}
 .rinchmon-detail-cgroup{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .rinchmon-detail-tabs{flex:1;min-height:0;display:flex;flex-direction:column;padding:0 16px 12px}
-.rinchmon-detail-panel{flex:1;min-height:0;overflow-y:auto;padding-top:10px}
+.rinchmon-detail-panel{flex:1;min-height:0;overflow-y:auto;padding-top:10px;padding-right:14px}
 .rinchmon-detail-history{position:relative;display:flex;flex-direction:column}
 .rinchmon-detail-section{display:flex;flex-direction:column;gap:8px}
-.rinchmon-detail-memory{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--rinch-spacing-lg)}
+.rinchmon-detail-memory{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--rinch-spacing-lg);align-items:start}
 .rinchmon-detail-facts{display:grid;grid-template-columns:auto 1fr;column-gap:12px;row-gap:3px;align-content:start}
-.rinchmon-detail-facts>.rinchmon-detail-title,.rinchmon-detail-facts>.rinchmon-detail-note{grid-column:1 / -1}
+.rinchmon-detail-facts .rinchmon-detail-title,.rinchmon-detail-facts .rinchmon-detail-note{grid-column:1 / -1}
 .rinchmon-detail-fact-label{color:var(--rinch-color-dimmed)}
 .rinchmon-detail-fact-value{text-align:right;font-variant-numeric:tabular-nums}
 .rinchmon-detail-title{margin:4px 0 2px;font-size:var(--rinch-font-size-xs);font-weight:var(--rinchmon-weight-strong);color:var(--rinch-color-dimmed)}
@@ -359,6 +359,7 @@
 .rinchmon-detail-table[data-table=threads]{grid-template-columns:auto minmax(0,1fr) auto auto}
 .rinchmon-detail-table[data-table=environment]{grid-template-columns:auto minmax(0,1fr)}
 .rinchmon-detail-table[data-table=limits]{grid-template-columns:auto auto auto}
+.rinchmon-detail-table[data-missing=true]{display:none}
 .rinchmon-detail-th{font-weight:var(--rinchmon-weight-strong);color:var(--rinch-color-dimmed);padding-bottom:3px;border-bottom:var(--rinchmon-panel-border)}
 .rinchmon-detail-td{white-space:nowrap}
 .rinchmon-detail-number{text-align:right}

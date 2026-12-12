@@ -222,6 +222,11 @@ fn another_users_process_says_why_each_part_cannot_be_read() {
         refused(&in_section(app, "files", "note"))
     });
     assert!(table(&app, "files").is_empty(), "never as no files");
+    assert_eq!(
+        app.query_all("[data-table=files][data-missing=true]").len(),
+        1,
+        "no empty table under the reason"
+    );
 
     show(&mut app, "environment");
     wait_for(&mut app, "its environment to be refused", |app| {
@@ -233,4 +238,9 @@ fn another_users_process_says_why_each_part_cannot_be_read() {
         !table(app, "limits").is_empty()
     });
     assert_eq!(in_section(&app, "limits", "note"), Vec::<String>::new());
+    assert_eq!(
+        app.query_all("[data-table=limits][data-missing=false]")
+            .len(),
+        1
+    );
 }

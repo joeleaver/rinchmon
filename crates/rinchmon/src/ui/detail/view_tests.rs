@@ -186,8 +186,12 @@ fn a_kernel_thread_has_no_memory_files_or_environment_of_its_own() {
     assert_eq!(view.mappings.map(|_| ()), Err(Note::KernelThread));
     assert_eq!(view.files.map(|_| ()), Err(Note::KernelThread));
     assert_eq!(view.environment.map(|_| ()), Err(Note::KernelThread));
-    // Its threads and limits are its own.
-    assert!(view.threads.is_ok() && view.limits.is_ok());
+    // Its threads and limits are its own: one thread, itself.
+    assert_eq!(
+        view.threads.map(|threads| threads.summary),
+        Ok("1 thread".into())
+    );
+    assert!(view.limits.is_ok());
     assert!(
         Note::KernelThread
             .to_string()

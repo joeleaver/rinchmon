@@ -130,8 +130,9 @@ pub(super) fn mappings(detail: &Detail) -> Listed<MappingRow> {
         }
     });
     let summary = format!(
-        "{} mappings of {} names",
-        mappings.mapping_count, mappings.group_count
+        "{} of {}",
+        counted(mappings.mapping_count, "mapping", "mappings"),
+        counted(mappings.group_count, "name", "names")
     );
     let cut = (mappings.group_count > mappings.groups.len()).then(|| {
         format!(
@@ -201,7 +202,7 @@ pub(super) fn threads(detail: &Detail) -> Listed<ThreadRow> {
             .cpu
             .map_or_else(|| "–".to_owned(), |cpu| format!("{cpu:.2}")),
     });
-    let summary = format!("{} threads", threads.count);
+    let summary = counted(threads.count, "thread", "threads");
     let cut = (threads.count > threads.threads.len())
         .then(|| format!("Showing the {THREADS_KEPT} busiest of {}.", threads.count));
     Listed::of(rows, summary, cut)
@@ -236,7 +237,7 @@ pub(super) fn environment(detail: &Detail) -> Listed<VariableRow> {
             value,
         }
     });
-    let summary = format!("{} variables", environment.count);
+    let summary = counted(environment.count, "variable", "variables");
     let cut = (environment.count > environment.variables.len()).then(|| {
         format!(
             "Showing the first {VARIABLES_KEPT} of {}, by name.",
@@ -262,6 +263,11 @@ pub(super) fn limits(detail: &Detail) -> Listed<LimitRow> {
             hard: bound(limit.hard),
         }
     });
-    let summary = format!("{} limits", limits.limits.len());
+    let summary = counted(limits.limits.len(), "limit", "limits");
     Listed::of(rows, summary, None)
+}
+
+/// `n` and its noun, singular for one.
+fn counted(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
 }

@@ -98,6 +98,7 @@ pub(super) fn memory(view: Reads) -> NodeHandle {
     let rollup = Memo::new(move || view.with(|view| view.rollup.clone()));
     let mappings = List::of(view, |view| &view.mappings);
     let rows = mappings.rows;
+    let missing = mappings.note;
     rsx! {
         div { class: "rinchmon-detail-section", "data-section": "memory",
             div { class: "rinchmon-detail-memory",
@@ -107,6 +108,7 @@ pub(super) fn memory(view: Reads) -> NodeHandle {
             h3 { class: "rinchmon-detail-title", "Mappings" }
             {head(__scope, &mappings)}
             div { class: "rinchmon-detail-table", "data-table": "mappings",
+                "data-missing": {move || if missing.get().is_some() { "true" } else { "false" }},
                 span { class: "rinchmon-detail-th", "Name" }
                 span { class: "rinchmon-detail-th", "Kind" }
                 span { class: "rinchmon-detail-th rinchmon-detail-number", title: "How many mappings", "Maps" }
@@ -146,10 +148,12 @@ fn mapping_row(__scope: &mut RenderScope, row: MappingRow) -> NodeHandle {
 pub(super) fn files(view: Reads) -> NodeHandle {
     let files = List::of(view, |view| &view.files);
     let rows = files.rows;
+    let missing = files.note;
     rsx! {
         div { class: "rinchmon-detail-section", "data-section": "files",
             {head(__scope, &files)}
             div { class: "rinchmon-detail-table", "data-table": "files",
+                "data-missing": {move || if missing.get().is_some() { "true" } else { "false" }},
                 span { class: "rinchmon-detail-th rinchmon-detail-number", "fd" }
                 span { class: "rinchmon-detail-th", "Kind" }
                 span { class: "rinchmon-detail-th", "Open on" }
@@ -180,10 +184,12 @@ fn file_row(__scope: &mut RenderScope, row: FileRow) -> NodeHandle {
 pub(super) fn threads(view: Reads) -> NodeHandle {
     let threads = List::of(view, |view| &view.threads);
     let rows = threads.rows;
+    let missing = threads.note;
     rsx! {
         div { class: "rinchmon-detail-section", "data-section": "threads",
             {head(__scope, &threads)}
             div { class: "rinchmon-detail-table", "data-table": "threads",
+                "data-missing": {move || if missing.get().is_some() { "true" } else { "false" }},
                 span { class: "rinchmon-detail-th rinchmon-detail-number", "tid" }
                 span { class: "rinchmon-detail-th", "Name" }
                 span { class: "rinchmon-detail-th", "State" }
@@ -215,10 +221,12 @@ fn thread_row(__scope: &mut RenderScope, row: ThreadRow) -> NodeHandle {
 pub(super) fn environment(view: Reads) -> NodeHandle {
     let variables = List::of(view, |view| &view.environment);
     let rows = variables.rows;
+    let missing = variables.note;
     rsx! {
         div { class: "rinchmon-detail-section", "data-section": "environment",
             {head(__scope, &variables)}
             div { class: "rinchmon-detail-table", "data-table": "environment",
+                "data-missing": {move || if missing.get().is_some() { "true" } else { "false" }},
                 span { class: "rinchmon-detail-th", "Name" }
                 span { class: "rinchmon-detail-th", "Value" }
                 for keyed in rows.get() {
@@ -247,10 +255,12 @@ fn variable_row(__scope: &mut RenderScope, row: VariableRow) -> NodeHandle {
 pub(super) fn limits(view: Reads) -> NodeHandle {
     let limits = List::of(view, |view| &view.limits);
     let rows = limits.rows;
+    let missing = limits.note;
     rsx! {
         div { class: "rinchmon-detail-section", "data-section": "limits",
             {head(__scope, &limits)}
             div { class: "rinchmon-detail-table", "data-table": "limits",
+                "data-missing": {move || if missing.get().is_some() { "true" } else { "false" }},
                 span { class: "rinchmon-detail-th", "Limit" }
                 span { class: "rinchmon-detail-th", title: "What the process may raise itself to, up to the hard limit", "Soft" }
                 span { class: "rinchmon-detail-th", title: "What only a privileged process may raise", "Hard" }
