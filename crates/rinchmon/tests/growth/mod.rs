@@ -10,7 +10,9 @@
 /// rounds the floors are no more reliable than at 80.
 pub(crate) const WINDOW: usize = 80;
 
-/// The most the heap may grow, in bytes a round, as the floors' slope.
+/// The most the heap may grow, in bytes a round, as the floors' slope: the
+/// tree soak's limit. The memory soak has its own, set from its runs since
+/// (`soak.rs`).
 ///
 /// Set between no leak and a leak of 200 bytes a round, the smallest the
 /// soak must catch: over the memory soak's 20 windows the recorded runs give −40 to +72 bytes
