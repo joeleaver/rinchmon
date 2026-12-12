@@ -1,0 +1,2 @@
+  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+   0: B80D0120000000000000000001000000:01BB B80D0120000000000000000010000000:C350 01 00000000:00000000 00:00000000 00000000   990        0 9003 1 0000000000000000 20 4 30 10 -1

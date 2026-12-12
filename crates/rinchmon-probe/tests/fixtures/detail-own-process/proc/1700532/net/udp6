@@ -1,0 +1,2 @@
+  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode ref pointer drops
+16037: 00000000000000000000000001000000:BA47 00000000000000000000000001000000:D731 01 00000000:00000000 00:00000000 00000000  1000        0 485591747 2 0000000000000000 0

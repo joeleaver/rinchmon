@@ -1,7 +1,8 @@
-//! A process's history, opened from its row in Load's tree: its graphs
-//! fill from the process's own history, stay, marked ended, once it ends,
-//! and go when the dialog is closed.
+//! A process's history, the first tab of its detail, opened from its row
+//! in Load's tree: its graphs fill from the process's own history, stay,
+//! marked ended, once it ends, and go when the dialog is closed.
 
+mod claude_process;
 mod fixture;
 #[expect(
     dead_code,
@@ -9,31 +10,15 @@ mod fixture;
 )]
 mod support;
 
-use std::io;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
-use std::path::Path;
 use std::time::Duration;
 
-use fixture::{DESKTOP, copy_tree};
+use claude_process::{
+    ITS_ROW, LOAD_LABELS, PID, claude_opened, dialog_open, open_details, point_at_process, row,
+};
 use rinch::testing::TestApp;
 use rinchmon_probe::sampler::Config;
-use support::{QUICK, attributes, has_rates, mount_with, texts, wait_for};
-
-/// Load's rows' names.
-const LOAD_LABELS: &str = "[data-area=load] .rinchmon-apptree-label";
-
-/// The history dialog.
-const DIALOG: &str = ".rinchmon-process";
-
-/// The process opened: the Claude app's first, `claude-desktop`.
-const PID: &str = "1507891";
-
-/// The index of the first of Load's rows whose name holds `name`.
-fn row(app: &TestApp, name: &str) -> Option<usize> {
-    texts(app, LOAD_LABELS)
-        .iter()
-        .position(|label| label.contains(name))
-}
+use support::{QUICK, attributes, texts, wait_for};
 
 /// The `d` of every path in the dialog's graphs that draws something.
 fn drawn(app: &TestApp) -> Vec<String> {
@@ -47,51 +32,6 @@ fn drawn(app: &TestApp) -> Vec<String> {
 /// Whether the dialog marks its process ended.
 fn ended(app: &TestApp) -> bool {
     attributes(app, ".rinchmon-process-ended", "data-ended") == [Some("true".to_owned())]
-}
-
-/// Load's row of the process opened.
-const ITS_ROW: &str = "[data-area=load] .rinchmon-apptree-row[data-active=true]";
-
-/// Whether the dialog is open.
-fn dialog_open(app: &TestApp) -> bool {
-    !app.query_all(DIALOG).is_empty()
-}
-
-/// A copy of the desktop, in its window, with Load's tree in Advanced and
-/// the Claude app opened to show its first process; `before` changes the
-/// copy before the window opens.
-fn claude_opened(
-    config: Config,
-    before: impl FnOnce(&Path) -> io::Result<()>,
-) -> io::Result<(tempfile::TempDir, TestApp)> {
-    let machine = tempfile::tempdir()?;
-    copy_tree(Path::new(DESKTOP), machine.path())?;
-    before(machine.path())?;
-    let mut app = mount_with(&machine.path().to_string_lossy(), config);
-    wait_for(&mut app, "rates", has_rates);
-    app.click_on("[data-area=load] .rinchmon-mode-option:last-child");
-    wait_for(&mut app, "Claude's row", |app| row(app, "Claude").is_some());
-    let names = app.query_all("[data-area=load] .rinchmon-apptree-name");
-    let Some(claude) = row(&app, "Claude") else {
-        panic!("no Claude row in {:?}", texts(&app, LOAD_LABELS));
-    };
-    app.click_on(&names[claude]);
-    wait_for(&mut app, "Claude's first process", |app| {
-        row(app, "claude-desktop").is_some()
-    });
-    Ok((machine, app))
-}
-
-/// Puts the pointer on the process's name, which marks its row active.
-fn point_at_process(app: &mut TestApp) {
-    let Some(at) = row(app, "claude-desktop") else {
-        panic!("no process row in {:?}", texts(app, LOAD_LABELS));
-    };
-    let names = app.query_all("[data-area=load] .rinchmon-apptree-name");
-    app.hover(&names[at]);
-    wait_for(app, "its row to be active", |app| {
-        !app.query_all(ITS_ROW).is_empty()
-    });
 }
 
 /// Waits for the dialog to show the process's graphs.
@@ -127,7 +67,7 @@ fn a_process_history_opens_from_its_row_menu_and_stays_once_it_ends() {
     let (machine, mut app) = claude_opened(QUICK, |_| Ok(())).expect("the desktop copied");
 
     // A process's row has the ⋯ button, an app's has none: the one action,
-    // its history, is a process's.
+    // its detail, is a process's.
     point_at_process(&mut app);
     assert_eq!(
         attributes(
@@ -153,9 +93,9 @@ fn a_process_history_opens_from_its_row_menu_and_stays_once_it_ends() {
     });
     assert_eq!(
         texts(&app, "[data-area=load] .rinchmon-row-menu-item"),
-        ["History"]
+        ["Details"]
     );
-    app.click_on("[data-area=load] .rinchmon-row-menu-item[data-action=history]");
+    app.click_on("[data-area=load] .rinchmon-row-menu-item[data-action=details]");
     assert!(
         app.query_all("[data-area=load] .rinchmon-row-menu")
             .is_empty(),
@@ -226,9 +166,9 @@ fn right_click_opens_a_process_menu_and_esc_closes_its_history() {
     let (x, y) = app.center(&its_row[0]);
     app.right_click(x, y);
     wait_for(&mut app, "its menu", |app| {
-        texts(app, ".rinchmon-row-menu-item") == ["History"]
+        texts(app, ".rinchmon-row-menu-item") == ["Details"]
     });
-    app.click_on(".rinchmon-row-menu-item[data-action=history]");
+    app.click_on(".rinchmon-row-menu-item[data-action=details]");
     wait_for_graphs(&mut app);
 
     // Its memory and disk I/O are unavailable, and say why: never zeros.
@@ -263,13 +203,7 @@ fn the_dialog_says_its_history_is_loading_until_the_next_sample_brings_it() {
         sensors_interval: Duration::from_secs(2),
     };
     let (_machine, mut app) = claude_opened(slow, |_| Ok(())).expect("the desktop copied");
-    point_at_process(&mut app);
-    app.click_on(format!("{ITS_ROW} .rinchmon-apptree-actions").as_str());
-    wait_for(&mut app, "its menu", |app| {
-        !app.query_all(".rinchmon-row-menu").is_empty()
-    });
-    app.click_on(".rinchmon-row-menu-item[data-action=history]");
-    wait_for(&mut app, "the dialog", dialog_open);
+    open_details(&mut app);
     assert_eq!(
         loading(&app),
         [Some("false".to_owned())],

@@ -1,0 +1,7 @@
+Name:	server
+Uid:	990	990	990	990
+VmRSS:	   2048 kB
+RssAnon:	   1024 kB
+RssFile:	    768 kB
+RssShmem:	    256 kB
+VmSwap:	    512 kB

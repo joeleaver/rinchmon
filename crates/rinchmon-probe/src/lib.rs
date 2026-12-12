@@ -24,6 +24,7 @@ pub mod apps;
 mod chip_parent;
 pub mod cpu;
 pub mod cpu_online;
+pub mod detail;
 pub mod disk;
 mod error;
 mod file;
