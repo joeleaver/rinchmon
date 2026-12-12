@@ -220,55 +220,78 @@ fn a_ring_keeps_its_newest_points() {
     assert_eq!(threads, [4, 5, 6], "oldest first");
 }
 
+/// Writes `pid` as having used CPU time that grows faster on each
+/// `second`: its CPU column is stored from its second point on.
+fn busy(dir: &tempfile::TempDir, pid: u32, second: u64) {
+    fake_process(
+        dir,
+        &FakeProcess {
+            cpu_ticks: second * (second + 1) / 2,
+            ..process(pid)
+        },
+    );
+}
+
 #[test]
-fn a_process_that_starts_as_another_ends_takes_its_ring() {
+fn a_process_that_starts_as_another_ends_takes_its_columns() {
     let (dir, source) = scratch();
-    for pid in [10, 20] {
-        fake_process(&dir, &process(pid));
-    }
     let mut reader = ProcessReader::new(&source);
     let mut histories = ProcessHistories::new(HistoryShape {
         samples_per_point: 1,
         points: 8,
     });
     let start = Instant::now();
-    step(&mut reader, &mut histories, start);
-    step(&mut reader, &mut histories, start + Duration::from_secs(1));
-    assert_eq!(histories.rings_held(), 2);
+    for second in 0..3 {
+        for pid in [10, 20] {
+            busy(&dir, pid, second);
+        }
+        step(&mut reader, &mut histories, start + Duration::from_secs(second));
+    }
+    assert_eq!(histories.columns_held(), 2, "each one's CPU");
 
     // 30 starts and 20 ends in the same update; 5, before both by pid,
-    // starts too. 5 is handed a ring after 20 has given its back.
+    // starts too. 20's column goes back, and 5 is handed it once its CPU
+    // moves.
     end(&dir, 20);
-    for pid in [5, 30] {
-        fake_process(&dir, &process(pid));
+    for second in 3..6 {
+        for pid in [5, 10] {
+            busy(&dir, pid, second);
+        }
+        fake_process(&dir, &process(30));
+        step(&mut reader, &mut histories, start + Duration::from_secs(second));
+        if second == 3 {
+            assert_eq!(histories.columns_held(), 2, "one running, one spare");
+            assert!(histories.of((20, 1_000)).is_none(), "ended");
+            for pid in [5, 30] {
+                let points = histories.of((pid, 1_000)).expect("running");
+                assert!(points.is_empty(), "a new process's ring starts empty");
+                assert_eq!(points.capacity(), 8);
+            }
+        }
     }
-    step(&mut reader, &mut histories, start + Duration::from_secs(2));
     assert_eq!(
-        histories.rings_held(),
-        3,
-        "as many rings as processes: one went back and was handed out again"
+        histories.columns_held(),
+        2,
+        "as many columns as moved: 5 took the one 20 gave back, 30 sleeps"
     );
-    assert!(histories.of((20, 1_000)).is_none(), "ended");
-    for pid in [5, 30] {
-        let points = histories.of((pid, 1_000)).expect("running");
-        assert!(points.is_empty(), "a ring handed on is emptied");
-        assert_eq!(points.capacity(), 8);
-    }
-    assert_eq!(histories.of((10, 1_000)).map(Points::len), Some(2), "kept");
+    assert_eq!(histories.of((10, 1_000)).map(Points::len), Some(5), "kept");
+    assert_eq!(histories.of((5, 1_000)).map(Points::len), Some(2));
+    assert_eq!(histories.of((30, 1_000)).map(Points::bytes), Some(0));
 }
 
 #[test]
 fn a_pid_taken_by_a_new_process_starts_a_new_history() {
     let (dir, source) = scratch();
-    fake_process(&dir, &process(10));
     let mut reader = ProcessReader::new(&source);
     let mut histories = ProcessHistories::new(HistoryShape {
         samples_per_point: 1,
         points: 8,
     });
     let start = Instant::now();
-    step(&mut reader, &mut histories, start);
-    step(&mut reader, &mut histories, start + Duration::from_secs(1));
+    for second in 0..3 {
+        busy(&dir, 10, second);
+        step(&mut reader, &mut histories, start + Duration::from_secs(second));
+    }
     fake_process(
         &dir,
         &FakeProcess {
@@ -276,37 +299,89 @@ fn a_pid_taken_by_a_new_process_starts_a_new_history() {
             ..process(10)
         },
     );
-    step(&mut reader, &mut histories, start + Duration::from_secs(2));
+    step(&mut reader, &mut histories, start + Duration::from_secs(3));
     assert!(histories.of((10, 1_000)).is_none(), "the old one ended");
     assert!(
         histories.of((10, 5_000)).is_some_and(Points::is_empty),
         "the new one starts empty"
     );
-    assert_eq!(histories.rings_held(), 1, "the old ring was handed on");
+    assert_eq!(histories.columns_held(), 1, "the old column is kept spare");
 }
 
 #[test]
-fn rings_past_the_spares_are_freed_when_processes_end() {
+fn columns_past_the_spares_are_freed_when_processes_end() {
     let (dir, source) = scratch();
     let many = u32::try_from(SPARE_RINGS).expect("small") + 40;
-    for pid in 10..10 + many {
-        fake_process(&dir, &process(pid));
-    }
     let mut reader = ProcessReader::new(&source);
-    let mut histories = ProcessHistories::new(HistoryShape::default());
+    let mut histories = ProcessHistories::new(HistoryShape {
+        samples_per_point: 1,
+        points: 8,
+    });
     let start = Instant::now();
-    step(&mut reader, &mut histories, start);
+    for second in 0..3 {
+        for pid in 10..10 + many {
+            busy(&dir, pid, second);
+        }
+        step(&mut reader, &mut histories, start + Duration::from_secs(second));
+    }
     assert_eq!(
-        histories.rings_held(),
+        histories.columns_held(),
         usize::try_from(many).expect("small")
     );
     for pid in 11..10 + many {
         end(&dir, pid);
     }
-    step(&mut reader, &mut histories, start + Duration::from_secs(1));
+    step(&mut reader, &mut histories, start + Duration::from_secs(3));
     assert_eq!(
-        histories.rings_held(),
+        histories.columns_held(),
         1 + SPARE_RINGS,
         "the one running, and the spares"
     );
+}
+
+#[test]
+fn entries_follow_processes_that_come_and_go_in_any_mix() {
+    let (dir, source) = scratch();
+    let mut reader = ProcessReader::new(&source);
+    let mut histories = ProcessHistories::new(HistoryShape {
+        samples_per_point: 1,
+        points: 4,
+    });
+    let start = Instant::now();
+    // Rounds of pids running: some kept, some ended, some new, before,
+    // between and after those kept.
+    let rounds: [&[u32]; 5] = [
+        &[10, 20, 30],
+        &[5, 10, 15, 30, 40],
+        &[15, 40],
+        &[1, 2, 3, 15, 16, 40, 50],
+        &[],
+    ];
+    let mut seen: Vec<(u32, usize)> = Vec::new();
+    for (second, pids) in (0..).zip(rounds) {
+        for &(pid, _) in &seen {
+            if !pids.contains(&pid) {
+                end(&dir, pid);
+            }
+        }
+        for &pid in pids {
+            fake_process(&dir, &process(pid));
+        }
+        step(&mut reader, &mut histories, start + Duration::from_secs(second));
+        // A process kept has one more point than it had; a new one none.
+        let now: Vec<(u32, usize)> = pids
+            .iter()
+            .map(|&pid| {
+                let points = histories.of((pid, 1_000)).expect("running");
+                (pid, points.len())
+            })
+            .collect();
+        for &(pid, len) in &now {
+            let before = seen.iter().find(|&&(was, _)| was == pid);
+            let expected = before.map_or(0, |&(_, had)| (had + 1).min(4));
+            assert_eq!(len, expected, "pid {pid} at round {second}");
+        }
+        seen = now;
+    }
+    assert_eq!(histories.columns_held(), 0, "nothing moved, nothing stored");
 }
