@@ -48,41 +48,44 @@ const FEW: usize = 200;
 
 /// The most live heap the window may hold at [`BUSY`] processes, in bytes.
 ///
-/// Measured on 2026-12-12: 31.15 and 31.33 MiB at 2,000 processes in a
-/// debug build, 31.14 and 31.17 MiB in release; 24.4 MiB at 200. Before a
-/// history column was stored only once its values moved, entries were
-/// merged in place rather than built anew in a second list, the trackers'
-/// lists grew to what is wanted, a working folder was held once and an
-/// app's unit memory was kept apart from the process rows, it was 35.5
-/// MiB (35.4 in release). Before an app's history kept one ring of its
-/// memory, the table its rows once and their labels in its text buffer,
-/// it was 41.8 MiB and 30.3 MiB; before command lines were cut at
+/// Measured on 2026-12-12: 26.49 and 26.86 MiB at 2,000 processes in a
+/// debug build, 26.26 twice in release; 19.6 MiB (20.6 in debug) at 200.
+/// It was 31.2 MiB (31.3 in debug) before rinch parsed its component
+/// stylesheets only when a component of the kind is first made
+/// (rinch#3340), and 35.5 MiB (35.4 in release) before a history column
+/// was stored only once its values moved, entries were merged in place
+/// rather than built anew in a second list, the trackers' lists grew to
+/// what is wanted, a working folder was held once and an app's unit memory
+/// was kept apart from the process rows. Before an app's history kept one
+/// ring of its memory, the table its rows once and their labels in its text
+/// buffer, it was 41.8 MiB and 30.3 MiB; before command lines were cut at
 /// [`CMDLINE_KEPT`](rinchmon_probe::process::CMDLINE_KEPT), processes
 /// boxed, history rings kept as columns, the trees' text kept in one
 /// buffer a table and lists grown by an eighth rather than doubled, 57.7
-/// MiB and 32.0 MiB. 32.5 MiB leaves about 4% for the scatter between
-/// runs and machines while catching any of those coming back. Of the
-/// 24.4 MiB a window over 200 processes holds, about 9 MiB is rinch's
+/// MiB and 32.0 MiB. 28 MiB leaves about 4% for the scatter between runs
+/// and machines while catching any of those coming back. Of the 19.6 MiB
+/// a window over 200 processes holds, about 9 MiB is rinch's software
 /// frame-sized buffers and 3.5 MiB the 77 apps' ten minutes of history:
 /// 6,000 samples of 8 bytes each at this test's 100 ms, ten times what the
 /// default 1 s interval keeps.
-const BUSY_BUDGET: usize = (32 << 20) + (1 << 19);
+const BUSY_BUDGET: usize = 28 << 20;
 
 /// The most heap each process may add, in bytes: the slope of the peak
 /// from [`FEW`] processes to [`BUSY`].
 ///
-/// Measured on 2026-12-12: 3,937 and 4,048 bytes a process in a debug
-/// build, 3,906 and 3,941 in release. Of that, its `Process` takes 736
+/// Measured on 2026-12-12: 3,421 and 3,670 bytes a process in a debug
+/// build, 3,888 and 3,882 in release. Of that, its `Process` takes 736
 /// bytes and its command line about 360; its history about 1,200: an
 /// entry of about 240 bytes and the columns whose values moved (800 bytes
 /// for its CPU, which in this test most processes use); and its two rows,
 /// the sampler's table's and the window's copy, about 290 bytes each with
 /// about 140 of text in each table's one buffer; the trackers and the
-/// trees' order take the rest. It was 6,105 before a history's columns
-/// were stored only once they moved and an app's unit memory kept apart
-/// from the rows, 6,670 with three copies of each row and their labels
-/// and tags on the heap, and 14,950 before that. 4,224 leaves about 4%.
-const PER_PROCESS: usize = 4_224;
+/// trees' order take the rest. It was about 3,950 before rinch#3340, 6,105
+/// before a history's columns were stored only once they moved and an
+/// app's unit memory kept apart from the rows, 6,670 with three copies of
+/// each row and their labels and tags on the heap, and 14,950 before that.
+/// 4,032 leaves about 4%.
+const PER_PROCESS: usize = 4_032;
 
 /// Sampling every 100 ms: quick, while leaving a debug build time to read
 /// thousands of processes.
