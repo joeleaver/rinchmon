@@ -7,7 +7,7 @@ use rinch::prelude::*;
 use rinchmon_probe::Unavailable;
 
 use super::Data;
-use super::text::{LinkSpeed, Why};
+use super::text::{LinkSpeed, Room, Why};
 use crate::frame::{Frame, Head, Items, Reading};
 use crate::graph::{Colour, Graphed, PlotKind, PlotSeries, PlotSpec, Scale, Unit, line_peak, plot};
 use crate::store::Store;
@@ -28,6 +28,9 @@ pub(super) struct Legend {
     /// What it counts, as its name's tooltip, when the name alone does not
     /// say.
     note: Option<&'static str>,
+    /// The room its value keeps, when its unit has no widest form to give
+    /// it (a plain number); `None` for its unit's.
+    room: Option<Memo<Room>>,
 }
 
 impl Legend {
@@ -50,6 +53,16 @@ impl Legend {
             unit,
             shown: None,
             note: None,
+            room: None,
+        }
+    }
+
+    /// The entry, its value keeping `room`: for a plain number, whose
+    /// widest form only its card knows.
+    pub(super) fn room(self, room: Memo<Room>) -> Self {
+        Self {
+            room: Some(room),
+            ..self
         }
     }
 
@@ -91,6 +104,7 @@ pub(super) fn legend(rows: Vec<Legend>) -> NodeHandle {
         .into_iter()
         .map(|row| {
             let shown = row.shown;
+            let (room, unit) = (row.room, row.unit);
             rsx! {
                 li {
                     class: "rinchmon-legend-item",
@@ -98,7 +112,8 @@ pub(super) fn legend(rows: Vec<Legend>) -> NodeHandle {
                     span { class: "rinchmon-swatch", style: {row.colour.background()} }
                     span { class: "rinchmon-legend-label", title: {row.note.unwrap_or("")}, {row.label} }
                     span {
-                        class: "rinchmon-legend-value",
+                        class: "rinchmon-legend-value rinchmon-num",
+                        style: {move || room.map_or_else(|| Room::unit(unit), |room| room.get())},
                         title: {move || Why(row.value.get().err().flatten())},
                         {move || Value(row.value.get().ok(), row.unit)}
                     }
@@ -164,7 +179,9 @@ fn item(head: &Head, state: Memo<Option<f64>>, unit: Unit) -> NodeHandle {
     rsx! {
         span { title: {title.clone()}, "data-unknown": {if unknown.is_some() { "yes" } else { "no" }},
             {head.key.clone()} " · "
-            {move || if unknown.is_some() { Value(None, unit) } else { Value(state.get(), unit) }}
+            span { class: "rinchmon-num", style: {Room::unit(unit).to_string()},
+                {move || if unknown.is_some() { Value(None, unit) } else { Value(state.get(), unit) }}
+            }
         }
     }
 }

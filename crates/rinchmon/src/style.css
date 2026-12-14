@@ -37,6 +37,12 @@
 .rinchmon{position:relative;background:var(--rinch-color-body);color:var(--rinch-color-text);font-family:var(--rinch-font-family);
   font-size:var(--rinch-font-size-sm);line-height:1.4;display:flex;flex-direction:column}
 .rinchmon *{box-sizing:border-box}
+/* Figures that change in place: every digit as wide as every other, here once for the whole window
+   (rinchmon is mostly figures), and a live figure right-aligned in the room its widest form takes
+   (a min-width in ch, from ui/text.rs's Room), so neither its own digits nor what sits beside it
+   move as it changes */
+.rinchmon{font-variant-numeric:tabular-nums}
+.rinchmon-num{display:inline-block;text-align:right;white-space:nowrap}
 .rinchmon-bar{display:flex;align-items:center;gap:var(--rinch-spacing-lg);padding:var(--rinchmon-bar-padding);
   background:var(--rinchmon-color-bar);border-bottom:var(--rinchmon-bar-border)}
 .rinchmon-host{display:flex;align-items:baseline;gap:var(--rinch-spacing-sm);flex:1}
@@ -96,6 +102,8 @@
 .rinchmon-swatch{width:var(--rinchmon-swatch-width);height:var(--rinchmon-swatch-height);border-radius:2px}
 .rinchmon-legend-label{color:var(--rinch-color-dimmed)}
 .rinchmon-legend-value{font-family:var(--rinchmon-font-figure);font-weight:var(--rinchmon-weight-strong)}
+/* a legend's value sits by its name, its spare room after it, before the next entry */
+.rinchmon-legend-value.rinchmon-num{text-align:left}
 .rinchmon-meters{display:flex;flex-direction:column;gap:var(--rinch-spacing-xs)}
 .rinchmon-meter-head{display:flex;gap:8px;align-items:baseline}
 .rinchmon-meter-label{flex:1}
@@ -251,7 +259,7 @@
 .rinchmon-glance-key{display:flex;align-items:center;gap:6px}
 .rinchmon-glance-key .rinchmon-swatch{width:12px;height:12px}
 .rinchmon-glance-sublabel{width:34px;font-size:12px;color:var(--rinch-color-dimmed);line-height:1.2}
-.rinchmon-glance-keyvalue{width:22px;text-align:right;font-family:var(--rinchmon-font-figure);font-size:13px;font-weight:var(--rinchmon-weight-strong)}
+.rinchmon-glance-keyvalue{font-family:var(--rinchmon-font-figure);font-size:13px;font-weight:var(--rinchmon-weight-strong)}
 .rinchmon-glance-item[data-target=disk],.rinchmon-glance-item[data-target=net]{flex:1 1 0;min-width:0}
 .rinchmon-glance-item[data-target=disk] .rinchmon-glance-body,.rinchmon-glance-item[data-target=net] .rinchmon-glance-body{min-width:0}
 .rinchmon-glance-item[data-target=disk] .rinchmon-glance-side,.rinchmon-glance-item[data-target=net] .rinchmon-glance-side{flex:1;min-width:0}
@@ -311,7 +319,6 @@
 .rinchmon-capbar-part>.rinchmon-seg{border-radius:0}
 /* a key beside a glance picture, one row per value; the network's rates need the width */
 .rinchmon-glance-keys{display:flex;flex-direction:column;gap:3px}
-.rinchmon-glance-item[data-target=net] .rinchmon-glance-keyvalue{width:auto;min-width:68px}
 /* No room for the words in the strip: the swatches match the Network card's
    Received and Sent, and each key says its name as a tooltip. */
 .rinchmon-glance-item[data-target=net] .rinchmon-glance-sublabel{display:none}
@@ -362,13 +369,14 @@
 .rinchmon-detail-facts{display:grid;grid-template-columns:auto 1fr;column-gap:12px;row-gap:3px;align-content:start}
 .rinchmon-detail-facts .rinchmon-detail-title,.rinchmon-detail-facts .rinchmon-detail-note{grid-column:1 / -1}
 .rinchmon-detail-fact-label{color:var(--rinch-color-dimmed)}
-.rinchmon-detail-fact-value{text-align:right;font-variant-numeric:tabular-nums}
+.rinchmon-detail-fact-value{text-align:right}
 .rinchmon-detail-title{margin:4px 0 2px;font-size:var(--rinch-font-size-xs);font-weight:var(--rinchmon-weight-strong);color:var(--rinch-color-dimmed)}
 .rinchmon-detail-head{display:flex;gap:12px;align-items:baseline;font-size:var(--rinch-font-size-xs);color:var(--rinch-color-dimmed)}
 .rinchmon-detail-note{margin:0;color:var(--rinch-color-dimmed)}
 .rinchmon-detail-cut{color:var(--rinchmon-color-gauge-warm)}
-.rinchmon-detail-table{display:grid;column-gap:12px;row-gap:2px;font-size:var(--rinch-font-size-xs);font-variant-numeric:tabular-nums}
-.rinchmon-detail-table[data-table=mappings]{grid-template-columns:minmax(0,1fr) auto auto auto auto auto auto}
+.rinchmon-detail-table{display:grid;column-gap:12px;row-gap:2px;font-size:var(--rinch-font-size-xs)}
+/* the sizes keep room for their widest form ("1023.9 MiB"), so a re-read that adds a digit moves no column */
+.rinchmon-detail-table[data-table=mappings]{grid-template-columns:minmax(0,1fr) auto auto repeat(4,minmax(10.5ch,auto))}
 .rinchmon-detail-table[data-table=files]{grid-template-columns:auto auto minmax(0,1fr)}
 .rinchmon-detail-table[data-table=threads]{grid-template-columns:auto minmax(0,1fr) auto auto}
 .rinchmon-detail-table[data-table=environment]{grid-template-columns:auto minmax(0,1fr)}

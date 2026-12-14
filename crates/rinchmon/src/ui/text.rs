@@ -5,6 +5,8 @@
 
 use std::fmt;
 
+use crate::graph::Unit;
+
 /// How full something is, for its colour: `ok`, `warm` above 70 % and `hot`
 /// above 90 %, as `data-level` names it.
 #[must_use]
@@ -25,6 +27,108 @@ impl fmt::Display for Number {
         match self.0 {
             Some(value) if value.is_finite() => write!(f, "{value:.*}", self.1),
             _ => f.write_str("–"),
+        }
+    }
+}
+
+/// Room for a live figure, so it keeps its place as it changes and moves
+/// nothing beside it: a `min-width` style, in `ch`, that holds the widest
+/// form the figure takes. It goes on an element of class `rinchmon-num`,
+/// which aligns the figure in it, so the end it is aligned to stays put.
+/// With the window's tabular figures (equal-width digits) only a change in
+/// the number of characters could move it, and the room takes that up.
+///
+/// A `ch` is the width of a digit, so a digit counts one. The other
+/// characters a figure is written with count as wide as they are, against
+/// a digit, in the widest of the common sans-serif faces (Noto Sans,
+/// DejaVu Sans and Liberation Sans, regular and bold), rounded up: see
+/// [`ch_width`]. Nothing for an empty form: no style.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Room {
+    /// Its width, in hundredths of a `ch`.
+    hundredths: u32,
+}
+
+impl Room {
+    /// Room for figures up to `widest`, the widest form they take.
+    #[must_use]
+    pub(super) fn of(widest: impl fmt::Display) -> Self {
+        /// Adds up the width of what is written, without keeping it.
+        struct Measure(u32);
+        impl fmt::Write for Measure {
+            fn write_str(&mut self, text: &str) -> fmt::Result {
+                self.0 += text.chars().map(ch_width).sum::<u32>();
+                Ok(())
+            }
+        }
+        let mut measure = Measure(0);
+        // A `Measure` takes everything written to it; only a `Display` that
+        // fails could stop it, and then the room is as far as it got.
+        let _ = fmt::write(&mut measure, format_args!("{widest}"));
+        Self {
+            hundredths: measure.0,
+        }
+    }
+
+    /// Room for any value written in `unit`; none for a plain number,
+    /// which has no widest form.
+    #[must_use]
+    pub(super) fn unit(unit: Unit) -> Self {
+        unit.widest()
+            .map_or(Self { hundredths: 0 }, |widest| Self::of(unit.show(widest)))
+    }
+}
+
+/// How wide `c` is, in hundredths of a digit, as [`Room`] counts it. The
+/// widest of Noto Sans, DejaVu Sans and Liberation Sans, regular and bold,
+/// rounded up: a point, a comma, a space, `i` and `l` are at most 0.55 of
+/// a digit; `/` and `°` 0.8; `%`, `M`, `W` and `m`, the widest, 1.75; any
+/// other letter 1.4.
+fn ch_width(c: char) -> u32 {
+    match c {
+        '0'..='9' => 100,
+        '.' | ',' | ' ' | 'i' | 'l' => 55,
+        '/' | '°' => 80,
+        '%' | 'M' | 'W' | 'm' => 175,
+        _ => 140,
+    }
+}
+
+impl fmt::Display for Room {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.hundredths {
+            0 => Ok(()),
+            n => write!(f, "min-width: {}.{:02}ch", n / 100, n % 100),
+        }
+    }
+}
+
+/// How much of something is used, of its size: `15.1 GiB of 15.2 GiB`,
+/// or a dash.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct UsedOf(pub Option<(f64, f64)>);
+
+impl UsedOf {
+    /// Room for any use of `size`: the widest size written in bytes, of it.
+    #[must_use]
+    pub(super) fn room(size: Option<f64>) -> Room {
+        match (size, Unit::Bytes.widest()) {
+            (Some(size), Some(widest)) => Room::of(Self(Some((widest, size)))),
+            _ => Room { hundredths: 0 },
+        }
+    }
+}
+
+impl fmt::Display for UsedOf {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some((used, size)) => write!(
+                f,
+                "{} of {}",
+                Unit::Bytes.show(used),
+                Unit::Bytes.show(size)
+            ),
+            None => f.write_str("–"),
         }
     }
 }
@@ -111,7 +215,8 @@ impl fmt::Display for LinkSpeed {
 
 #[cfg(test)]
 mod tests {
-    use super::{Left, LinkSpeed, Number, Segment, Width, level, share};
+    use super::{Left, LinkSpeed, Number, Room, Segment, UsedOf, Width, level, share};
+    use crate::graph::Unit;
 
     #[test]
     fn a_level_turns_warm_then_hot() {
@@ -145,5 +250,24 @@ mod tests {
         assert_eq!(speed(Some(25_000)), ", 25 Gbit/s");
         assert_eq!(speed(Some(1250)), ", 1.25 Gbit/s");
         assert_eq!(speed(None), "");
+    }
+
+    #[test]
+    fn a_room_holds_the_widest_form_in_ch() {
+        let room = |widest: &str| Room::of(widest).to_string();
+        assert_eq!(room("32.0"), "min-width: 3.55ch");
+        assert_eq!(room("100"), "min-width: 3.00ch");
+        assert_eq!(room("100.0%"), "min-width: 6.30ch");
+        assert_eq!(room(""), "");
+        assert_eq!(
+            Room::unit(Unit::BytesPerSecond).to_string(),
+            "min-width: 12.00ch"
+        );
+        assert_eq!(Room::unit(Unit::Plain).to_string(), "");
+        assert_eq!(UsedOf::room(None).to_string(), "");
+        assert_eq!(
+            UsedOf::room(Some(8.0 * 1024.0 * 1024.0 * 1024.0)),
+            Room::of("1023.9 MiB of 8.0 GiB")
+        );
     }
 }

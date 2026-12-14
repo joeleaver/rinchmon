@@ -10,7 +10,7 @@ use rinchmon_probe::load_figures::Verdict;
 use super::Data;
 use super::apptree::{self, TreeFilter, TreeKind};
 use super::cards::{Legend, legend};
-use super::text::{Left, Number, Segment, Why};
+use super::text::{Left, Number, Room, Segment, Why};
 
 use crate::frame::{Frame, LoadNow, Reading};
 use crate::graph::{BiggestBy, Colour, Graphed, PlotKind, PlotSeries, PlotSpec, Unit, plot};
@@ -64,6 +64,10 @@ pub(super) fn panel(data: Data) -> NodeHandle {
     let waiting = part(|load| load.waiting);
     let io = part(|load| load.io);
     let cores = Memo::new(move || now.get().capacity.ok().map(f64::from));
+    // The figures keep room for the thread count written as they are
+    // ("32.0"): a load gains a digit on it only past several times the
+    // CPUs' capacity.
+    let room = Memo::new(move || Room::of(Number(cores.get(), 1)));
     let total = Memo::new(move || {
         now.get()
             .figures
@@ -99,9 +103,11 @@ pub(super) fn panel(data: Data) -> NodeHandle {
         biggest: Some(BiggestBy::Using),
     };
     let rows = vec![
-        Legend::new("Using CPU", Colour::LoadUsing, using),
-        Legend::new("Waiting for CPU", Colour::LoadWaiting, waiting).noted(WAITING_NOTE),
-        Legend::new("Waiting for I/O", Colour::LoadIo, io),
+        Legend::new("Using CPU", Colour::LoadUsing, using).room(room),
+        Legend::new("Waiting for CPU", Colour::LoadWaiting, waiting)
+            .noted(WAITING_NOTE)
+            .room(room),
+        Legend::new("Waiting for I/O", Colour::LoadIo, io).room(room),
     ];
 
     let filter = TreeFilter::new(TreeKind::Load);
@@ -119,7 +125,8 @@ pub(super) fn panel(data: Data) -> NodeHandle {
                     div { class: "rinchmon-wide-summary",
                         div { class: "rinchmon-readout",
                             span {
-                                class: "rinchmon-figure",
+                                class: "rinchmon-figure rinchmon-num",
+                                style: {move || room.get()},
                                 title: {move || Why(why.get())},
                                 {move || Number(total.get(), 1)}
                             }

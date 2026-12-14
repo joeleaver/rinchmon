@@ -9,7 +9,7 @@ use rinch::prelude::*;
 use super::Data;
 use super::apptree::{self, TreeFilter, TreeKind};
 use super::cards::{Legend, heads, legend};
-use super::text::{Segment, Why, Width, share};
+use super::text::{Room, Segment, UsedOf, Why, Width, share};
 use rinchmon_probe::Unavailable;
 
 use crate::frame::{Frame, MemorySplit, bytes};
@@ -70,23 +70,6 @@ fn swap_part(latest: Signal<Frame>, key: String, all: Memo<Option<f64>>) -> Node
     }
 }
 
-/// How much of a swap device is used, of its size: `15.1 GiB of 15.2 GiB`.
-struct UsedOf(Option<(f64, f64)>);
-
-impl fmt::Display for UsedOf {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.0 {
-            Some((used, size)) => write!(
-                f,
-                "{} of {}",
-                Unit::Bytes.show(used),
-                Unit::Bytes.show(size)
-            ),
-            None => f.write_str("–"),
-        }
-    }
-}
-
 /// One swap device's legend entry: zram, or the device's path, and how
 /// much of it is used; the path is its tooltip.
 #[component]
@@ -111,7 +94,11 @@ fn swap_entry(latest: Signal<Frame>, key: String) -> NodeHandle {
         li { class: "rinchmon-legend-item", title: {title.clone()},
             span { class: "rinchmon-swatch", style: {colour.background()} }
             span { class: "rinchmon-legend-label", {label.clone()} }
-            span { class: "rinchmon-legend-value", {move || UsedOf(swap.get().map(|(used, size, _)| (used, size)))} }
+            span {
+                class: "rinchmon-legend-value rinchmon-num",
+                style: {move || UsedOf::room(swap.get().map(|(_, size, _)| size))},
+                {move || UsedOf(swap.get().map(|(used, size, _)| (used, size)))}
+            }
         }
     }
 }
@@ -236,7 +223,13 @@ pub(super) fn panel(data: Data) -> NodeHandle {
                 div { class: "rinchmon-wide-top",
                     div { class: "rinchmon-wide-summary",
                         div { class: "rinchmon-readout",
-                            span { class: "rinchmon-figure", title: {move || Why(why.get())}, {move || Gib(used.get())} }
+                            span {
+                                class: "rinchmon-figure rinchmon-num",
+                                // What is in use is never more than there is.
+                                style: {move || Room::of(Gib(total.get()))},
+                                title: {move || Why(why.get())},
+                                {move || Gib(used.get())}
+                            }
                             span { class: "rinchmon-unit", "of " {move || Gib(total.get())} " GiB in use" }
                             span { class: "rinchmon-readout-note rinchmon-verdict", {move || Swapped(swap_used.get())} }
                         }

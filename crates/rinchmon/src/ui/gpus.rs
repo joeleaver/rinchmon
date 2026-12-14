@@ -7,7 +7,7 @@ use rinch::prelude::*;
 
 use super::Data;
 use super::cards::{Value, heads};
-use super::text::{Number, Segment, Why, level, share};
+use super::text::{Number, Room, Segment, Why, level, share};
 use crate::frame::{Frame, GpuValues, Head, Reading, bytes};
 use crate::graph::{Colour, Graphed, PlotKind, PlotSeries, PlotSpec, Unit, plot};
 
@@ -76,7 +76,8 @@ fn card(data: Data, gpu: &Head) -> NodeHandle {
             div { class: "rinchmon-panel-body",
                 div { class: "rinchmon-readout",
                     span {
-                        class: "rinchmon-figure",
+                        class: "rinchmon-figure rinchmon-num",
+                        style: {Room::of(Number(Some(100.0), 0)).to_string()},
                         title: {move || Why(busy.get().err().flatten())},
                         {move || Number(busy.get().ok(), 0)}
                     }

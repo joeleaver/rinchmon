@@ -11,7 +11,7 @@ use super::Data;
 use super::cards::{Value, heads};
 use super::gauge::{Ring, dial, rings, subdial};
 use super::gpus::gpu_name;
-use super::text::{Number, level, share};
+use super::text::{Number, Room, level, share};
 use crate::frame::{Device, Frame, bytes};
 use crate::graph::{Colour, Unit, spark_peak, write_spark_half};
 use crate::history::History;
@@ -105,7 +105,8 @@ fn key(colour: Colour, label: &'static str, value: Memo<Option<f64>>, unit: Unit
             span { class: "rinchmon-swatch", style: {colour.background()} }
             span { class: "rinchmon-glance-sublabel", {label} }
             span {
-                class: "rinchmon-glance-keyvalue",
+                class: "rinchmon-glance-keyvalue rinchmon-num",
+                style: {KeyValue::room(unit).to_string()},
                 {move || KeyValue(value.get(), unit)}
             }
         }
@@ -114,6 +115,16 @@ fn key(colour: Colour, label: &'static str, value: Memo<Option<f64>>, unit: Unit
 
 /// A key's value: a whole percentage, or a value in its unit.
 struct KeyValue(Option<f64>, Unit);
+
+impl KeyValue {
+    /// Room for any value in `unit` as a key writes it.
+    fn room(unit: Unit) -> Room {
+        match unit {
+            Unit::Percent => Room::of(Number(Some(100.0), 0)),
+            unit => Room::unit(unit),
+        }
+    }
+}
 
 impl fmt::Display for KeyValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
