@@ -87,12 +87,11 @@ fn what_cannot_be_read_is_a_gap() {
     unread.cpu = Frame::default().cpu;
     unread.memory = Frame::default().memory;
     store.record(&unread, SystemTime::now());
-    assert!(store.load.series()[0].latest().unwrap().is_nan());
-    assert_eq!(
-        store.load.series()[1].latest(),
-        Some(2.5),
-        "waiting does not come from the CPU times, so stays"
-    );
+    // Every load band comes from `/proc/stat`: using from its CPU times,
+    // waiting and I/O from its counts of runnable and blocked threads.
+    for band in store.load.series() {
+        assert!(band.latest().unwrap().is_nan());
+    }
     assert!(store.memory.series()[0].latest().unwrap().is_nan());
     assert_eq!(store.load.len(), 1, "a gap keeps the rings in step");
 }

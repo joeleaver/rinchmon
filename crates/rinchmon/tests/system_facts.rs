@@ -74,9 +74,10 @@ fn load_shows_using_waiting_and_io_and_whether_they_fit() {
         ["Using CPU", "Waiting for CPU", "Waiting for I/O"]
     );
     assert!(load_legend(&app).iter().all(|value| value != "–"));
-    // The fixture does not change between samples: nothing is busy, and
-    // both threads are free.
-    assert_eq!(texts(&app, "[data-area=load] .rinchmon-figure"), ["0.0"]);
+    // The fixture does not change between samples, so nothing is busy and
+    // both threads are free; its `/proc/stat` counts 3 threads runnable on
+    // its 2 CPUs, so one is waiting.
+    assert_eq!(texts(&app, "[data-area=load] .rinchmon-figure"), ["1.0"]);
     assert_eq!(
         texts(&app, "[data-area=load] .rinchmon-readout-note"),
         ["2.0 free"]
