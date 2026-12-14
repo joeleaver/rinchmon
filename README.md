@@ -70,7 +70,9 @@ Also:
 
 ## Install
 
-Each release has packages for x86_64 and aarch64, attached to its
+There is no release yet; until there is, build it from source (see
+[Building](#building)). From the first release on, each has packages for
+x86_64 and aarch64, attached to its
 [GitHub release](https://github.com/joeleaver/rinchmon/releases) with a
 `SHA256SUMS` file:
 
