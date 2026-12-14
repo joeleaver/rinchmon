@@ -235,17 +235,19 @@ impl TwoThreads {
             panic!("the child never became ready");
         }
         let pid = child.id();
-        let process = (pid, stat_of(pid).start_ticks);
-        let worker = std::fs::read_dir(format!("/proc/{pid}/task"))
+        // Owned by `Self` from here, so a failure below still ends it.
+        let mut me = Self {
+            child,
+            process: (pid, 0),
+            worker: 0,
+        };
+        me.process.1 = stat_of(pid).start_ticks;
+        me.worker = std::fs::read_dir(format!("/proc/{pid}/task"))
             .expect("its threads")
             .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
             .find(|&tid: &u32| tid != pid && nice_of(tid) == nice + WORKER_LOWER)
             .expect("its lowered worker");
-        Some(Self {
-            child,
-            process,
-            worker,
-        })
+        Some(me)
     }
 }
 
