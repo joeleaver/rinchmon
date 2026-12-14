@@ -35,7 +35,10 @@ Every format is made from this one layout, so no file is listed twice:
 - `cargo xtask package [--out <dir>] [deb] [rpm] [tar]` stages the layout
   with prefix `/usr`, validates the desktop entry
   (`desktop-file-validate`) and the metainfo (`appstreamcli validate`), then
-  builds each format from it with `dpkg-deb`, `rpmbuild` and `tar`.
+  builds each format from it with `dpkg-deb`, `rpmbuild` and `tar`. Besides
+  `cargo-about` it needs `dpkg-dev`, `rpm`, `desktop-file-utils` and
+  `appstream` (the Debian package names), as
+  `packaging/ci/install-build-deps.sh` installs them.
 - The Arch PKGBUILDs run `cargo xtask dist` (source) or unpack the release
   tarball (`-bin`) and copy the tree into `$pkgdir`.
 
