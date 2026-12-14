@@ -38,6 +38,12 @@ tempfile = "3.27.0"
 # card bound to `nvidia` is found: never a build or link dependency.
 nvml-wrapper = "0.13.0"
 thiserror = "2.0.21"
+# Renders the app icon's SVG to the window icon's PNG at build time
+# (`crates/rinchmon/build.rs`). No text or raster images in an icon, so
+# none of its font or image decoding.
+resvg = { version = "0.49.0", default-features = false }
+# Decodes the window icon in its tests.
+png = "0.18.1"
 
 [workspace.lints.rust]
 # `unsafe` needs a written safety argument (CLAUDE.md). `deny` rather than
