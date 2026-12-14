@@ -68,10 +68,12 @@ else
     sleep 1
     kill -0 "$pid" 2>/dev/null || { kill "$weston"; fail "rinchmon exited early"; }
   done
-  kill "$pid" "$weston"
-  grep -q 'xdg_toplevel#[0-9]*\.set_title("rinchmon")' "$log" ||
+  kill "$pid"
+  kill "$weston" 2>/dev/null || echo "weston had already exited" >&2
+  # libwayland writes an object as interface#id, or interface@id before 1.24.
+  grep -q 'xdg_toplevel[#@][0-9]*\.set_title("rinchmon")' "$log" ||
     fail "rinchmon made no toplevel window titled rinchmon"
-  grep -q 'wl_surface#[0-9]*\.attach(wl_buffer#' "$log" ||
+  grep -q 'wl_surface[#@][0-9]*\.attach(wl_buffer[#@]' "$log" ||
     fail "rinchmon drew no frame"
 fi
 echo "rinchmon opened its window ($display) and kept running"

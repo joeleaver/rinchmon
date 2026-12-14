@@ -6,6 +6,10 @@
 # dependencies below agree with xtask/src/package/libs.rs.
 
 pkgname=rinchmon
+# The version as tagged, and as pacman orders it: `-` is not allowed in
+# pkgver, and a pre-release must sort before its release (1.0.0rc.1 does,
+# 1.0.0_rc.1 does not). `cargo xtask check-release` checks both.
+_version=0.1.0
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='System monitor, cheap to leave open, with deep process detail'
@@ -38,8 +42,6 @@ makedepends=('cargo' 'cargo-about' 'git' 'python')
 # dependency of rinch's icon crate) GCC bitcode, which Rust's linker cannot
 # read, so the build fails to link without `!lto`.
 options=('!debug' '!lto')
-# The version as tagged: a pre-release's `-` is `_` in pkgver.
-_version=${pkgver//_/-}
 source=("$pkgname::git+$url.git#tag=v$_version")
 sha256sums=('SKIP')
 

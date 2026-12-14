@@ -234,8 +234,7 @@ jobs:
       - name: Fill in the tarballs' checksums, and give makepkg the tarballs
         if: matrix.package == 'rinchmon-bin'
         run: |
-          pkgver=$(sed -n 's/^pkgver=//p' aur/rinchmon-bin/PKGBUILD)
-          version=${pkgver//_/-}
+          version=$(sed -n 's/^_version=//p' aur/rinchmon-bin/PKGBUILD)
           for arch in x86_64 aarch64; do
             tarball="rinchmon-$version-$arch-linux.tar.gz"
             sum=$(sha256sum "dist/$tarball" | cut -d' ' -f1)

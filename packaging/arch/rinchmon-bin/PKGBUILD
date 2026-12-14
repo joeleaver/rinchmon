@@ -8,6 +8,10 @@
 # xtask/src/package/libs.rs.
 
 pkgname=rinchmon-bin
+# The version as tagged, and as pacman orders it: `-` is not allowed in
+# pkgver, and a pre-release must sort before its release (1.0.0rc.1 does,
+# 1.0.0_rc.1 does not). `cargo xtask check-release` checks both.
+_version=0.1.0
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='System monitor, cheap to leave open, with deep process detail (release build)'
@@ -38,8 +42,6 @@ provides=('rinchmon')
 conflicts=('rinchmon')
 # The binary is stripped when it is built.
 options=('!strip' '!debug')
-# The version as tagged: a pre-release's `-` is `_` in pkgver.
-_version=${pkgver//_/-}
 source_x86_64=("$url/releases/download/v$_version/rinchmon-$_version-x86_64-linux.tar.gz")
 source_aarch64=("$url/releases/download/v$_version/rinchmon-$_version-aarch64-linux.tar.gz")
 sha256sums_x86_64=('SKIP')

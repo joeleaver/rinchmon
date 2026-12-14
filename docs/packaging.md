@@ -111,7 +111,9 @@ release build locally.
 1. Set the version in the workspace's `Cargo.toml`.
 2. Add a `<release version="…" date="…">` to the top of
    `assets/metainfo/io.github.joeleaver.rinchmon.metainfo.xml`.
-3. Set `pkgver` in both PKGBUILDs (and reset `pkgrel` to 1).
+3. In both PKGBUILDs, set `_version` to the version as tagged and `pkgver`
+   to it without its `-` (`1.0.0-rc.1` is `pkgver=1.0.0rc.1`, which pacman
+   orders before `1.0.0`), and reset `pkgrel` to 1.
 4. Merge, then tag the commit `v<version>` and push the tag.
 
 The workflow first runs `cargo xtask check-release <tag>`, which fails if

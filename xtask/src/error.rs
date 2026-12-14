@@ -48,7 +48,7 @@ pub(crate) enum Error {
         "packages for {0} are not set up: add it to `Arch::named` in xtask/src/package/arch.rs"
     )]
     UnsupportedArch(&'static str),
-    /// A path that must be absolute was not.
+    /// Cargo printed JSON that is not what this task expects.
     #[error("`{command}` printed JSON this task cannot read: {detail}")]
     CargoJson {
         /// The command, as [`crate::cmd::describe`] shows it.
@@ -56,7 +56,7 @@ pub(crate) enum Error {
         /// What was wrong with it.
         detail: String,
     },
-
+    /// A path that must be absolute was not.
     #[error("{} is not an absolute path", .0.display())]
     NotAbsolute(PathBuf),
     /// `SOURCE_DATE_EPOCH` or Git's commit time was not a time.

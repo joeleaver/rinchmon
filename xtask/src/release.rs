@@ -39,13 +39,18 @@ pub(crate) fn check(root: &Path, tag: &str) -> Result<(), Error> {
     }
     for pkgbuild in PKGBUILDS {
         let text = read(&root.join(pkgbuild))?;
-        let found = pkgbuild_field(&text, "pkgver").unwrap_or_default();
-        if found != arch_pkgver(VERSION) {
-            return Err(Error::Mismatch {
-                what: format!("pkgver in {pkgbuild}"),
-                expected: arch_pkgver(VERSION),
-                found,
-            });
+        for (field, expected) in [
+            ("_version", VERSION.to_owned()),
+            ("pkgver", arch_pkgver(VERSION)),
+        ] {
+            let found = pkgbuild_field(&text, field).unwrap_or_default();
+            if found != expected {
+                return Err(Error::Mismatch {
+                    what: format!("{field} in {pkgbuild}"),
+                    expected,
+                    found,
+                });
+            }
         }
         check_pkgbuild_libraries(pkgbuild, &text)?;
     }
@@ -148,11 +153,13 @@ pub(crate) fn pkgbuild_field(text: &str, name: &str) -> Option<String> {
     })
 }
 
-/// `version` as a PKGBUILD's `pkgver`, which allows no `-`: a `SemVer`
-/// pre-release's (`1.0.0-rc.1`) becomes `_`, and the PKGBUILDs turn it back
-/// (`${pkgver//_/-}`) to name the tag and the tarball.
+/// `version` as a PKGBUILD's `pkgver`, which allows no `-`. The `-` of a
+/// `SemVer` pre-release (`1.0.0-rc.1`) is dropped (`1.0.0rc.1`): pacman
+/// orders a version whose next part starts with a letter before the one
+/// that ends there, so a pre-release comes before its release, as `_rc.1`
+/// would not. The PKGBUILDs name the tag and tarball by `_version`.
 pub(crate) fn arch_pkgver(version: &str) -> String {
-    version.replace('-', "_")
+    version.replace('-', "")
 }
 
 #[cfg(test)]
@@ -198,7 +205,7 @@ mod tests {
     #[test]
     fn a_pre_release_pkgver_has_no_hyphen() {
         assert_eq!(arch_pkgver("0.1.0"), "0.1.0");
-        assert_eq!(arch_pkgver("1.0.0-rc.1"), "1.0.0_rc.1");
+        assert_eq!(arch_pkgver("1.0.0-rc.1"), "1.0.0rc.1");
     }
 
     #[test]
@@ -207,6 +214,7 @@ mod tests {
         for pkgbuild in PKGBUILDS {
             let text = read(&root.join(pkgbuild)).unwrap();
             check_pkgbuild_libraries(pkgbuild, &text).unwrap();
+            assert_eq!(pkgbuild_field(&text, "_version").as_deref(), Some(VERSION));
             assert_eq!(pkgbuild_field(&text, "pkgver"), Some(arch_pkgver(VERSION)));
         }
         let missing = "depends=('glibc')\noptdepends=()\n";
