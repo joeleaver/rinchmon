@@ -15,7 +15,7 @@ mod support;
 use std::io;
 use std::path::Path;
 
-use claude_process::{PID, claude_opened, dialog_open, open_details, open_menu};
+use claude_process::{LOAD_LABELS, PID, claude_opened, dialog_open, open_details, open_menu, row};
 use rinch::testing::TestApp;
 use support::{QUICK, attributes, texts, wait_for};
 
@@ -204,5 +204,72 @@ fn send_signal_lists_the_standard_signals() {
     assert_eq!(
         texts(&app, ".rinchmon-act-effect"),
         ["Unless the program handles it, SIGTERM ends it."]
+    );
+}
+
+/// Opens the Claude app's row's menu, by a right-click on the row.
+fn open_app_menu(app: &mut TestApp) {
+    let Some(claude) = row(app, "Claude") else {
+        panic!("no Claude row in {:?}", texts(app, LOAD_LABELS));
+    };
+    let names = app.query_all("[data-area=load] .rinchmon-apptree-name");
+    let (x, y) = app.center(&names[claude]);
+    app.right_click(x, y);
+    wait_for(app, "its menu", |app| {
+        !app.query_all(".rinchmon-row-menu").is_empty()
+    });
+}
+
+#[test]
+fn an_apps_tree_is_confirmed_with_its_count_and_the_outcome_is_told() {
+    let (_machine, mut app) =
+        claude_opened(QUICK, |machine| as_user(machine, 1000)).expect("the desktop copied");
+    open_app_menu(&mut app);
+    assert_eq!(
+        items(&app),
+        [
+            ("end-tree".to_owned(), false),
+            ("kill-tree".to_owned(), false)
+        ]
+    );
+    app.click_on(item("end-tree").as_str());
+    wait_for(&mut app, "the confirmation", |app| {
+        !app.query_all(".rinchmon-act[data-ask=end-tree]").is_empty()
+    });
+    assert_eq!(
+        texts(&app, ".rinchmon-act .rinchmon-dialog-title"),
+        ["End every process of Claude?"]
+    );
+    let text = texts(&app, ".rinchmon-act .rinchmon-act-text");
+    // Its other process has no `limits` in the copy, so it reads as gone.
+    assert!(
+        text[0].starts_with("It will ask 1 process to end (SIGTERM)"),
+        "{text:?}"
+    );
+    app.click_on(".rinchmon-act [data-confirm=true]");
+    wait_for(&mut app, "the outcome", |app| {
+        !app.query_all(".rinchmon-notice").is_empty()
+    });
+    assert_eq!(
+        texts(&app, ".rinchmon-notice-text"),
+        ["SIGTERM was not sent to Claude: it is not a process of this system."]
+    );
+}
+
+#[test]
+fn another_users_app_says_why_its_tree_cannot_be_ended() {
+    let (_machine, mut app) =
+        claude_opened(QUICK, |machine| as_user(machine, 1001)).expect("the desktop copied");
+    open_app_menu(&mut app);
+    assert_eq!(
+        items(&app),
+        [
+            ("end-tree".to_owned(), true),
+            ("kill-tree".to_owned(), true)
+        ]
+    );
+    assert_eq!(
+        texts(&app, ".rinchmon-row-menu-note"),
+        ["Nothing in its tree can be ended: another user's processes (uid 1000)."]
     );
 }

@@ -1,19 +1,20 @@
 //! The dialog that confirms an action: End and Kill, a signal chosen from
-//! those the process may be sent, or a nice value chosen from those it may
-//! be given. It names the process and its pid, and closes by Cancel, a
-//! click outside it, or Esc.
+//! those the process may be sent, a nice value chosen from those it may
+//! be given, or ending a process tree. It names the process and its pid
+//! (or the app), and closes by Cancel, a click outside it, or Esc.
 
 use rinch::prelude::*;
-use rinchmon_probe::act::{Effect, NICE_MAX, NICE_MIN, Priority, Sig};
+use rinchmon_probe::act::{Effect, Ending, NICE_MAX, NICE_MIN, Priority, Sig};
 use rinchmon_probe::detail::Bound;
 
+use super::tree::TreeAsk;
 use super::{Acting, Ask, Named, Request};
 
 /// The dialog over the window while `acting` has a request.
 #[component]
 pub(in crate::ui) fn dialog(acting: Acting) -> NodeHandle {
     let request = acting.request;
-    let Some(Request { named, ask }) = untracked(|| request.get()) else {
+    let Some(asked) = untracked(|| request.get()) else {
         return rsx! { div {} };
     };
     let close = move || request.set(None);
@@ -24,17 +25,29 @@ pub(in crate::ui) fn dialog(acting: Acting) -> NodeHandle {
         request.set(None);
         true
     });
-    let (title, key) = match &ask {
-        Ask::End => (format!("End {}?", named.title()), "end"),
-        Ask::Kill => (format!("Kill {}?", named.title()), "kill"),
-        Ask::Stop => (format!("Stop {}?", named.title()), "stop"),
-        Ask::Signal { .. } => (format!("Send a signal to {}", named.title()), "signal"),
-        Ask::Priority { .. } => (format!("Priority of {}", named.title()), "priority"),
-    };
-    let body = match ask {
-        Ask::End | Ask::Kill | Ask::Stop => confirm(__scope, acting, &named, &ask),
-        Ask::Signal { allowed } => signal(__scope, acting, &named, &allowed),
-        Ask::Priority { priority, limit } => nice(__scope, acting, &named, priority, limit),
+    let (title, key, body) = match asked {
+        Request::Process { named, ask } => {
+            let (title, key) = match &ask {
+                Ask::End => (format!("End {}?", named.title()), "end"),
+                Ask::Kill => (format!("Kill {}?", named.title()), "kill"),
+                Ask::Stop => (format!("Stop {}?", named.title()), "stop"),
+                Ask::Signal { .. } => (format!("Send a signal to {}", named.title()), "signal"),
+                Ask::Priority { .. } => (format!("Priority of {}", named.title()), "priority"),
+            };
+            let body = match ask {
+                Ask::End | Ask::Kill | Ask::Stop => confirm(__scope, acting, &named, &ask),
+                Ask::Signal { allowed } => signal(__scope, acting, &named, &allowed),
+                Ask::Priority { priority, limit } => nice(__scope, acting, &named, priority, limit),
+            };
+            (title, key, body)
+        }
+        Request::Tree(ask) => {
+            let key = match ask.ending {
+                Ending::End => "end-tree",
+                Ending::Kill => "kill-tree",
+            };
+            (ask.title(), key, tree(__scope, acting, ask))
+        }
     };
     rsx! {
         div {
@@ -86,6 +99,38 @@ fn confirm(scope: &mut RenderScope, acting: Acting, named: &Named, ask: &Ask) ->
                     onclick: move || {
                         request.set(None);
                         acting.send(&named, sig);
+                    },
+                    {verb}
+                }
+            }
+        }
+    }
+}
+
+/// End tree or Kill tree: how many it will signal and leave alone, and
+/// the button that does it.
+fn tree(scope: &mut RenderScope, acting: Acting, ask: TreeAsk) -> NodeHandle {
+    let __scope = scope;
+    let verb = match ask.ending {
+        Ending::End => "End",
+        Ending::Kill => "Kill",
+    };
+    let text = ask.text();
+    let request = acting.request;
+    rsx! {
+        div {
+            div { class: "rinchmon-dialog-body",
+                for line in text.clone() {
+                    p { key: line.clone(), class: "rinchmon-act-text", {line.clone()} }
+                }
+            }
+            footer { class: "rinchmon-dialog-foot",
+                button { class: "rinchmon-button", onclick: move || request.set(None), "Cancel" }
+                button {
+                    class: "rinchmon-button rinchmon-button-danger", "data-confirm": "true",
+                    onclick: move || {
+                        request.set(None);
+                        acting.end_tree(&ask);
                     },
                     {verb}
                 }
