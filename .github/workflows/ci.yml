@@ -100,12 +100,29 @@ jobs:
       - uses: ./.github/actions/build-cache
       - run: cargo doc --workspace --no-deps --locked
 
+  # The desktop entry and the metainfo, by their specifications' own
+  # validators (the release workflow checks the packages themselves).
+  packaging:
+    name: Packaging metadata
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the validators
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends appstream desktop-file-utils
+      - run: desktop-file-validate assets/applications/*.desktop
+      - run: appstreamcli validate --no-net --explain assets/metainfo/*.metainfo.xml
+
   # The one check branch protection requires. GitHub counts a skipped job as
   # passing, so this fails unless every job above succeeded.
   ci-passed:
     name: CI passed
     if: always()
-    needs: [fmt, file-sizes, clippy, test, soak, docs]
+    needs: [fmt, file-sizes, clippy, test, soak, docs, packaging]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:

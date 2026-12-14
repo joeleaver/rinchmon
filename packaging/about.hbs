@@ -1,0 +1,19 @@
+rinchmon is built from the Rust crates below. Each is listed under the
+licence it is used under here, followed by that licence's text as the crate
+carries it.
+
+Each licence, and how many crates use it
+=======================================
+{{#each overview}}
+{{{name}}}: {{count}}
+{{/each}}
+
+{{#each licenses}}
+--------------------------------------------------------------------------------
+{{{name}}}
+Used by: {{#each used_by}}{{{crate.name}}} {{crate.version}}{{#unless @last}}, {{/unless}}{{/each}}
+--------------------------------------------------------------------------------
+
+{{{text}}}
+
+{{/each}}

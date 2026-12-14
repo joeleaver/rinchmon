@@ -1,0 +1,3 @@
+# rpmlint's dictionary lacks two words of the description, both spelled
+# right: "subprocesses", and systemd, a name.
+addFilter(r"spelling-error \('(subprocesses|systemd)'")
