@@ -39,20 +39,38 @@ pub(crate) fn check(root: &Path, tag: &str) -> Result<(), Error> {
     }
     for pkgbuild in PKGBUILDS {
         let text = read(&root.join(pkgbuild))?;
-        for (field, expected) in [
-            ("_version", VERSION.to_owned()),
-            ("pkgver", arch_pkgver(VERSION)),
-        ] {
-            let found = pkgbuild_field(&text, field).unwrap_or_default();
-            if found != expected {
-                return Err(Error::Mismatch {
-                    what: format!("{field} in {pkgbuild}"),
-                    expected,
-                    found,
-                });
-            }
-        }
+        check_pkgbuild_version(pkgbuild, &text, VERSION)?;
         check_pkgbuild_libraries(pkgbuild, &text)?;
+    }
+    Ok(())
+}
+
+/// Fails unless the PKGBUILD's `_version` is `version` and its `pkgver` is
+/// [`arch_pkgver`] of it, or if pacman would order `version` wrongly.
+fn check_pkgbuild_version(pkgbuild: &str, text: &str, version: &str) -> Result<(), Error> {
+    // Dropping the `-` orders a pre-release before its release only when
+    // what follows starts with a letter: `1.0.0-1` would be `1.0.01`.
+    if let Some((_, pre)) = version.split_once('-')
+        && !pre.starts_with(|c: char| c.is_ascii_alphabetic())
+    {
+        return Err(Error::Mismatch {
+            what: "a pre-release, which pacman orders by its first letter".to_owned(),
+            expected: "one that starts with a letter (rc.1, beta.2)".to_owned(),
+            found: pre.to_owned(),
+        });
+    }
+    for (field, expected) in [
+        ("_version", version.to_owned()),
+        ("pkgver", arch_pkgver(version)),
+    ] {
+        let found = pkgbuild_field(text, field).unwrap_or_default();
+        if found != expected {
+            return Err(Error::Mismatch {
+                what: format!("{field} in {pkgbuild}"),
+                expected,
+                found,
+            });
+        }
     }
     Ok(())
 }
@@ -200,6 +218,24 @@ mod tests {
             ["libx11: open (on X11) the window", "libxi"]
         );
         assert_eq!(pkgbuild_array(text, "makedepends"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn both_version_fields_are_checked() {
+        let good = "_version=1.0.0-rc.1\npkgver=1.0.0rc.1\n";
+        check_pkgbuild_version("p", good, "1.0.0-rc.1").unwrap();
+        for drifted in [
+            "_version=1.0.0-rc.2\npkgver=1.0.0rc.1\n",
+            "_version=1.0.0-rc.1\npkgver=1.0.0_rc.1\n",
+            "pkgver=1.0.0rc.1\n",
+        ] {
+            assert!(
+                check_pkgbuild_version("p", drifted, "1.0.0-rc.1").is_err(),
+                "{drifted}"
+            );
+        }
+        let numeric = "_version=1.0.0-1\npkgver=1.0.01\n";
+        assert!(check_pkgbuild_version("p", numeric, "1.0.0-1").is_err());
     }
 
     #[test]
