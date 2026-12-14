@@ -11,8 +11,8 @@
 pub(crate) const WINDOW: usize = 80;
 
 /// The most the heap may grow, in bytes a round, as the floors' slope: the
-/// tree soak's limit. The memory soak has its own, set from its runs since
-/// (`soak.rs`).
+/// tree soak's limit. The memory soak has a higher one until rinch stops
+/// keeping its test harness's frame requests (`soak.rs`, joeleaver/rinch#3375).
 ///
 /// Set between no leak and a leak of 200 bytes a round, the smallest the
 /// soak must catch: over the memory soak's 20 windows the recorded runs give −40 to +72 bytes
