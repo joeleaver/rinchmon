@@ -187,7 +187,7 @@ jobs:
         if: startsWith(matrix.image, 'fedora')
         run: |
           dnf install --assumeyes rpmlint
-          rpmlint dist/*.rpm
+          rpmlint --rpmlintrc packaging/ci/rpmlintrc dist/*.rpm
       - name: Remove it, leaving nothing behind
         run: |
           rpm --erase rinchmon
@@ -266,11 +266,20 @@ jobs:
           PACKAGE: ${{ matrix.package }}
         run: |
           namcap -i "aur/$PACKAGE"/*.pkg.tar.zst | tee namcap.txt
-          if grep -q ' E: \| W: ' namcap.txt; then exit 1; fi
-      - name: Install it
+          # namcap sees only linked libraries: libxkbcommon is opened at run
+          # time (docs/packaging.md), and ld-linux is the binary's loader.
+          grep -v -e "Dependency included, but may not be needed ('libxkbcommon')" \
+            -e "Unused shared library '/usr/lib64/ld-linux" namcap.txt > namcap-left.txt || true
+          if grep -q ' E: \| W: ' namcap-left.txt; then exit 1; fi
+      # With what it recommends, as a desktop on X11 has: pacman installs no
+      # optdepends itself, and the window opens here on X11.
+      - name: Install it, with its optional dependencies
         env:
           PACKAGE: ${{ matrix.package }}
-        run: pacman -U --noconfirm "aur/$PACKAGE"/*.pkg.tar.zst
+        run: |
+          pacman -U --noconfirm "aur/$PACKAGE"/*.pkg.tar.zst
+          mapfile -t optional < <(sed -n 's/^\toptdepends = \([^:]*\):.*/\1/p' "aur/$PACKAGE/.SRCINFO")
+          pacman -S --noconfirm --needed --asdeps "${optional[@]}"
       - run: packaging/ci/smoke-test.sh
       - name: Keep the PKGBUILD and .SRCINFO for the release and the AUR
         env:

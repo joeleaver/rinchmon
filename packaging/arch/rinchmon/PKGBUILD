@@ -16,13 +16,13 @@ pkgdesc='System monitor, cheap to leave open, with deep process detail'
 arch=('x86_64' 'aarch64')
 url='https://github.com/joeleaver/rinchmon'
 license=('MIT OR Apache-2.0')
-# Linked: fontconfig, gcc-libs, glibc. Opened at run time by winit, whatever
+# Linked: fontconfig, libgcc, glibc. Opened at run time by winit, whatever
 # the session: libxkbcommon. The icons need hicolor's index.
 depends=(
   'fontconfig'
-  'gcc-libs'
   'glibc'
   'hicolor-icon-theme'
+  'libgcc'
   'libxkbcommon'
 )
 # Opened at run time when present.
