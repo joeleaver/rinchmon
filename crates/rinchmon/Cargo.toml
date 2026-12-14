@@ -14,7 +14,11 @@ jiff.workspace = true
 rinchmon-probe.workspace = true
 thiserror.workspace = true
 
+[build-dependencies]
+resvg.workspace = true
+
 [dev-dependencies]
+png.workspace = true
 rinch = { workspace = true, features = ["theme", "testing"] }
 rustix = { workspace = true, features = ["time"] }
 tempfile.workspace = true
