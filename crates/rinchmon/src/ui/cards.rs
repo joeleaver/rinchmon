@@ -25,6 +25,9 @@ pub(super) struct Legend {
     unit: Unit,
     /// Whether it is listed; `None` for always.
     shown: Option<Memo<bool>>,
+    /// What it counts, as its name's tooltip, when the name alone does not
+    /// say.
+    note: Option<&'static str>,
 }
 
 impl Legend {
@@ -46,6 +49,7 @@ impl Legend {
             value,
             unit,
             shown: None,
+            note: None,
         }
     }
 
@@ -54,6 +58,14 @@ impl Legend {
     pub(super) fn shown_while(self, shown: Memo<bool>) -> Self {
         Self {
             shown: Some(shown),
+            ..self
+        }
+    }
+
+    /// The entry, its name explained by `note` as a tooltip.
+    pub(super) fn noted(self, note: &'static str) -> Self {
+        Self {
+            note: Some(note),
             ..self
         }
     }
@@ -84,7 +96,7 @@ pub(super) fn legend(rows: Vec<Legend>) -> NodeHandle {
                     class: "rinchmon-legend-item",
                     style: {move || if shown.is_none_or(|shown| shown.get()) { "" } else { "display: none" }},
                     span { class: "rinchmon-swatch", style: {row.colour.background()} }
-                    span { class: "rinchmon-legend-label", {row.label} }
+                    span { class: "rinchmon-legend-label", title: {row.note.unwrap_or("")}, {row.label} }
                     span {
                         class: "rinchmon-legend-value",
                         title: {move || Why(row.value.get().err().flatten())},

@@ -20,25 +20,12 @@ use crate::graph::{BiggestBy, Colour, Graphed, PlotKind, PlotSeries, PlotSpec, U
 const HEADROOM: f64 = 1.25;
 
 /// The verdict as the panel writes it: `3.3 over capacity`, `13.5 free`;
-/// nothing when it is not known. The second field is whether it counts the
-/// threads waiting for a CPU: where the kernel does not count them, it
-/// weighs using alone, and says so.
+/// nothing when it is not known.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Says(Option<Verdict>, bool);
+struct Says(Option<Verdict>);
 
 impl fmt::Display for Says {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.verdict(f)?;
-        if self.0.is_some() && !self.1 {
-            f.write_str(", waiting not counted")?;
-        }
-        Ok(())
-    }
-}
-
-impl Says {
-    /// The verdict alone.
-    fn verdict(self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0 {
             // To the nearest tenth, but never 0.0: being over at all shows
             // as at least 0.1.
@@ -50,6 +37,11 @@ impl Says {
         }
     }
 }
+
+/// What the Waiting for CPU figure counts, as its legend entry's tooltip:
+/// a snapshot, unlike Using CPU's average.
+const WAITING_NOTE: &str = "Threads ready to run beyond the CPUs available, \
+    at the moment of the sample";
 
 /// The least overage the verdict writes, which `{:.1}` shows as 0.1.
 const SMALLEST_SHOWN: f32 = 0.05;
@@ -80,11 +72,6 @@ pub(super) fn panel(data: Data) -> NodeHandle {
     });
     let why = Memo::new(move || now.get().figures.err().flatten());
     let verdict = Memo::new(move || now.get().figures.ok().map(|figures| figures.verdict()));
-    let counts_waiting = Memo::new(move || {
-        now.get()
-            .figures
-            .is_ok_and(|figures| figures.waiting.is_some())
-    });
     let scale = Memo::new(move || cores.get().map(|cores| cores * HEADROOM));
     let share = move |part: Reading| match (part, scale.get()) {
         (Ok(part), Some(scale)) if scale > 0.0 => Some(part / scale),
@@ -113,7 +100,7 @@ pub(super) fn panel(data: Data) -> NodeHandle {
     };
     let rows = vec![
         Legend::new("Using CPU", Colour::LoadUsing, using),
-        Legend::new("Waiting for CPU", Colour::LoadWaiting, waiting),
+        Legend::new("Waiting for CPU", Colour::LoadWaiting, waiting).noted(WAITING_NOTE),
         Legend::new("Waiting for I/O", Colour::LoadIo, io),
     ];
 
@@ -139,7 +126,7 @@ pub(super) fn panel(data: Data) -> NodeHandle {
                             span { class: "rinchmon-unit", "of " {move || Number(cores.get(), 0)} " threads" }
                             span {
                                 class: {move || verdict_class(verdict.get())},
-                                {move || Says(verdict.get(), counts_waiting.get())}
+                                {move || Says(verdict.get())}
                             }
                         }
                         div { class: "rinchmon-capbar",
@@ -167,27 +154,19 @@ mod tests {
     #[test]
     fn the_verdict_says_over_or_free() {
         assert_eq!(
-            Says(Some(Verdict::OverCapacity(3.26)), true).to_string(),
+            Says(Some(Verdict::OverCapacity(3.26))).to_string(),
             "3.3 over capacity"
         );
-        // An overage computed in f32 lands just off its tenth: 4 CPUs all
-        // busy and 0.3 waiting is 0.3000002 over, and reads 0.3.
-        let computed = LoadFigures::new(1.0, 4, Some(0.3), 0).verdict();
-        assert_eq!(Says(Some(computed), true).to_string(), "0.3 over capacity");
+        // An overage computed in f32 lands just off its tenth: 3.3 threads
+        // using 4 CPUs and one more ready is about 0.3 over, and reads 0.3.
+        let computed = LoadFigures::new(0.825, 4, 5, 0).verdict();
+        assert_eq!(Says(Some(computed)).to_string(), "0.3 over capacity");
         assert_eq!(
-            Says(Some(Verdict::OverCapacity(0.01)), true).to_string(),
+            Says(Some(Verdict::OverCapacity(0.01))).to_string(),
             "0.1 over capacity"
         );
-        assert_eq!(
-            Says(Some(Verdict::Free(13.46)), true).to_string(),
-            "13.5 free"
-        );
-        assert_eq!(
-            Says(Some(Verdict::Free(1.0)), false).to_string(),
-            "1.0 free, waiting not counted"
-        );
-        assert_eq!(Says(None, true).to_string(), "");
-        assert_eq!(Says(None, false).to_string(), "");
+        assert_eq!(Says(Some(Verdict::Free(13.46))).to_string(), "13.5 free");
+        assert_eq!(Says(None).to_string(), "");
         assert!(verdict_class(Some(Verdict::OverCapacity(1.0))).contains("rinchmon-verdict"));
         assert!(!verdict_class(Some(Verdict::Free(1.0))).contains("rinchmon-verdict"));
     }

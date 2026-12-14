@@ -10,12 +10,12 @@ use std::time::Instant;
 use super::io::parse_io;
 use super::kept::KeptFiles;
 use super::listing::Lister;
-use super::load::Waits;
 use super::parse::{
     Status, parse_cgroup, parse_schedstat, parse_smaps_rollup, parse_stat, parse_status,
 };
 use super::project::{RepoRoot, find_repo, project_of};
 use super::reader::{Ended, Reads};
+use super::run_delay::RunDelays;
 use super::{CMDLINE_KEPT, Cut, Process};
 use crate::error::Unavailable;
 use crate::source::Source;
@@ -34,6 +34,8 @@ pub(super) struct Files {
     pub(super) bytes: Vec<u8>,
     pub(super) lister: Lister,
     pub(super) tids: Vec<u32>,
+    /// The threads' run delays being read, kept between reads.
+    pub(super) run_delays: RunDelays,
     pub(super) ticks_per_second: u64,
     /// The size of a memory page, in bytes, which `stat` counts in.
     pub(super) page_size: u64,
@@ -169,9 +171,10 @@ impl Files {
         if reads.waiting_of.binary_search(&pid).is_ok() {
             if reads.waiting.holds(pid) || process.load.waiting.is_none() {
                 match self.read_waits(process) {
-                    Ok(waits) => process.load.advance_waits(
+                    Ok(io_ticks) => process.load.advance_waits(
                         &mut process.counters,
-                        waits,
+                        &self.run_delays,
+                        io_ticks,
                         at,
                         self.ticks_per_second,
                     ),
@@ -331,48 +334,47 @@ impl Files {
         process.resident_when_read = process.resident;
     }
 
-    /// Sums the waits of every thread of `process`. A process with one
-    /// thread has it read from its own files, which count its main thread
-    /// alone; one with more has each thread read.
-    fn read_waits(&mut self, process: &Process) -> Result<Waits, Unavailable> {
+    /// Reads the run delay of every thread of `process` into
+    /// [`run_delays`](Self::run_delays), and gives their I/O ticks, summed,
+    /// when delay accounting is on. A process with one thread has it read
+    /// from its own files, which count its main thread alone, under its
+    /// pid, which is its main thread's id; one with more has each thread
+    /// read.
+    fn read_waits(&mut self, process: &Process) -> Result<Option<u64>, Unavailable> {
         let pid = process.pid;
+        self.run_delays.clear();
         if process.stat.threads <= 1 {
             self.set_path(pid, "schedstat");
             self.read_text()?;
             let sched = parse_schedstat(&self.buf).map_err(|e| Unavailable::from(&e))?;
-            return Ok(Waits {
-                cpu_ns: sched.wait_ns,
-                io_ticks: self.delay_accounting.then_some(process.stat.blkio_ticks),
-            });
+            self.run_delays.push(pid, sched.wait_ns);
+            return Ok(self.delay_accounting.then_some(process.stat.blkio_ticks));
         }
         self.set_path(pid, "task");
         let mut tids = std::mem::take(&mut self.tids);
         let listed = self.lister.numbers(Path::new(&self.path), &mut tids);
-        let waits = listed
+        let io_ticks = listed
             .map_err(|error| Unavailable::from(&error))
-            .and_then(|()| self.sum_threads(pid, &tids));
+            .and_then(|()| self.read_threads(pid, &tids));
         self.tids = tids;
-        waits
+        self.run_delays.sort();
+        io_ticks
     }
 
-    /// Sums the waits of the threads `tids` of process `pid`. A thread that
-    /// has ended since the listing, or cannot be read, counts nothing;
+    /// Reads the run delays of the threads `tids` of process `pid`, and
+    /// gives their I/O ticks, summed, when delay accounting is on. A thread
+    /// that has ended since the listing, or cannot be read, is left out;
     /// when no thread's can be read, the waits are unavailable.
-    fn sum_threads(&mut self, pid: u32, tids: &[u32]) -> Result<Waits, Unavailable> {
-        let mut waits = Waits {
-            cpu_ns: 0,
-            io_ticks: self.delay_accounting.then_some(0),
-        };
-        let mut read_any = false;
+    fn read_threads(&mut self, pid: u32, tids: &[u32]) -> Result<Option<u64>, Unavailable> {
+        let mut io_ticks = self.delay_accounting.then_some(0);
         for &tid in tids {
             self.set_thread_path(pid, tid, "schedstat");
             if self.read_text().is_ok()
                 && let Ok(sched) = parse_schedstat(&self.buf)
             {
-                waits.cpu_ns += sched.wait_ns;
-                read_any = true;
+                self.run_delays.push(tid, sched.wait_ns);
             }
-            if let Some(io_ticks) = &mut waits.io_ticks {
+            if let Some(io_ticks) = &mut io_ticks {
                 self.set_thread_path(pid, tid, "stat");
                 if self.read_text().is_ok()
                     && let Ok((stat, _)) = parse_stat(&self.buf)
@@ -384,10 +386,10 @@ impl Files {
         // A kernel built without scheduler statistics has no `schedstat`:
         // the waits are unknown, not zero. Delay accounting needs those
         // statistics too, so no I/O figure is lost.
-        if read_any {
-            Ok(waits)
-        } else {
+        if self.run_delays.threads().is_empty() {
             Err(Unavailable::Unreadable(ErrorKind::NotFound))
+        } else {
+            Ok(io_ticks)
         }
     }
 }

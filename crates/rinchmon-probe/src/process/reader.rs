@@ -9,6 +9,7 @@ use super::Process;
 use super::files::{Files, Gone};
 use super::kept::{KeptFiles, live_budget};
 use super::listing::Lister;
+use super::run_delay::RunDelays;
 use crate::error::ProbeError;
 use crate::source::Source;
 
@@ -157,6 +158,7 @@ impl ProcessReader {
                 bytes: Vec::new(),
                 lister: Lister::new(),
                 tids: Vec::new(),
+                run_delays: RunDelays::default(),
                 ticks_per_second: rustix::param::clock_ticks_per_second(),
                 page_size: rustix::param::page_size() as u64,
                 delay_accounting: false,

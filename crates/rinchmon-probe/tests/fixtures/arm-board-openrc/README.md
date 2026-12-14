@@ -1,8 +1,8 @@
 A four-core ARM single-board computer running OpenRC, built by hand in the
 kernel's documented formats. Its host name is `board`; it has no GPU, no
-swap, no `/proc/schedstat` (a kernel built without `CONFIG_SCHEDSTATS`) and
-no `/proc/pressure` (built without `CONFIG_PSI`), and no `DirectMap` lines
-in `proc/meminfo`, which only x86 kernels print.
+swap, no scheduler statistics (a kernel built without `CONFIG_SCHEDSTATS`)
+and no `/proc/pressure` (built without `CONFIG_PSI`), and no `DirectMap`
+lines in `proc/meminfo`, which only x86 kernels print.
 
 - **Storage:** one SD card, `mmcblk0`, with a vfat `/boot` on `mmcblk0p1`
   and an ext4 root on `mmcblk0p2` (block major 179, the MMC driver's, per

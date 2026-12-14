@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use rinchmon_probe::Unavailable;
-use rinchmon_probe::load_figures::LoadFigures;
+use rinchmon_probe::load_figures::{LoadFigures, ready_beyond};
 use rinchmon_probe::mounts::{Mount, MountUsage};
 use rinchmon_probe::sampler::Sample;
 
@@ -94,7 +94,8 @@ pub(super) fn mounts(into: &mut Items<MountValues>, sample: &Sample<'_>) {
 pub struct LoadNow {
     /// Threads using a CPU: the busy share times the CPUs online.
     pub using: Reading,
-    /// Threads waiting for a CPU, on average since the sample before.
+    /// Threads ready to run beyond the CPUs available, at this sample
+    /// ([`ready_beyond`]): a snapshot, not an average.
     pub waiting: Reading,
     /// Threads blocked on I/O at this sample: a snapshot, not an average.
     pub io: Reading,
@@ -106,44 +107,32 @@ pub struct LoadNow {
 }
 
 impl Frame {
-    /// Whether this kernel counts threads waiting for a CPU: `false` only
-    /// when the probe says it never will, not when one reading failed.
-    #[must_use]
-    pub fn has_waiting(&self) -> bool {
-        !matches!(self.waiting, Err(Some(why)) if why.is_permanent())
-    }
-
-    /// Load's figures at this sample. Where the kernel does not count
-    /// threads waiting, the figures leave waiting out.
+    /// Load's figures at this sample.
     #[must_use]
     pub fn load(&self) -> LoadNow {
         let cpu = self.cpu.as_ref().map_err(|why| Some(*why));
         let busy = cpu.and_then(|cpu| cpu.busy.ok_or(None));
         let blocked = cpu.map(|cpu| cpu.blocked);
+        let runnable = cpu.map(|cpu| cpu.runnable);
         let capacity = self.online;
         let using = busy.and_then(|busy| capacity.map(|cpus| busy / 100.0 * f64::from(cpus)));
+        let waiting =
+            runnable.and_then(|runnable| capacity.map(|cpus| count(ready_beyond(runnable, cpus))));
         let figures = busy.and_then(|busy| {
-            let capacity = capacity?;
-            let waiting = match self.waiting {
-                Ok(waiting) => Some(waiting),
-                Err(Some(why)) if why.is_permanent() => None,
-                Err(why) => return Err(why),
-            };
-            let blocked = blocked?;
             #[expect(
                 clippy::cast_possible_truncation,
-                reason = "a share and a thread count; f32 holds them to well past the digit shown"
+                reason = "a share; f32 holds it to well past the digit shown"
             )]
             Ok(LoadFigures::new(
                 (busy / 100.0) as f32,
-                capacity,
-                waiting.map(|waiting| waiting as f32),
-                blocked,
+                capacity?,
+                runnable?,
+                blocked?,
             ))
         });
         LoadNow {
             using,
-            waiting: self.waiting,
+            waiting,
             io: blocked.map(count),
             capacity,
             figures,
@@ -163,16 +152,6 @@ fn count(threads: u64) -> f64 {
 /// The online CPUs.
 pub(super) fn online(sample: &Sample<'_>) -> Result<u32, Option<Unavailable>> {
     sample.online_cpus.map_err(Some)
-}
-
-/// Threads waiting for a CPU; `Err(None)` on the first sample, which has
-/// no rate yet.
-pub(super) fn waiting(sample: &Sample<'_>) -> Reading {
-    match sample.waiting {
-        Ok(Some(waiting)) => Ok(f64::from(waiting)),
-        Ok(None) => Err(None),
-        Err(why) => Err(Some(why)),
-    }
 }
 
 #[cfg(test)]

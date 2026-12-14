@@ -11,9 +11,10 @@ capability. Any architecture works: nothing assumes x86.
 Each source below is optional. A system without it shows that value as
 unavailable, with the reason, or leaves the card or row out.
 
-- **Threads waiting for a CPU** (Load card): `/proc/schedstat`, format
-  version 15, 16 or 17 (`Documentation/scheduler/sched-stats.rst`), which
-  kernels built with `CONFIG_SCHEDSTATS` write (distribution kernels are).
+- **A process's time waiting for a CPU** (the Load tree's Waiting column):
+  each thread's `/proc/<pid>/task/<tid>/schedstat`, which kernels built
+  with `CONFIG_SCHEDSTATS` write (distribution kernels are). The Load
+  card's own Waiting for CPU needs nothing beyond `/proc/stat`.
 - **Pressure** card: pressure stall information in `/proc/pressure`,
   Linux 4.20 or later built with `CONFIG_PSI` (some distributions also need
   `psi=1` on the kernel command line).

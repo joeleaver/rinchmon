@@ -1,16 +1,16 @@
 //! The system's own facts in the window: the host's name and uptime in the
 //! bar, a meter per mounted filesystem on the Disks card, and Load's
-//! figures with their verdict, on machines that have them and one that
-//! lacks the scheduler's statistics.
+//! figures with their verdict.
 
+#[expect(
+    dead_code,
+    reason = "the window tests' shared fixtures; these tests change no machine, so never copy one"
+)]
 mod fixture;
 mod support;
 
-use std::path::Path;
-
-use fixture::{DESKTOP, copy_tree};
+use fixture::DESKTOP;
 use rinch::testing::TestApp;
-use rinchmon_probe::Unavailable;
 use support::{attributes, has_rates, mount, texts, wait_for};
 
 /// The hand-built 2-thread virtual machine.
@@ -74,90 +74,20 @@ fn load_shows_using_waiting_and_io_and_whether_they_fit() {
         ["Using CPU", "Waiting for CPU", "Waiting for I/O"]
     );
     assert!(load_legend(&app).iter().all(|value| value != "–"));
-    // The fixture does not change between samples: nothing is busy, and
-    // both threads are free.
-    assert_eq!(texts(&app, "[data-area=load] .rinchmon-figure"), ["0.0"]);
+    // The fixture does not change between samples, so nothing is busy and
+    // both threads are free; its `/proc/stat` counts 3 threads runnable on
+    // its 2 CPUs, so one is waiting.
+    assert_eq!(texts(&app, "[data-area=load] .rinchmon-figure"), ["1.0"]);
     assert_eq!(
         texts(&app, "[data-area=load] .rinchmon-readout-note"),
         ["2.0 free"]
     );
     assert_eq!(app.query_all("[data-area=load] .rinchmon-seg").len(), 3);
-}
-
-/// The `d` of each of the Load graph's paths: a band per series, then a
-/// top edge per series, in series order (using, waiting, I/O).
-fn load_paths(app: &TestApp) -> Vec<String> {
-    attributes(app, "[data-area=load] .rinchmon-graph path", "d")
-        .into_iter()
-        .map(Option::unwrap_or_default)
-        .collect()
-}
-
-/// The small VM with its `/proc/schedstat` replaced by `schedstat`, or
-/// removed when it is `None`.
-fn without_waiting(schedstat: Option<&str>) -> std::io::Result<tempfile::TempDir> {
-    let machine = tempfile::tempdir()?;
-    copy_tree(Path::new(SMALL_VM), machine.path())?;
-    let file = machine.path().join("proc/schedstat");
-    match schedstat {
-        Some(text) => std::fs::write(&file, text)?,
-        None => std::fs::remove_file(&file)?,
-    }
-    Ok(machine)
-}
-
-/// The window on `machine`, once the CPU's use and the I/O band show.
-fn mount_once_drawn(machine: &Path) -> TestApp {
-    let mut app = mount(&machine.to_string_lossy());
-    wait_for(&mut app, "the CPU's use", |app| {
-        load_legend(app).first().is_some_and(|using| using != "–")
-    });
-    wait_for(&mut app, "the I/O band", |app| {
-        load_paths(app).get(2).is_some_and(|d| d.contains('L'))
-    });
-    app
-}
-
-/// What a kernel without waiting shows: waiting unavailable, as not
-/// provided, and left out of the graph, the total and the verdict, which
-/// says so; using and I/O as ever.
-fn shows_load_without_waiting(app: &TestApp) {
-    let legend = load_legend(app);
-    assert_eq!(legend[1], "–", "{legend:?}");
-    assert_ne!(legend[2], "–", "I/O does not need schedstat: {legend:?}");
-    let why = attributes(app, "[data-area=load] .rinchmon-legend-value", "title");
+    // Waiting for CPU is a count at the sample, unlike using's average,
+    // and says so.
+    let notes = attributes(&app, "[data-area=load] .rinchmon-legend-label", "title");
     assert_eq!(
-        why[1].as_deref(),
-        Some(format!("Not available: {}", Unavailable::NotProvided).as_str())
+        notes[1].as_deref(),
+        Some("Threads ready to run beyond the CPUs available, at the moment of the sample")
     );
-    // The fixture's CPUs are idle and none blocked: a total of using and
-    // I/O, and using alone against the two CPUs.
-    assert_eq!(texts(app, "[data-area=load] .rinchmon-figure"), ["0.0"]);
-    assert_eq!(
-        texts(app, "[data-area=load] .rinchmon-readout-note"),
-        ["2.0 free, waiting not counted"]
-    );
-    // No waiting band; I/O's band and edge are drawn, sitting on using.
-    let paths = load_paths(app);
-    assert_eq!(paths.len(), 6, "{paths:?}");
-    assert!(paths[1].is_empty() && paths[4].is_empty(), "{paths:?}");
-    assert!(
-        paths[2].contains('L') && paths[5].contains('L'),
-        "{paths:?}"
-    );
-}
-
-#[test]
-fn without_schedstat_waiting_is_left_out() {
-    let machine = without_waiting(None).expect("the machine");
-    shows_load_without_waiting(&mount_once_drawn(machine.path()));
-}
-
-#[test]
-fn a_schedstat_version_not_known_is_left_out_too() {
-    let machine = without_waiting(Some(
-        "version 99\ntimestamp 1\ncpu0 0 0 0 0 0 0 0 0 0\ncpu1 0 0 0 0 0 0 0 0 0\n",
-    ))
-    .expect("the machine");
-    shows_load_without_waiting(&mount_once_drawn(machine.path()));
 }

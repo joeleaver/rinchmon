@@ -15,7 +15,7 @@ use rinchmon_probe::apps::{AppTracker, CgroupReads};
 use rinchmon_probe::process::{HistoryShape, Part, ProcessHistories, ProcessReader, Reads};
 use rinchmon_probe::{
     Source, cpu, cpu_online, disk, gpu, host, load, memory, mounts, net, pressure, sampler,
-    schedstat, sensors, swap, thermal, vmstat, zram,
+    sensors, swap, thermal, vmstat, zram,
 };
 use support::{MACHINES, machine};
 
@@ -121,7 +121,6 @@ fn every_reader_on_the_fixture() -> impl FnMut() {
     let mut gpus = gpu::GpuReader::new(&source);
     let mut chips = sensors::SensorsReader::new(&source);
     let mut hostname = host::HostnameReader::new(&source);
-    let mut schedstat = schedstat::SchedStatReader::new(&source);
     let mut online = cpu_online::OnlineCpusReader::new(&source);
     move || {
         stat.sample().unwrap();
@@ -137,7 +136,6 @@ fn every_reader_on_the_fixture() -> impl FnMut() {
         assert!(gpus.sample(Instant::now()).unwrap()[1].busy().is_some());
         assert_eq!(chips.sample().unwrap().len(), 8);
         assert_eq!(hostname.sample().unwrap(), Some("desktop"));
-        assert_eq!(schedstat.sample().unwrap().cpus.len(), 32);
         assert_eq!(online.sample().unwrap(), 32);
     }
 }

@@ -6,7 +6,6 @@ mod support;
 
 use std::time::{Duration, Instant};
 
-use rinchmon_probe::Unavailable;
 use rinchmon_probe::apps::{App, AppTracker, CgroupReads};
 use rinchmon_probe::disk::DiskKind;
 use rinchmon_probe::mounts::MountDevice;
@@ -34,8 +33,6 @@ struct Expected {
     zones: &'static [(&'static str, bool)],
     /// Whether the kernel has pressure stall information.
     pressure: bool,
-    /// Whether the kernel has scheduler statistics.
-    schedstat: bool,
     /// The apps its processes make, by name; empty for a machine without
     /// processes.
     apps: &'static [&'static str],
@@ -56,7 +53,6 @@ const EXPECTED: [Expected; 4] = [
         ],
         zones: &[],
         pressure: true,
-        schedstat: true,
         apps: &[],
     },
     Expected {
@@ -71,7 +67,6 @@ const EXPECTED: [Expected; 4] = [
         chips: &[],
         zones: &[],
         pressure: true,
-        schedstat: true,
         apps: &[],
     },
     Expected {
@@ -90,7 +85,6 @@ const EXPECTED: [Expected; 4] = [
             ("soc-thermal", true),
         ],
         pressure: false,
-        schedstat: false,
         apps: &["init", "Kernel", "sshd", "crond"],
     },
     Expected {
@@ -105,7 +99,6 @@ const EXPECTED: [Expected; 4] = [
         chips: &["acpitz", "coretemp"],
         zones: &[("acpitz", true), ("x86_pkg_temp", false)],
         pressure: true,
-        schedstat: true,
         apps: &["init", "Kernel", "ssh", "postgresql", "session-3"],
     },
 ];
@@ -142,11 +135,6 @@ fn every_collector_reads_every_machine() {
         assert_eq!(sample.hostname, Ok(Some(expected.host)), "{name}");
         assert_eq!(sample.pressure.cpu.is_ok(), expected.pressure, "{name}");
         assert_eq!(sample.pressure.io.is_ok(), expected.pressure, "{name}");
-        if expected.schedstat {
-            assert!(matches!(sample.waiting, Ok(Some(_))), "{name}");
-        } else {
-            assert_eq!(sample.waiting, Err(Unavailable::NotProvided), "{name}");
-        }
         assert_eq!(sample.swaps.map(<[_]>::len), Ok(expected.swaps), "{name}");
 
         let disks = sample.disks.unwrap_or_else(|why| panic!("{name}: {why}"));

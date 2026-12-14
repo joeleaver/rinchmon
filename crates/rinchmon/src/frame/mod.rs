@@ -248,8 +248,6 @@ pub struct Frame {
     pub chips_read: bool,
     /// How many CPUs are online: the threads the machine can run at once.
     pub online: Result<u32, Option<Unavailable>>,
-    /// Threads waiting for a CPU, on average since the sample before.
-    pub waiting: Reading,
     /// The host's name and uptime.
     pub host: HostNow,
     /// The mounted filesystems, one per device, by mount point.
@@ -284,7 +282,6 @@ impl Clone for Frame {
         self.chips.clone_from(&source.chips);
         self.chips_read = source.chips_read;
         self.online = source.online;
-        self.waiting = source.waiting;
         self.host.clone_from(&source.host);
         self.mounts.clone_from(&source.mounts);
         self.apps.clone_from(&source.apps);
@@ -307,7 +304,6 @@ impl Default for Frame {
             chips: Items::default(),
             chips_read: false,
             online: Err(None),
-            waiting: Err(None),
             host: HostNow::default(),
             mounts: Items::default(),
             apps: AppTable::default(),
@@ -329,7 +325,6 @@ impl Frame {
         fill::interfaces(&mut self.interfaces, sample);
         fill::gpus(&mut self.gpus, sample.gpus, sample.taken);
         self.online = system::online(sample);
-        self.waiting = system::waiting(sample);
         system::host(&mut self.host, sample);
         system::mounts(&mut self.mounts, sample);
         let processes = sample

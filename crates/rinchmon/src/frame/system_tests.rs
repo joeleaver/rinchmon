@@ -16,17 +16,16 @@ const DESKTOP: &str = concat!(
 );
 
 /// A frame whose CPUs are `busy` percent busy, with `cpus` online,
-/// `waiting` threads waiting for one and `blocked` blocked on I/O.
-fn frame(busy: f64, cpus: u32, waiting: f64, blocked: u64) -> Frame {
+/// `runnable` threads on the run queues and `blocked` blocked on I/O.
+fn frame(busy: f64, cpus: u32, runnable: u64, blocked: u64) -> Frame {
     Frame {
         cpu: Ok(CpuNow {
             busy: Some(busy),
             cores: cpus,
-            runnable: 0,
+            runnable,
             blocked,
         }),
         online: Ok(cpus),
-        waiting: Ok(waiting),
         ..Frame::default()
     }
 }
@@ -36,41 +35,39 @@ fn close(a: f64, b: f64) -> bool {
 }
 
 #[test]
-fn load_is_threads_using_waiting_and_blocked() {
-    let load = frame(50.0, 32, 2.5, 1).load();
+fn load_is_threads_using_ready_and_blocked() {
+    let load = frame(50.0, 32, 35, 1).load();
     assert!(close(load.using.unwrap(), 16.0));
-    assert!(close(load.waiting.unwrap(), 2.5));
+    assert!(close(load.waiting.unwrap(), 3.0), "35 runnable on 32 CPUs");
     assert!(close(load.io.unwrap(), 1.0));
     assert_eq!(load.capacity, Ok(32));
     let figures = load.figures.unwrap();
-    assert!(close(f64::from(figures.total()), 19.5));
+    assert!(close(f64::from(figures.total()), 20.0));
     let Verdict::Free(free) = figures.verdict() else {
-        panic!("16 using and 2.5 waiting fit 32 CPUs");
+        panic!("16 using and 3 ready fit 32 CPUs");
     };
     assert!(close(f64::from(free), 16.0));
 }
 
 #[test]
-fn load_over_capacity_counts_the_waiting() {
-    let load = frame(100.0, 2, 0.5, 3).load();
+fn fewer_runnable_than_cpus_is_none_waiting() {
+    let load = frame(10.0, 32, 5, 0).load();
+    assert_eq!(load.waiting, Ok(0.0));
+}
+
+#[test]
+fn load_over_capacity_counts_the_ready() {
+    let load = frame(100.0, 2, 3, 3).load();
     let Verdict::OverCapacity(over) = load.figures.unwrap().verdict() else {
-        panic!("2 using and 0.5 waiting are past 2 CPUs");
+        panic!("2 using and 1 ready are past 2 CPUs");
     };
-    assert!(close(f64::from(over), 0.5));
+    assert!(close(f64::from(over), 1.0));
 }
 
 #[test]
 fn a_missing_figure_leaves_the_others() {
     let why = Unavailable::Unreadable(ErrorKind::NotFound);
-    let mut unread = frame(50.0, 4, 1.0, 0);
-    unread.waiting = Err(Some(why));
-    let load = unread.load();
-    assert!(close(load.using.unwrap(), 2.0));
-    assert_eq!(load.waiting, Err(Some(why)));
-    assert!(load.io.is_ok());
-    assert_eq!(load.figures.map(|_| ()), Err(Some(why)));
-
-    let mut no_capacity = frame(50.0, 4, 1.0, 0);
+    let mut no_capacity = frame(50.0, 4, 6, 0);
     no_capacity.online = Err(Some(why));
     let load = no_capacity.load();
     assert_eq!(
@@ -78,16 +75,23 @@ fn a_missing_figure_leaves_the_others() {
         Err(Some(why)),
         "using is a share of the CPUs online"
     );
-    assert!(load.waiting.is_ok() && load.io.is_ok());
+    assert_eq!(load.waiting, Err(Some(why)), "so is ready beyond them");
+    assert!(load.io.is_ok());
+    assert_eq!(load.figures.map(|_| ()), Err(Some(why)));
+
+    let mut no_stat = frame(50.0, 4, 6, 0);
+    no_stat.cpu = Err(why);
+    let load = no_stat.load();
+    assert_eq!((load.waiting, load.io), (Err(Some(why)), Err(Some(why))));
 }
 
 #[test]
-fn the_first_sample_has_no_rates_and_says_no_reason() {
-    let mut first = frame(0.0, 4, 0.0, 0);
+fn the_first_sample_has_no_rates_but_a_count() {
+    let mut first = frame(0.0, 4, 6, 0);
     first.cpu = first.cpu.map(|cpu| CpuNow { busy: None, ..cpu });
-    first.waiting = Err(None);
     let load: LoadNow = first.load();
-    assert_eq!((load.using, load.waiting), (Err(None), Err(None)));
+    assert_eq!(load.using, Err(None));
+    assert_eq!(load.waiting, Ok(2.0), "a snapshot needs no sample before");
     assert_eq!(load.figures.map(|_| ()), Err(None));
 }
 
@@ -118,29 +122,5 @@ fn the_host_and_its_mounts_come_from_the_sample() {
     let generation = frame.mounts.generation;
     frame.fill(&collectors.take(start + Duration::from_secs(1), false));
     assert_eq!(frame.mounts.generation, generation);
-    assert!(frame.waiting.is_ok(), "the second sample has a rate");
-}
-
-#[test]
-fn waiting_the_kernel_never_counts_is_left_out_not_a_gap() {
-    let mut frame = frame(75.0, 4, 0.0, 2);
-    frame.waiting = Err(Some(Unavailable::NotProvided));
-    assert!(!frame.has_waiting());
-    let load = frame.load();
-    assert_eq!(load.waiting, Err(Some(Unavailable::NotProvided)));
-    let figures = load.figures.expect("the figures without waiting");
-    assert_eq!(figures.waiting, None);
-    assert!(close(f64::from(figures.total()), 5.0), "using and I/O");
-    assert_eq!(figures.verdict(), Verdict::Free(1.0));
-}
-
-#[test]
-fn one_failed_reading_of_waiting_is_a_gap() {
-    let why = Unavailable::Malformed { line: 2 };
-    let mut frame = frame(75.0, 4, 0.0, 2);
-    frame.waiting = Err(Some(why));
-    assert!(frame.has_waiting(), "it may read next time");
-    assert_eq!(frame.load().figures.map(|_| ()), Err(Some(why)));
-    frame.waiting = Err(None);
-    assert!(frame.has_waiting(), "the first sample has no rate yet");
+    assert!(frame.load().waiting.is_ok(), "ready beyond the CPUs");
 }

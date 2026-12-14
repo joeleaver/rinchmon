@@ -13,7 +13,6 @@ use crate::memory::MemInfoReader;
 use crate::mounts::MountsReader;
 use crate::net::{NetCounters, NetRates, NetReader};
 use crate::pressure::PressureReader;
-use crate::schedstat::{SchedStat, SchedStatReader};
 use crate::sensors::SensorsReader;
 use crate::source::Source;
 use crate::swap::SwapsReader;
@@ -47,16 +46,12 @@ pub struct Collectors {
     sensors: SensorsReader,
     thermal: ThermalReader,
     online: OnlineCpusReader,
-    schedstat: SchedStatReader,
     hostname: HostnameReader,
     uptime: UptimeReader,
     mounts: MountsReader,
     /// Every process, when asked for with
     /// [`with_processes`](Self::with_processes).
     processes: Option<ProcessCollector>,
-    /// The run-queue counters at the last sample, and when it was taken.
-    /// Kept in place, so a steady sample copies into the same buffer.
-    sched: Option<(Instant, SchedStat)>,
     /// All CPUs' times at the last sample.
     cpu_total: Last<CpuTimes>,
     /// Each core's times, by its number.
@@ -87,12 +82,10 @@ impl Collectors {
             sensors: SensorsReader::new(source),
             thermal: ThermalReader::new(source),
             online: OnlineCpusReader::new(source),
-            schedstat: SchedStatReader::new(source),
             hostname: HostnameReader::new(source),
             uptime: UptimeReader::new(source),
             mounts: MountsReader::new(source),
             processes: None,
-            sched: None,
             cpu_total: Last::new(),
             cores: Previous::new(),
             paging: Last::new(),
@@ -121,7 +114,6 @@ impl Collectors {
     /// are over the time between one sample's `at` and the next one's, so
     /// it should be read just before the call.
     pub fn take(&mut self, at: Instant, read_sensors: bool) -> Sample<'_> {
-        let waiting = self.waiting(at);
         let cpu = match self.stat.sample() {
             Ok(stat) => {
                 let usage = self
@@ -210,7 +202,6 @@ impl Collectors {
             pressure: self.pressure.sample(),
             load: self.load.sample().map_err(|e| Unavailable::from(&e)),
             online_cpus: self.online.sample().map_err(|e| Unavailable::from(&e)),
-            waiting,
             hostname: self.hostname.sample().map_err(|e| Unavailable::from(&e)),
             uptime: self.uptime.sample().map_err(|e| Unavailable::from(&e)),
             mounts: self.mounts.sample().map_err(|e| Unavailable::from(&e)),
@@ -222,29 +213,6 @@ impl Collectors {
             sensors,
             thermal_zones: read_sensors
                 .then(|| self.thermal.sample().map_err(|e| Unavailable::from(&e))),
-        }
-    }
-}
-
-impl Collectors {
-    /// Threads waiting for a CPU since the last sample, from the run-queue
-    /// counters read at `at`; keeps them for the next sample.
-    fn waiting(&mut self, at: Instant) -> Result<Option<f32>, Unavailable> {
-        let now = match self.schedstat.sample_item() {
-            Ok(now) => now,
-            Err(why) => {
-                self.sched = None;
-                return Err(why);
-            }
-        };
-        if let Some((then, earlier)) = &mut self.sched {
-            let waiting = now.waiting_since(earlier, at.saturating_duration_since(*then));
-            *then = at;
-            earlier.clone_from(now);
-            Ok(Some(waiting))
-        } else {
-            self.sched = Some((at, now.clone()));
-            Ok(None)
         }
     }
 }
