@@ -275,7 +275,9 @@ impl Actor {
             if Source::read_raw(&path, &mut self.buf).is_err() {
                 continue;
             }
-            let running = parse_stat(&self.buf).is_ok_and(|(stat, _)| {
+            // One that cannot be read as stopped is taken as running: the
+            // wait is bounded by its deadline either way.
+            let running = parse_stat(&self.buf).map_or(true, |(stat, _)| {
                 !matches!(
                     stat.state,
                     ProcessState::Stopped

@@ -35,7 +35,13 @@ fn fixture(pid: u32, threads: &[char]) -> tempfile::TempDir {
     for (tid, &letter) in (pid..).zip(threads) {
         let thread = dir.join(format!("task/{tid}"));
         std::fs::create_dir_all(&thread).unwrap();
-        std::fs::write(thread.join("stat"), in_state(letter)).unwrap();
+        // `?` stands for a stat that cannot be read as one.
+        let stat = if letter == '?' {
+            "garbled".to_owned()
+        } else {
+            in_state(letter)
+        };
+        std::fs::write(thread.join("stat"), stat).unwrap();
     }
     root
 }
@@ -75,4 +81,9 @@ fn a_running_thread_keeps_a_stopped_main_thread_waiting() {
 fn a_zombie_main_thread_waits_for_the_threads_still_running() {
     // The main thread ended with pthread_exit(3); the others run on.
     assert!(!stopped_with(&['Z', 'R']));
+}
+
+#[test]
+fn a_thread_whose_state_cannot_be_read_is_taken_as_running() {
+    assert!(!stopped_with(&['T', '?']));
 }
