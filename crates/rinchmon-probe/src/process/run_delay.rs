@@ -40,6 +40,15 @@
 //!   be a second file per thread on every read), so in a process the check
 //!   bounds, such a thread is cut to the interval too: that interval reads
 //!   low.
+//! - **A thread that could not be read last time.** It is left out of the
+//!   baseline, so at the next read its whole run delay counts as new, and
+//!   can push its process over the bound. `schedstat` is readable by
+//!   anyone, so this needs a thread whose file fails to read while it runs.
+//! - **When each process is read.** The interval is the time between two
+//!   samples, not between two reads of this process's files, which differ
+//!   by however long the reads before it took. In a process the check
+//!   bounds, a thread that waited the whole interval can be cut by that
+//!   difference.
 
 use std::time::Duration;
 

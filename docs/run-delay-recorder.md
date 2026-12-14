@@ -46,9 +46,10 @@ run delay than they could have had (more than threads × interval), there is
 one line for the process:
 
 ```text
-1765712345.120 pid 48211 dockerd threads 32 reported 143170.412 s bound 4.100 s
+1765712345.120 pid 48211 dockerd threads 3 reported 143166.412 s bound 1.400 s
   tid 48230 grew 143166.012 s state S -> R
-  tid 48219 grew 0.100 s state R -> S
+  tid 48219 grew 0.300 s state R -> R
+  tid 48211 grew 0.100 s state R -> S
 ```
 
 - `reported` is what the threads' run delays grew by. `bound` is what the
