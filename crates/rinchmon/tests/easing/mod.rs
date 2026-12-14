@@ -38,8 +38,10 @@ const DIAL: &str = ".rinchmon-gauge-fill";
 /// [`MID_EASE`] in: its offset as drawn then differed from the one its
 /// style asks for, read at the same moment (a sample may land while the
 /// frames play). False when the sample left the dial where it was, and
-/// every time when transitions don't run. Looking reads two style values, a
-/// few microseconds of the test's own once a sample.
+/// every time when transitions don't run. Looking reads the dial's style
+/// attribute and its computed style (which rinch writes out whole) once a
+/// sample, against the 58 frames played around it; the CPU budgets count
+/// it with them.
 pub(crate) fn play(app: &mut TestApp) -> bool {
     let frame = Duration::from_secs(1) / DISPLAY_HZ;
     let mut played = Duration::ZERO;

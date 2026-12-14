@@ -98,12 +98,13 @@ const WINDOWS: usize = 20;
 /// test takes its actions, and the easing frames [`Paced::show`] plays
 /// make a few each round, so the harness's own list grows with the run
 /// (joeleaver/rinch#3375). A real window's shell serves each request as it
-/// comes. Measured 2026-12-14 in release builds: every main commit from
+/// comes. Measured 2026-12-14 in release builds: the main commits from
 /// d258234 to c1913b4 gave −23 to +23 bytes a round, within the −40 to +72
-/// the notes above were drawn from; 45cfb9e, the first to play easing
+/// the notes above were drawn from, but for 63005d8, whose dips tilted it
+/// to −137; 45cfb9e, the first to play easing
 /// frames, gave 110, 126 and 135, with heaptrack putting all of the rise
 /// in that one list (0 to 256 KiB); and 45cfb9e with the actions taken
-/// each round gave 1.5 and −6.2. 192 is about a third above the highest,
+/// each round gave 1.5 and −6.2. 192 is about 42 % above the highest,
 /// and a leak of 200 bytes a round on the lowest would measure over 300.
 /// Once rinch's fix is in, this goes back to `growth`'s limit.
 const MAX_GROWTH: f64 = 192.0;
