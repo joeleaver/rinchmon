@@ -54,6 +54,19 @@ fn verdict_class(verdict: Option<Verdict>) -> &'static str {
     }
 }
 
+/// The least load the figures keep room for: two whole digits, so a few
+/// CPUs' worth of overload doesn't move what follows.
+const LEAST_ROOM: f64 = 99.9;
+
+/// The room the Load figures keep: for the thread count written as they are
+/// ("128.0"), and never less than two whole digits. A load is not bounded
+/// by the threads, so it gains a digit on that only past ten times a small
+/// machine's capacity, or far past a large one's.
+fn figure_room(threads: Option<f64>) -> Room {
+    let widest = threads.map_or(LEAST_ROOM, |threads| threads.max(LEAST_ROOM));
+    Room::of(Number(Some(widest), 1))
+}
+
 /// The Load panel.
 #[component]
 pub(super) fn panel(data: Data) -> NodeHandle {
@@ -64,10 +77,7 @@ pub(super) fn panel(data: Data) -> NodeHandle {
     let waiting = part(|load| load.waiting);
     let io = part(|load| load.io);
     let cores = Memo::new(move || now.get().capacity.ok().map(f64::from));
-    // The figures keep room for the thread count written as they are
-    // ("32.0"): a load gains a digit on it only past several times the
-    // CPUs' capacity.
-    let room = Memo::new(move || Room::of(Number(cores.get(), 1)));
+    let room = Memo::new(move || figure_room(cores.get()));
     let total = Memo::new(move || {
         now.get()
             .figures
@@ -156,7 +166,17 @@ pub(super) fn panel(data: Data) -> NodeHandle {
 mod tests {
     use rinchmon_probe::load_figures::{LoadFigures, Verdict};
 
-    use super::{Says, verdict_class};
+    use super::super::text::Room;
+    use super::{Says, figure_room, verdict_class};
+
+    #[test]
+    fn the_figures_keep_room_for_two_digits_or_the_threads() {
+        // An 8-thread machine running twice its capacity reads 16.2: room
+        // for "8.0" alone would let it push what follows.
+        assert_eq!(figure_room(Some(8.0)), Room::of("99.9"));
+        assert_eq!(figure_room(None), Room::of("99.9"));
+        assert_eq!(figure_room(Some(128.0)), Room::of("128.0"));
+    }
 
     #[test]
     fn the_verdict_says_over_or_free() {
