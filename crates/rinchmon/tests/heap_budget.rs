@@ -95,6 +95,12 @@ fn heap_stays_within_budget() {
          did not keep up with the samples, so this measured nothing",
         paced.changes()
     );
+    eprintln!("a dial caught easing in {} rounds", paced.eased());
+    assert!(
+        paced.eased() > 0,
+        "no dial was ever caught easing to a new sample: the easing frames ran no \
+         transition, so this measured a window that doesn't ease"
+    );
     eprintln!("live heap peak {:.2} MiB", heap::mib(peak));
     assert!(
         peak <= HEAP_BUDGET,
