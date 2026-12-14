@@ -1,0 +1,294 @@
+name: Release
+
+# A tag `v<version>` builds the packages, installs each on the distributions
+# it is for, and attaches them to a draft release with their checksums.
+# Nothing is published: the owner reads the draft and publishes it. Run by
+# hand (workflow_dispatch), it does all of that for the branch it is run on
+# but the release: a dry run of the packaging. docs/packaging.md says how the
+# pieces fit.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run per tag; a second push of the same tag waits for the first.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+# Third-party actions are pinned to a full commit SHA, with the release in the
+# comment beside it; container images to a digest where the build depends on
+# them.
+jobs:
+  build:
+    name: Build (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    # The oldest release the packages are for builds them: the binary needs
+    # its glibc or newer, and dpkg-shlibdeps asks for its library versions.
+    container: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+    steps:
+      # The checkout needs git to fetch history, which the packages' time
+      # stamps come from (the last commit's).
+      - name: Install git
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends ca-certificates git
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Trust the checkout, which the container's root does not own
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Install the build's and the packaging's tools
+        run: packaging/ci/install-build-deps.sh
+      - run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Check the tag against every place that names the version
+        if: github.event_name == 'push'
+        run: cargo xtask check-release "$GITHUB_REF_NAME"
+      - name: Build the packages
+        run: cargo xtask package --out dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  # apt must find every dependency on each release the .deb is for, and the
+  # window must open there.
+  deb:
+    name: Install the .deb on ${{ matrix.image }} (${{ matrix.arch }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:22.04", "ubuntu:24.04", "ubuntu:26.04", "debian:12", "debian:13"]
+        arch: [x86_64, aarch64]
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: packaging/ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages-${{ matrix.arch }}
+          path: dist
+      - name: Install the package with apt, with what it recommends
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install --yes --install-recommends ./dist/*.deb
+          apt-get install --yes --no-install-recommends x11-utils xauth xvfb
+      - run: packaging/ci/smoke-test.sh
+      - name: Remove it, leaving nothing behind
+        run: |
+          apt-get purge --yes rinchmon
+          if dpkg -L rinchmon 2>/dev/null; then exit 1; fi
+          for path in /usr/bin/rinchmon /usr/share/licenses/rinchmon /usr/share/doc/rinchmon; do
+            if [ -e "$path" ]; then echo "::error::$path is left"; exit 1; fi
+          done
+
+  lintian:
+    name: Lintian
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container: debian:13
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages-x86_64
+          path: dist
+      - name: Install lintian
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends lintian
+      # initial-upload-closes-no-bugs is for uploads to Debian's archive,
+      # which close an ITP bug; this package is not one.
+      - run: lintian --fail-on error,warning --info --suppress-tags initial-upload-closes-no-bugs dist/*.deb
+
+  rpm:
+    name: Install the .rpm on ${{ matrix.image }} (${{ matrix.arch }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["fedora:latest", "almalinux:10", "opensuse/tumbleweed"]
+        arch: [x86_64, aarch64]
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    container: ${{ matrix.image }}
+    steps:
+      # The checkout action needs tar and gzip, which openSUSE's image lacks.
+      - name: Install the checkout's tools
+        if: startsWith(matrix.image, 'opensuse')
+        run: zypper --non-interactive install tar gzip
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: packaging/ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages-${{ matrix.arch }}
+          path: dist
+      # The package is not signed yet (docs/packaging.md, "Repositories").
+      # Container images turn weak dependencies off; a desktop installs them.
+      - name: Install the package, with its weak dependencies
+        run: |
+          if command -v zypper; then
+            zypper --non-interactive install --recommends --allow-unsigned-rpm ./dist/*.rpm
+            zypper --non-interactive install xvfb-run xwininfo
+          else
+            dnf install --assumeyes --setopt=install_weak_deps=True ./dist/*.rpm
+            dnf install --assumeyes xorg-x11-server-Xvfb xwininfo xauth
+          fi
+      - run: packaging/ci/smoke-test.sh
+      - name: Lint it
+        if: startsWith(matrix.image, 'fedora')
+        run: |
+          dnf install --assumeyes rpmlint
+          rpmlint dist/*.rpm
+      - name: Remove it, leaving nothing behind
+        run: |
+          rpm --erase rinchmon
+          for path in /usr/bin/rinchmon /usr/share/licenses/rinchmon; do
+            if [ -e "$path" ]; then echo "::error::$path is left"; exit 1; fi
+          done
+
+  # The -bin PKGBUILD gets this release's checksums, is built from the
+  # tarball as makepkg would download it, and the package is checked and
+  # installed. The source PKGBUILD builds from the tag itself.
+  arch:
+    name: Arch Linux (${{ matrix.package }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [rinchmon, rinchmon-bin]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container: archlinux:base-devel
+    steps:
+      - name: Install the tools
+        run: pacman -Syu --noconfirm --needed git namcap xorg-server-xvfb xorg-xwininfo xorg-xauth
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: packages-*
+          merge-multiple: true
+          path: dist
+      - name: Put the PKGBUILD in a directory of its own
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          mkdir -p "aur/$PACKAGE"
+          cp "packaging/arch/$PACKAGE/PKGBUILD" "aur/$PACKAGE/"
+      # With no tag to fetch, the source package is built from this checkout.
+      - name: On a dry run, build from the commit checked out
+        if: matrix.package == 'rinchmon' && github.event_name != 'push'
+        run: |
+          sed -i "s|^source=.*|source=(\"\$pkgname::git+file://$GITHUB_WORKSPACE#commit=$GITHUB_SHA\")|" aur/rinchmon/PKGBUILD
+          grep '^source=' aur/rinchmon/PKGBUILD
+      - name: Fill in the tarballs' checksums, and give makepkg the tarballs
+        if: matrix.package == 'rinchmon-bin'
+        run: |
+          version=$(sed -n 's/^pkgver=//p' aur/rinchmon-bin/PKGBUILD)
+          for arch in x86_64 aarch64; do
+            tarball="rinchmon-$version-$arch-linux.tar.gz"
+            sum=$(sha256sum "dist/$tarball" | cut -d' ' -f1)
+            sed -i "s/^sha256sums_$arch=('SKIP')$/sha256sums_$arch=('$sum')/" aur/rinchmon-bin/PKGBUILD
+            grep -q "^sha256sums_$arch=('$sum')$" aur/rinchmon-bin/PKGBUILD
+            cp "dist/$tarball" aur/rinchmon-bin/
+          done
+      # namcap's one warning on rinchmon-bin, "Reference to x86_64 should be
+      # changed to $CARCH", is about the per-architecture source arrays, which
+      # must name their architecture.
+      - name: namcap the PKGBUILD
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          namcap -i "aur/$PACKAGE/PKGBUILD" | tee namcap.txt
+          # shellcheck disable=SC2016 # `$CARCH` is namcap's text, not a variable
+          if grep -vF 'Reference to x86_64 should be changed to $CARCH' namcap.txt | grep -q ' E: \| W: '; then exit 1; fi
+      - name: Build the package
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          pacman -S --noconfirm --needed rust cargo-about python fontconfig libxkbcommon hicolor-icon-theme
+          useradd --create-home builder
+          chown -R builder "aur/$PACKAGE"
+          git config --system --add safe.directory '*'
+          su builder -c "cd 'aur/$PACKAGE' && makepkg --noconfirm && makepkg --printsrcinfo > .SRCINFO"
+      - name: namcap the package
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          namcap -i "aur/$PACKAGE"/*.pkg.tar.zst | tee namcap.txt
+          if grep -q ' E: \| W: ' namcap.txt; then exit 1; fi
+      - name: Install it
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: pacman -U --noconfirm "aur/$PACKAGE"/*.pkg.tar.zst
+      - run: packaging/ci/smoke-test.sh
+      - name: Keep the PKGBUILD and .SRCINFO for the release and the AUR
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          mkdir -p pkgbuild
+          cp "aur/$PACKAGE/PKGBUILD" "pkgbuild/$PACKAGE.PKGBUILD"
+          cp "aur/$PACKAGE/.SRCINFO" "pkgbuild/$PACKAGE.SRCINFO"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pkgbuild-${{ matrix.package }}
+          path: pkgbuild/*
+          if-no-files-found: error
+
+  release:
+    name: Draft the release
+    if: github.event_name == 'push'
+    needs: [build, deb, lintian, rpm, arch]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          merge-multiple: true
+          path: dist
+      - name: Write the checksums
+        working-directory: dist
+        run: |
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+      # A release the owner made for the tag gets the files; otherwise a
+      # draft is made, for the owner to read and publish.
+      - name: Attach the files to the tag's release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag \
+              --title "rinchmon ${GITHUB_REF_NAME#v}" --generate-notes
+          fi

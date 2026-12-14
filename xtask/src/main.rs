@@ -3,29 +3,101 @@
 //! Tasks:
 //!
 //! - `check-file-sizes`: fails if a Rust source file is too long.
+//! - `dist`: builds the release binary and installs rinchmon's one install
+//!   layout into a staging directory ([`dist`]).
+//! - `package`: makes the `.deb`, `.rpm` and tarball from that layout
+//!   ([`package`]).
+//! - `check-release`: fails unless a tag and everything that names the
+//!   version agree ([`release`]).
+//!
+//! `docs/packaging.md` says how they fit together.
 
+mod cli;
+mod cmd;
+mod dist;
+mod error;
 mod file_sizes;
+mod package;
+mod release;
 
 use std::env;
+use std::fs;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cargo xtask check-file-sizes";
+use cli::Task;
+use error::{Error, io_at};
 
 fn main() -> ExitCode {
-    let args: Vec<_> = env::args_os().skip(1).collect();
-    match args.as_slice() {
-        [task] if task == "check-file-sizes" => {
-            // This crate sits directly under the workspace root.
-            let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
-            ExitCode::from(check_file_sizes(root, &mut io::stdout().lock()))
+    let task = match cli::parse(env::args_os().skip(1).collect()) {
+        Ok(task) => task,
+        Err(problem) => {
+            eprintln!("{problem}\n\n{}", cli::USAGE);
+            return ExitCode::from(2);
         }
-        _ => {
-            eprintln!("{USAGE}");
-            ExitCode::from(2)
+    };
+    // This crate sits directly under the workspace root.
+    let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
+    let result = match task {
+        Task::CheckFileSizes => {
+            return ExitCode::from(check_file_sizes(root, &mut io::stdout().lock()));
+        }
+        Task::Dist { prefix, destdir } => dist_task(root, prefix, destdir),
+        Task::Package { out, formats } => package_task(root, out, &formats),
+        Task::CheckRelease { tag } => {
+            release::check(root, &tag).map(|()| println!("{tag} is ready to package"))
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("xtask: {error}");
+            ExitCode::FAILURE
         }
     }
+}
+
+/// `dist`: builds, and installs the layout at `prefix` (`/usr` if not
+/// given) into `destdir` (`target/stage`, emptied first, if not given).
+fn dist_task(root: &Path, prefix: Option<PathBuf>, destdir: Option<PathBuf>) -> Result<(), Error> {
+    let prefix = prefix.unwrap_or_else(|| PathBuf::from("/usr"));
+    let destdir = if let Some(destdir) = destdir {
+        destdir
+    } else {
+        // The default staging directory is this task's alone: start it
+        // afresh, so nothing from an earlier layout stays in it.
+        let stage = dist::target_dir(root).join("stage");
+        if stage.exists() {
+            fs::remove_dir_all(&stage).map_err(io_at(&stage))?;
+        }
+        stage
+    };
+    let built = dist::build(root)?;
+    let layout = dist::Layout {
+        prefix: &prefix,
+        destdir: &destdir,
+    };
+    let files = dist::install(root, &built, layout)?;
+    println!(
+        "installed {} files under {}",
+        files.len(),
+        destdir.display()
+    );
+    Ok(())
+}
+
+/// `package`: makes `formats` in `out` (`target/packages` if not given).
+fn package_task(
+    root: &Path,
+    out: Option<PathBuf>,
+    formats: &[package::Format],
+) -> Result<(), Error> {
+    let out = out.unwrap_or_else(|| dist::target_dir(root).join("packages"));
+    for written in package::run(root, &out, formats)? {
+        println!("{}", written.display());
+    }
+    Ok(())
 }
 
 /// Runs the check on the tree at `root` and returns the exit status: 0 only
@@ -43,8 +115,6 @@ fn check_file_sizes(root: &Path, report: &mut impl Write) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
 
     #[test]

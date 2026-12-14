@@ -1,0 +1,51 @@
+.TH RINCHMON 1 "" "rinchmon" "User Commands"
+.SH NAME
+rinchmon \- system monitor, cheap to leave open, with deep process detail
+.SH SYNOPSIS
+.B rinchmon
+.SH DESCRIPTION
+.B rinchmon
+opens a window that shows the system's CPU, memory, disks, network, GPUs,
+temperatures and processes, with their histories kept in fixed-size rings.
+It shows where memory goes, the page cache included, what a process and all
+its subprocesses use together, apps grouped by their systemd unit, and each
+process in detail.
+.PP
+It runs as an ordinary user and needs no privileges. Your own processes can
+be ended, stopped, signalled and reniced from their menu.
+.PP
+It takes no options or arguments.
+.SH ENVIRONMENT
+.TP
+.B RINCH_RENDERER
+Set to
+.B software
+to draw with the software renderer. Otherwise the window is drawn on the
+GPU, through Vulkan, and falls back to software where the GPU renderer
+cannot start.
+.TP
+.B RUST_LOG
+What is logged to standard error, as
+.BR tracing 's
+filter directives, such as
+.B warn
+or
+.BR debug .
+.TP
+.B XDG_CONFIG_HOME
+Where the settings file is kept; see
+.BR FILES .
+.SH FILES
+.TP
+.I $XDG_CONFIG_HOME/rinchmon/settings
+The window's settings, written when they change: under
+.I ~/.config
+when
+.B XDG_CONFIG_HOME
+is not set.
+.SH SEE ALSO
+.BR ps (1),
+.BR top (1),
+.BR kill (1)
+.PP
+https://github.com/joeleaver/rinchmon

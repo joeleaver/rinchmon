@@ -94,3 +94,10 @@ clone_on_ref_ptr = "warn"
 # unoptimized, for quick rebuilds and full debugging.
 [profile.dev.package."*"]
 opt-level = 2
+
+# The build that packages ship (`cargo xtask dist`): release, with the
+# symbol table stripped. Nothing else differs from `release`, so the
+# measurements and budgets taken on release builds hold for it.
+[profile.dist]
+inherits = "release"
+strip = true

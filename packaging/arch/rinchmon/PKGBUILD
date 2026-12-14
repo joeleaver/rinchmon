@@ -1,0 +1,71 @@
+# Maintainer: Joe Leaver <joe at joeleaver dot com>
+#
+# Builds rinchmon from its tagged source. The files come from
+# `cargo xtask dist`, the install layout every rinchmon package is made
+# from (docs/packaging.md); `cargo xtask check-release` checks that the
+# dependencies below agree with xtask/src/package/libs.rs.
+
+pkgname=rinchmon
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='System monitor, cheap to leave open, with deep process detail'
+arch=('x86_64' 'aarch64')
+url='https://github.com/joeleaver/rinchmon'
+license=('MIT OR Apache-2.0')
+# Linked: fontconfig, gcc-libs, glibc. Opened at run time by winit, whatever
+# the session: libxkbcommon. The icons need hicolor's index.
+depends=(
+  'fontconfig'
+  'gcc-libs'
+  'glibc'
+  'hicolor-icon-theme'
+  'libxkbcommon'
+)
+# Opened at run time when present.
+optdepends=(
+  'wayland: open the window on Wayland'
+  'libx11: open the window on X11'
+  'libxcb: open the window on X11'
+  'libxkbcommon-x11: open the window on X11'
+  'libxi: open the window on X11'
+  'libxrandr: open the window on X11'
+  'libxfixes: open the window on X11'
+  'vulkan-icd-loader: draw on the GPU instead of in software'
+)
+makedepends=('cargo' 'cargo-about' 'git' 'python')
+# The binary is stripped when it is built, so a debug package would be empty.
+# makepkg's LTO flags make the C objects of aws-lc-sys (a build-time
+# dependency of rinch's icon crate) GCC bitcode, which Rust's linker cannot
+# read, so the build fails to link without `!lto`.
+options=('!debug' '!lto')
+source=("$pkgname::git+$url.git#tag=v$pkgver")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  # Every target's crates, not only the host's: the licence notices are
+  # made from the metadata of all of them, offline, in build().
+  cargo fetch --locked
+}
+
+build() {
+  cd "$pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  export CARGO_NET_OFFLINE=true
+  rm -rf "$srcdir/stage"
+  cargo xtask dist --prefix /usr --destdir "$srcdir/stage"
+}
+
+check() {
+  cd "$pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  export CARGO_NET_OFFLINE=true
+  cargo test --locked --package rinchmon-probe
+}
+
+package() {
+  cp -r --preserve=mode "$srcdir/stage/." "$pkgdir/"
+}

@@ -70,8 +70,31 @@ Also:
 
 ## Install
 
-There are no packages yet. To run it, build it from source (see
-[Building](#building)).
+Each release has packages for x86_64 and aarch64, attached to its
+[GitHub release](https://github.com/joeleaver/rinchmon/releases) with a
+`SHA256SUMS` file:
+
+- **Debian and Ubuntu:** `sudo apt install ./rinchmon_<version>-1_amd64.deb`
+  (or `arm64`). The package works on Ubuntu 22.04 LTS and later and on
+  Debian 12 and later: it is built on Ubuntu 22.04, the oldest of them, so
+  it needs glibc 2.35 at most.
+- **Fedora, AlmaLinux and RHEL 10, openSUSE Tumbleweed:**
+  `sudo dnf install ./rinchmon-<version>-1.x86_64.rpm` (or `zypper
+  install`). RHEL 9 and openSUSE Leap 15 are older than glibc 2.35 and are
+  not supported.
+- **Arch Linux:** the PKGBUILDs in [`packaging/arch`](packaging/arch):
+  `rinchmon` builds from source, `rinchmon-bin` repackages the release's
+  tarball.
+- **Anywhere else:** `rinchmon-<version>-<arch>-linux.tar.gz` holds the same
+  files under `usr/`, to copy to `/usr` or `/usr/local`.
+
+Each installs the binary, the desktop entry (rinchmon is listed under
+System), the icons, the AppStream metadata, a manual page and the licences.
+The libraries rinchmon opens at run time come as dependencies: libxkbcommon
+always, and the Wayland, X11 and Vulkan libraries as recommended ones, since
+a Wayland session needs no X11 library and the software renderer needs no
+Vulkan. [`docs/packaging.md`](docs/packaging.md) says how the packages are
+made, and how to build them yourself (`cargo xtask package`).
 
 ## Building
 

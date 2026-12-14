@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.joeleaver.rinchmon</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+
+  <name>rinchmon</name>
+  <summary>Watch CPU, memory, disks, network, GPUs and processes</summary>
+  <developer id="io.github.joeleaver">
+    <name>Joe Leaver</name>
+  </developer>
+
+  <description>
+    <p>
+      A system monitor for Linux that is cheap to leave open: small, light on
+      CPU, and with memory that stays flat however long it runs.
+    </p>
+    <p>It shows what other monitors leave out:</p>
+    <ul>
+      <li>where memory goes, the page cache included</li>
+      <li>what a process and all its subprocesses use together, and apps grouped by their systemd unit</li>
+      <li>each GPU's load, video memory, power and temperature, and which processes use it</li>
+      <li>each process in detail: its memory by mapping, open files, sockets, threads, environment and limits</li>
+    </ul>
+    <p>
+      It runs as an ordinary user and needs no root. Your own processes can be
+      ended, stopped, signalled and reniced from their menu.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">io.github.joeleaver.rinchmon.desktop</launchable>
+  <provides>
+    <binary>rinchmon</binary>
+  </provides>
+
+  <url type="homepage">https://github.com/joeleaver/rinchmon</url>
+  <url type="bugtracker">https://github.com/joeleaver/rinchmon/issues</url>
+  <url type="vcs-browser">https://github.com/joeleaver/rinchmon</url>
+
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+
+  <content_rating type="oars-1.1"/>
+
+  <!-- One <release> per version, newest first. The release workflow
+       (`cargo xtask check-release`) fails unless the tagged one is here. -->
+  <releases>
+  </releases>
+</component>

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=rinchmon
+GenericName=System Monitor
+Comment=Watch CPU, memory, disks, network, GPUs and processes
+Exec=rinchmon
+Icon=io.github.joeleaver.rinchmon
+Terminal=false
+Categories=System;Monitor;
+Keywords=system monitor;task manager;process;processes;kill;cpu;memory;ram;swap;page cache;disk;network;gpu;vram;temperature;sensors;performance;load;
+StartupWMClass=io.github.joeleaver.rinchmon
