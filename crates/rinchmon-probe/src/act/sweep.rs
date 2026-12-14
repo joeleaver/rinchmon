@@ -11,8 +11,10 @@
 //!    plan was made was made since, or by a fork under way as the stop
 //!    came. It is judged by the same rules and, if it may be, stopped
 //!    too; and so on until a listing finds none. Waiting for the stop
-//!    first matters: a fork already under way finishes before its
-//!    parent stops, and its child is listed only once it has.
+//!    first matters: a fork already under way finishes before the
+//!    thread making it stops, and its child is listed only once it has;
+//!    so a process counts as stopped only once every one of its threads
+//!    has.
 //! 3. **End.** Each kept process is sent the ending signal. A stopped
 //!    process keeps `SIGTERM` pending; `SIGKILL` ends it as it stands.
 //! 4. **Continue.** Each process that was stopped is sent `SIGCONT`, so
@@ -32,6 +34,11 @@
 //! - a process that does not stop within [`STOP_WAIT`] (asleep in the
 //!   kernel, `D`), whose fork under way might finish after the last
 //!   listing: the outcome is then not [`settled`](TreeOutcome::settled);
+//! - a child of a member whose `SIGSTOP` failed, as only stopped
+//!   members are looked under; and a child made with `CLONE_PARENT`,
+//!   whose parent is its maker's parent;
+//! - a child found after the plan that exits before it is stopped,
+//!   leaving its own children to whoever adopts them;
 //! - a process restarted by something outside the tree, such as a
 //!   service manager that restarts a service once it ends.
 //!
@@ -242,24 +249,49 @@ impl Actor {
         }
     }
 
-    /// Whether `one` shows as stopped, or has ended.
+    /// Whether `one` shows as stopped, or has ended: every one of its
+    /// threads stopped or gone. `SIGSTOP` stops each thread on its own, and
+    /// a fork under way in one thread finishes before that thread stops,
+    /// so the main thread showing `T` is not enough.
     fn has_stopped(&mut self, one: &Held) -> bool {
         if ended(&one.pidfd).unwrap_or(true) {
             return true;
         }
-        let path = self.source.proc_path(format!("{}/stat", one.process.0));
+        let pid = one.process.0;
+        let path = self.source.proc_path(format!("{pid}/stat"));
         if Source::read_raw(&path, &mut self.buf).is_err() {
             return true;
         }
-        parse_stat(&self.buf).map_or(true, |(stat, _)| {
-            stat.start_ticks != one.process.1
-                || matches!(
+        match parse_stat(&self.buf) {
+            Ok((stat, _)) if stat.start_ticks == one.process.1 => {}
+            _ => return true,
+        }
+        let Ok(threads) = std::fs::read_dir(self.source.proc_path(format!("{pid}/task"))) else {
+            return true;
+        };
+        for thread in threads.flatten() {
+            let path = thread.path().join("stat");
+            // A thread that has gone since the listing is not running.
+            if Source::read_raw(&path, &mut self.buf).is_err() {
+                continue;
+            }
+            let running = parse_stat(&self.buf).is_ok_and(|(stat, _)| {
+                !matches!(
                     stat.state,
                     ProcessState::Stopped
                         | ProcessState::TracingStop
                         | ProcessState::Zombie
                         | ProcessState::Dead
                 )
-        })
+            });
+            if running {
+                return false;
+            }
+        }
+        true
     }
 }
+
+#[cfg(test)]
+#[path = "sweep_tests.rs"]
+mod tests;

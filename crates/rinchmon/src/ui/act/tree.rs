@@ -81,7 +81,7 @@ impl TreeAsk {
             text.push(skipped(&assessment));
         }
         text.push(
-            "Processes the tree starts before the action are found and ended with it.".to_owned(),
+            "Children its processes start in the meantime are found and ended with it, as far as they may be.".to_owned(),
         );
         text
     }
