@@ -140,16 +140,17 @@ software renderer anyway, set `RINCH_RENDERER=software`.
 
 On a machine with more than one GPU, rinch draws on the system's GPU: the
 first hardware GPU, integrated or discrete, in the order the platform lists
-them (joeleaver/rinch#3364). With Mesa on Linux, that order puts first the
-GPU the compositor (Wayland) or X server draws with, so on a laptop whose
-desktop runs on the integrated GPU, rinchmon does too, and the discrete GPU
-can stay asleep. `DRI_PRIME=1` puts the other GPU first. To choose by kind
-instead, set `RINCH_GPU_PREFERENCE` to `low-power` (the integrated GPU) or
-`high-performance` (the discrete GPU, which it then keeps awake while the
-window is open); `system` is the default. A software adapter such as
-lavapipe is used only when there is no hardware GPU. Drawing on the GPU
-also makes rinchmon one of that GPU's clients, so it appears in its own
-per-process GPU figures.
+them (joeleaver/rinch#3364). On Linux, Mesa's device-select Vulkan layer
+puts first the GPU the compositor (Wayland) or X server draws with, so on a
+laptop whose desktop runs on the integrated GPU, rinchmon does too, and the
+discrete GPU can stay asleep; `DRI_PRIME=1` puts the other GPU first. To
+choose by kind instead, set `RINCH_GPU_PREFERENCE` to `low-power` (the
+integrated GPU) or `high-performance` (the discrete GPU, which it then
+keeps awake while the window is open); either overrides `DRI_PRIME`, and
+`system` is the default. A GPU driver that renders on the CPU never wins
+over a hardware GPU, and where it is all there is, rinchmon uses the
+software renderer, as above. Drawing on the GPU also makes rinchmon one of
+that GPU's clients, so it appears in its own per-process GPU figures.
 
 The GPU renderer costs less CPU and memory than the software one, but it
 holds some video memory and takes longer to show the first frame.
