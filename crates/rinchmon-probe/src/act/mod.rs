@@ -23,9 +23,10 @@
 //!   likewise. So a lowering never raises a thread, which the kernel
 //!   allows only within `RLIMIT_NICE` ([`priority`] decides from the main
 //!   thread), and a program's own choice of a lower priority for its
-//!   background threads is kept. The threads are listed from the
-//!   process's own `task/` after the identity check above. Afterwards the pidfd is polled: if the process ended during
-//!   the change, that is reported. What remains is a window of
+//!   background threads is kept. Giving it the value it already has
+//!   moves no thread. The threads are listed from the process's own
+//!   `task/` after the identity check above. Afterwards the pidfd is
+//!   polled: if the process ended during the change, that is reported. What remains is a window of
 //!   microseconds between listing a thread and changing it, in which
 //!   that thread could end and its id be taken by a thread of another
 //!   process of the same user, which would then be changed too; and a
@@ -242,15 +243,14 @@ impl Actor {
         }
         let nice = i32::from(nice);
         let main = to_pid(process.0).ok_or(ActError::Ended)?;
-        let lowering = rustix::process::getpriority_process(Some(main))? <= nice;
+        let from = rustix::process::getpriority_process(Some(main))?;
         let (mut done, mut failed, mut first) = (0, 0, None);
         for &tid in &self.tids {
             let Some(tid) = to_pid(tid) else { continue };
             let moved = if tid == main {
                 Ok(true)
             } else {
-                rustix::process::getpriority_process(Some(tid))
-                    .map(|now| if lowering { now < nice } else { now > nice })
+                rustix::process::getpriority_process(Some(tid)).map(|now| moves(from, now, nice))
             };
             let changed = match moved {
                 Ok(true) => rustix::process::setpriority_process(Some(tid), nice),
@@ -324,6 +324,17 @@ impl Actor {
             }
             Err(error) => Err(Unavailable::from(&error)),
         }
+    }
+}
+
+/// Whether a thread at nice value `now` is moved to `to` when its
+/// process's main thread goes from `from` to `to`: only toward `to`, in
+/// the main thread's direction, and not if it is already there or beyond.
+fn moves(from: i32, now: i32, to: i32) -> bool {
+    match to.cmp(&from) {
+        std::cmp::Ordering::Greater => now < to,
+        std::cmp::Ordering::Less => now > to,
+        std::cmp::Ordering::Equal => false,
     }
 }
 

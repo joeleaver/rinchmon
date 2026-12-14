@@ -154,6 +154,10 @@ fn lowering_works_and_raising_follows_the_rules() {
 /// The environment variable that makes [`two_threads`] run as a child.
 const TWO_THREADS: &str = "RINCHMON_ACT_TWO_THREADS";
 
+/// What [`two_threads`] prints once its worker is lowered: unique, as
+/// libtest may print its own text on the same line first.
+const READY: &str = "rinchmon-act-two-threads-ready";
+
 /// How much less favoured the worker of a [`TwoThreads`] runs.
 const WORKER_LOWER: i32 = 3;
 
@@ -183,7 +187,7 @@ fn two_threads() {
         std::thread::sleep(Duration::from_secs(600));
     });
     waiting.recv().expect("the worker is ready");
-    println!("ready");
+    println!("{READY}");
     io::stdout().flush().expect("flushed");
     std::thread::sleep(Duration::from_secs(600));
 }
@@ -217,10 +221,19 @@ impl TwoThreads {
             .spawn()
             .expect("the child starts");
         let stdout = child.stdout.take().expect("its output");
-        let ready = io::BufReader::new(stdout)
-            .lines()
-            .any(|line| line.is_ok_and(|line| line == "ready"));
-        assert!(ready, "the child never became ready");
+        let (told, ready) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let seen = io::BufReader::new(stdout)
+                .lines()
+                .any(|line| line.is_ok_and(|line| line.contains(READY)));
+            let _told = told.send(seen);
+        });
+        if ready.recv_timeout(Duration::from_secs(30)) != Ok(true) {
+            // Only this test's own child, by its handle.
+            let _ended = child.kill();
+            let _reaped = child.wait();
+            panic!("the child never became ready");
+        }
         let pid = child.id();
         let process = (pid, stat_of(pid).start_ticks);
         let worker = std::fs::read_dir(format!("/proc/{pid}/task"))
@@ -248,6 +261,23 @@ impl Drop for TwoThreads {
 fn nice_of(tid: u32) -> i32 {
     let tid = Pid::from_raw(i32::try_from(tid).expect("a pid")).expect("not 0");
     rustix::process::getpriority_process(Some(tid)).expect("its nice")
+}
+
+#[test]
+fn a_thread_moves_only_toward_the_value_in_the_main_threads_direction() {
+    // Lowering from 0 to 5.
+    assert!(moves(0, 0, 5));
+    assert!(moves(0, 4, 5));
+    assert!(!moves(0, 5, 5));
+    assert!(!moves(0, 10, 5));
+    // Raising from 10 to 5.
+    assert!(moves(10, 10, 5));
+    assert!(moves(10, 19, 5));
+    assert!(!moves(10, 5, 5));
+    assert!(!moves(10, 0, 5));
+    // The value it has: nothing else moves.
+    assert!(!moves(5, 0, 5));
+    assert!(!moves(5, 10, 5));
 }
 
 #[test]
