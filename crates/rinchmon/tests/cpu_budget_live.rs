@@ -38,6 +38,7 @@
 
 mod easing;
 
+use easing::Tally;
 use std::collections::HashSet;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -119,7 +120,7 @@ fn cpu_stays_within_budget_on_this_machine() {
     let start = Instant::now();
     let mut figure = String::new();
     let mut changes = 0;
-    let mut eased = 0;
+    let mut eased = Tally::default();
     let (mut wall, mut process, mut own) = (start, Duration::ZERO, Duration::ZERO);
     for second in 0..WARM_UP + MEASURED {
         if second == WARM_UP {
@@ -127,15 +128,13 @@ fn cpu_stays_within_budget_on_this_machine() {
             process = cpu(ClockId::ProcessCPUTime);
             own = Duration::ZERO;
             changes = 0;
-            eased = 0;
+            eased = Tally::default();
         }
         // The frame and the sampler run here, and are what is measured.
         let due = start + Duration::from_secs(u64::from(second) + 1);
         thread::sleep(due.saturating_duration_since(Instant::now()));
         app.settle();
-        if easing::play(&mut app) {
-            eased += 1;
-        }
+        eased.add(easing::play(&mut app));
         // Reading the figure is the test's own work, left out.
         let before = cpu(ClockId::ThreadCPUTime);
         let now = app
@@ -159,12 +158,7 @@ fn cpu_stays_within_budget_on_this_machine() {
         "the Load figure changed only {changes} times in {MEASURED} seconds: the \
          window did not keep up with the samples, so this measured nothing"
     );
-    eprintln!("a dial caught easing in {eased} seconds");
-    assert!(
-        eased > 0,
-        "no dial was ever caught easing to a new sample: the easing frames ran no \
-         transition, so this measured a window that doesn't ease"
-    );
+    eased.check("seconds");
     eprintln!(
         "{:.3} % of a core ({used:?} over {:?}; the test's own work, left out: {own:?})",
         share * 100.0,

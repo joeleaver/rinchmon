@@ -161,12 +161,7 @@ fn memory_stays_flat_while_sampling() {
          did not keep up with the samples, so this measured nothing",
         paced.changes()
     );
-    eprintln!("a dial caught easing in {} rounds", paced.eased());
-    assert!(
-        paced.eased() > 0,
-        "no dial was ever caught easing to a new sample: the easing frames ran no \
-         transition, so this measured a window that doesn't ease"
-    );
+    paced.eased().check("rounds");
     let growth = slope(&floors);
     let shown = |values: &[usize]| {
         values
