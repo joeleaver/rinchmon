@@ -16,10 +16,15 @@
 //!   same clock tick, and then the signal finds the pidfd's process ended
 //!   (`ESRCH`) and nothing else is touched.
 //! - **A priority** has no pidfd form: `setpriority(2)` takes a thread's
-//!   id. Every thread of the process is given the new nice value (Linux
-//!   keeps one per thread, and a new thread takes its creator's), each
-//!   listed from the process's own `task/` after the identity check
-//!   above. Afterwards the pidfd is polled: if the process ended during
+//!   id, and Linux keeps a nice value per thread (a new thread takes its
+//!   creator's). A process's priority is its main thread's; a change
+//!   moves every thread in the direction chosen and no further: lowering
+//!   to a value leaves a thread already at it or below alone, and raising
+//!   likewise. So a lowering never raises a thread, which the kernel
+//!   allows only within `RLIMIT_NICE` ([`priority`] decides from the main
+//!   thread), and a program's own choice of a lower priority for its
+//!   background threads is kept. The threads are listed from the
+//!   process's own `task/` after the identity check above. Afterwards the pidfd is polled: if the process ended during
 //!   the change, that is reported. What remains is a window of
 //!   microseconds between listing a thread and changing it, in which
 //!   that thread could end and its id be taken by a thread of another
@@ -40,15 +45,16 @@ use rustix::io::Errno;
 use rustix::process::{Pid, PidfdFlags};
 
 pub use credentials::{
-    Credentials, Uids, is_initial_user_namespace, parse_effective_capabilities, parse_uids,
+    Credentials, Uids, is_initial_user_namespace, parse_caught_signals,
+    parse_effective_capabilities, parse_threads, parse_uids,
 };
 pub use signal::{Effect, Sig};
 pub use standing::{NICE_MAX, NICE_MIN, Priority, Refusal, Target, may_send, priority};
 
 use crate::detail::{Bound, Limits};
-use crate::error::Unavailable;
+use crate::error::{ParseError, Unavailable};
 use crate::process::listing::Lister;
-use crate::process::{ProcessState, parse_stat};
+use crate::process::parse_stat;
 use crate::source::Source;
 
 /// The line of `/proc/<pid>/limits` that holds `RLIMIT_NICE`.
@@ -144,10 +150,16 @@ impl Actor {
     pub fn credentials(&mut self) -> Result<Credentials, Unavailable> {
         self.read("self/stat")?;
         let (stat, _) = parse_stat(&self.buf).map_err(|error| Unavailable::from(&error))?;
+        // The first field of `stat` is the pid, which `parse_stat` leaves.
+        let pid = self
+            .buf
+            .split_once(' ')
+            .and_then(|(pid, _)| pid.parse().ok())
+            .ok_or_else(|| Unavailable::from(&ParseError::new(1, "no pid")))?;
         let path = self.source.proc_path("self/uid_map");
         Source::read_raw(&path, &mut self.uid_map).map_err(|error| Unavailable::from(&error))?;
         self.read("self/status")?;
-        Credentials::parse(&self.buf, stat.session, &self.uid_map)
+        Credentials::parse(&self.buf, (pid, stat.session), &self.uid_map)
             .map_err(|error| Unavailable::from(&error))
     }
 
@@ -169,7 +181,10 @@ impl Actor {
         if !self.read_process(pid, "status")? {
             return Ok(None);
         }
-        let uids = parse_uids(&self.buf).map_err(|error| Unavailable::from(&error))?;
+        let unavailable = |error: ParseError| Unavailable::from(&error);
+        let uids = parse_uids(&self.buf).map_err(unavailable)?;
+        let threads = parse_threads(&self.buf).map_err(unavailable)?;
+        let caught = parse_caught_signals(&self.buf).map_err(unavailable)?;
         if !self.read_process(pid, "limits")? {
             return Ok(None);
         }
@@ -187,6 +202,8 @@ impl Actor {
             state: fields.state,
             kernel_thread: fields.kernel_thread,
             session: fields.session,
+            threads,
+            caught,
             uids,
             nice: fields.nice,
             nice_limit,
@@ -204,8 +221,10 @@ impl Actor {
         Ok(())
     }
 
-    /// Gives every thread of `process` (its pid and start time) the nice
-    /// value `nice`.
+    /// Gives `process` (its pid and start time) the nice value `nice`:
+    /// its main thread takes it, and each other thread moves to it when
+    /// that is the same direction as the main thread's change (see the
+    /// module's documentation).
     ///
     /// # Errors
     ///
@@ -221,10 +240,25 @@ impl Actor {
                     .map_or(ActError::Ended, ActError::Failed),
             });
         }
+        let nice = i32::from(nice);
+        let main = to_pid(process.0).ok_or(ActError::Ended)?;
+        let lowering = rustix::process::getpriority_process(Some(main))? <= nice;
         let (mut done, mut failed, mut first) = (0, 0, None);
         for &tid in &self.tids {
             let Some(tid) = to_pid(tid) else { continue };
-            match rustix::process::setpriority_process(Some(tid), i32::from(nice)) {
+            let moved = if tid == main {
+                Ok(true)
+            } else {
+                rustix::process::getpriority_process(Some(tid))
+                    .map(|now| if lowering { now < nice } else { now > nice })
+            };
+            let changed = match moved {
+                Ok(true) => rustix::process::setpriority_process(Some(tid), nice),
+                // Already as far as asked, or further.
+                Ok(false) => Ok(()),
+                Err(errno) => Err(errno),
+            };
+            match changed {
                 Ok(()) => done += 1,
                 // The thread ended since it was listed.
                 Err(Errno::SRCH) => {}
@@ -260,13 +294,13 @@ impl Actor {
         let path = self.source.proc_path(format!("{pid}/stat"));
         Source::read_raw(&path, &mut self.buf).map_err(|_| ActError::Ended)?;
         let (fields, _) = parse_stat(&self.buf).map_err(|_| ActError::Ended)?;
-        let same = fields.start_ticks == start
-            && !matches!(fields.state, ProcessState::Zombie | ProcessState::Dead);
-        if same {
-            Ok(pidfd)
-        } else {
-            Err(ActError::Ended)
+        // Its state is not asked: a main thread that ended shows the
+        // process as a zombie while its other threads still run. The
+        // pidfd says whether all have ended.
+        if fields.start_ticks != start || ended(&pidfd)? {
+            return Err(ActError::Ended);
         }
+        Ok(pidfd)
     }
 
     /// Reads `relative` under `/proc` into the buffer.

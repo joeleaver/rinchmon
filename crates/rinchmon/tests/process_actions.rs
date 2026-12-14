@@ -112,7 +112,7 @@ fn another_users_process_says_why_nothing_can_be_done() {
 }
 
 #[test]
-fn end_is_confirmed_naming_the_process_and_its_outcome_is_told() {
+fn end_and_stop_are_confirmed_naming_the_process_and_the_outcome_is_told() {
     let (_machine, mut app) =
         claude_opened(QUICK, |machine| as_user(machine, 1000)).expect("the desktop copied");
     open_menu(&mut app);
@@ -125,6 +125,21 @@ fn end_is_confirmed_naming_the_process_and_its_outcome_is_told() {
         [format!("End claude-desktop (pid {PID})?")]
     );
     // Cancel closes it, with nothing done.
+    app.click_on(".rinchmon-act .rinchmon-button:first-child");
+    app.settle();
+    assert!(app.query_all(".rinchmon-act").is_empty());
+    assert!(app.query_all(".rinchmon-notice").is_empty());
+
+    // Stop is confirmed too: what it stops may be what the screen needs.
+    open_menu(&mut app);
+    app.click_on(item("stop").as_str());
+    wait_for(&mut app, "the confirmation", |app| {
+        !app.query_all(".rinchmon-act[data-ask=stop]").is_empty()
+    });
+    assert_eq!(
+        texts(&app, ".rinchmon-act .rinchmon-dialog-title"),
+        [format!("Stop claude-desktop (pid {PID})?")]
+    );
     app.click_on(".rinchmon-act .rinchmon-button:first-child");
     app.settle();
     assert!(app.query_all(".rinchmon-act").is_empty());

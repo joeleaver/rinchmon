@@ -1,8 +1,9 @@
 use super::*;
 
-/// An ordinary user, uid 1000, in session 500.
+/// An ordinary user, uid 1000, in session 500, as pid 77.
 fn user() -> Credentials {
     Credentials {
+        pid: 77,
         uids: Uids {
             real: 1000,
             effective: 1000,
@@ -14,9 +15,10 @@ fn user() -> Credentials {
     }
 }
 
-/// Root with every capability, in session 1.
+/// Root with every capability, in session 1, as pid 78.
 fn root() -> Credentials {
     Credentials {
+        pid: 78,
         uids: Uids::default(),
         session: 1,
         cap_kill: true,
@@ -24,7 +26,8 @@ fn root() -> Credentials {
     }
 }
 
-/// A sleeping process of `uid`, nice 0, in session 900, with the default
+/// A sleeping, single-threaded process of `uid` that handles no signal,
+/// nice 0, in session 900, with the default
 /// `RLIMIT_NICE` of 0.
 fn process(uid: u32) -> Target {
     Target {
@@ -32,6 +35,8 @@ fn process(uid: u32) -> Target {
         state: ProcessState::Sleeping,
         kernel_thread: false,
         session: 900,
+        threads: 1,
+        caught: 0,
         uids: Uids {
             real: uid,
             effective: uid,
@@ -97,6 +102,14 @@ fn continue_reaches_any_process_of_the_same_session() {
         may_send(&user(), &target, Sig::Stop),
         Err(Refusal::OtherUser { uid: 0 })
     );
+    // Sessions this namespace cannot see are all numbered 0: not the same.
+    let mut me = user();
+    me.session = 0;
+    target.session = 0;
+    assert_eq!(
+        may_send(&me, &target, Sig::Cont),
+        Err(Refusal::OtherUser { uid: 0 })
+    );
 }
 
 #[test]
@@ -111,22 +124,35 @@ fn kernel_threads_and_ended_processes_take_no_signal() {
     zombie.state = ProcessState::Zombie;
     assert_eq!(may_send(&user(), &zombie, Sig::Term), Err(Refusal::Ended));
     assert_eq!(priority(&user(), &zombie), Err(Refusal::Ended));
+    // Its main thread ended, another still runs: it is alive.
+    zombie.threads = 2;
+    assert_eq!(may_send(&user(), &zombie, Sig::Term), Ok(()));
+    assert!(priority(&user(), &zombie).is_ok());
+    let mut dead = process(1000);
+    dead.state = ProcessState::Dead;
+    dead.threads = 2;
+    assert_eq!(may_send(&user(), &dead, Sig::Term), Err(Refusal::Ended));
 }
 
 #[test]
-fn the_first_process_cannot_be_killed_or_stopped() {
+fn the_first_process_takes_only_the_signals_it_handles() {
     let mut init = process(0);
     init.pid = 1;
-    assert_eq!(
-        may_send(&root(), &init, Sig::Kill),
-        Err(Refusal::FirstProcess)
-    );
-    assert_eq!(
-        may_send(&root(), &init, Sig::Stop),
-        Err(Refusal::FirstProcess)
-    );
-    // It may handle the others.
+    // It handles SIGTERM (15) and SIGHUP (1).
+    init.caught = (1 << 14) | 1;
     assert_eq!(may_send(&root(), &init, Sig::Term), Ok(()));
+    assert_eq!(may_send(&root(), &init, Sig::Hup), Ok(()));
+    for sig in [Sig::Kill, Sig::Stop, Sig::Int, Sig::Usr1] {
+        assert_eq!(
+            may_send(&root(), &init, sig),
+            Err(Refusal::FirstProcess),
+            "{sig}"
+        );
+    }
+    // Any other pid takes what it does not handle: its default action.
+    let mut other = init;
+    other.pid = 2;
+    assert_eq!(may_send(&root(), &other, Sig::Int), Ok(()));
     // In a user's own pid namespace (a sandbox), init is the user's.
     let mut theirs = process(1000);
     theirs.pid = 1;
@@ -134,6 +160,20 @@ fn the_first_process_cannot_be_killed_or_stopped() {
         may_send(&user(), &theirs, Sig::Kill),
         Err(Refusal::FirstProcess)
     );
+}
+
+#[test]
+fn rinchmon_is_never_offered_a_signal_that_stops_it() {
+    let mut me = process(1000);
+    me.pid = user().pid;
+    for sig in Sig::ALL {
+        let expected = if sig.effect() == Effect::Stops {
+            Err(Refusal::Itself)
+        } else {
+            Ok(())
+        };
+        assert_eq!(may_send(&user(), &me, sig), expected, "{sig}");
+    }
 }
 
 #[test]

@@ -50,6 +50,8 @@ pub(super) enum Ask {
     End,
     /// Killing it with `SIGKILL`.
     Kill,
+    /// Stopping it with `SIGSTOP`, which may freeze what depends on it.
+    Stop,
     /// Sending it one of `allowed`.
     Signal {
         /// The signals it may be sent.
@@ -169,7 +171,7 @@ impl Acting {
         match actor.target(process) {
             Ok(Some(target)) => Standing::Known { me, target },
             Ok(None) => Standing::Refused("It has ended.".to_owned()),
-            Err(why) => Standing::Refused(format!("Its owner {why}.")),
+            Err(why) => Standing::Refused(format!("Its credentials {why}.")),
         }
     }
 

@@ -6,6 +6,7 @@ use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::process::ProcessState;
 
 /// A child that sleeps until it is signalled, with its pid and start time.
 struct Sleeper {
@@ -150,23 +151,135 @@ fn lowering_works_and_raising_follows_the_rules() {
     }
 }
 
+/// The environment variable that makes [`two_threads`] run as a child.
+const TWO_THREADS: &str = "RINCHMON_ACT_TWO_THREADS";
+
+/// How much less favoured the worker of a [`TwoThreads`] runs.
+const WORKER_LOWER: i32 = 3;
+
+/// Run as a child by [`TwoThreads`] (and a no-op otherwise): a worker
+/// thread lowers its own priority by [`WORKER_LOWER`], then the child
+/// says it is ready and both threads sleep until it is killed.
 #[test]
-fn every_thread_of_a_process_is_reniced() {
-    // This test's own process, given the nice value it already has: every
-    // thread, the harness's and this one, takes it.
-    let (ready, waiting) = std::sync::mpsc::channel::<()>();
-    let (stop, stopped) = std::sync::mpsc::channel::<()>();
-    let worker = std::thread::spawn(move || {
-        let _ready = ready.send(());
-        let _stop = stopped.recv();
+#[ignore = "a child process for other tests, run by them"]
+fn two_threads() {
+    use std::io::Write as _;
+    if std::env::var_os(TWO_THREADS).is_none() {
+        return;
+    }
+    let (ready, waiting) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let nice = rustix::process::getpriority_process(None).expect("its nice");
+        // `/proc/thread-self` names this thread: `<pid>/task/<tid>`.
+        let link = std::fs::read_link("/proc/thread-self").expect("this thread");
+        let tid = link
+            .file_name()
+            .and_then(|tid| tid.to_str()?.parse().ok())
+            .and_then(Pid::from_raw)
+            .expect("its id");
+        rustix::process::setpriority_process(Some(tid), nice + WORKER_LOWER)
+            .expect("a thread may lower itself");
+        ready.send(()).expect("the main thread waits");
+        std::thread::sleep(Duration::from_secs(600));
     });
-    waiting.recv().expect("the thread runs");
-    let pid = std::process::id();
-    let me = (pid, stat_of(pid).start_ticks);
-    let nice = stat_of(pid).nice;
-    assert_eq!(actor().renice(me, nice), Ok(()));
-    stop.send(()).expect("the thread waits");
-    worker.join().expect("the thread ends");
+    waiting.recv().expect("the worker is ready");
+    println!("ready");
+    io::stdout().flush().expect("flushed");
+    std::thread::sleep(Duration::from_secs(600));
+}
+
+/// This test binary run as [`two_threads`]: a process of this test's own,
+/// whose worker runs [`WORKER_LOWER`] below its main thread.
+struct TwoThreads {
+    child: Child,
+    process: (u32, u64),
+    worker: u32,
+}
+
+impl TwoThreads {
+    /// `None` when its worker could not be lowered that far, the test
+    /// already running near the least favoured value.
+    fn start() -> Option<Self> {
+        use std::io::BufRead as _;
+        let nice = rustix::process::getpriority_process(None).expect("my nice");
+        if nice + WORKER_LOWER + 2 > i32::from(NICE_MAX) {
+            return None;
+        }
+        let mut child = Command::new(std::env::current_exe().expect("this test binary"))
+            .args([
+                "--ignored",
+                "--exact",
+                "act::tests::two_threads",
+                "--nocapture",
+            ])
+            .env(TWO_THREADS, "1")
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("the child starts");
+        let stdout = child.stdout.take().expect("its output");
+        let ready = io::BufReader::new(stdout)
+            .lines()
+            .any(|line| line.is_ok_and(|line| line == "ready"));
+        assert!(ready, "the child never became ready");
+        let pid = child.id();
+        let process = (pid, stat_of(pid).start_ticks);
+        let worker = std::fs::read_dir(format!("/proc/{pid}/task"))
+            .expect("its threads")
+            .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
+            .find(|&tid: &u32| tid != pid && nice_of(tid) == nice + WORKER_LOWER)
+            .expect("its lowered worker");
+        Some(Self {
+            child,
+            process,
+            worker,
+        })
+    }
+}
+
+impl Drop for TwoThreads {
+    fn drop(&mut self) {
+        // Only this test's own child, by its handle.
+        let _ended = self.child.kill();
+        let _reaped = self.child.wait();
+    }
+}
+
+/// Thread `tid`'s nice value.
+fn nice_of(tid: u32) -> i32 {
+    let tid = Pid::from_raw(i32::try_from(tid).expect("a pid")).expect("not 0");
+    rustix::process::getpriority_process(Some(tid)).expect("its nice")
+}
+
+#[test]
+fn lowering_moves_every_thread_not_yet_that_low() {
+    let Some(child) = TwoThreads::start() else {
+        eprintln!("skipped: this test runs too near the least favoured nice value");
+        return;
+    };
+    let (pid, worker) = (child.process.0, child.worker);
+    let main = nice_of(pid);
+    let further = main + WORKER_LOWER + 1;
+    let further_i8 = i8::try_from(further).expect("a nice value");
+    assert_eq!(actor().renice(child.process, further_i8), Ok(()));
+    assert_eq!((nice_of(pid), nice_of(worker)), (further, further));
+}
+
+#[test]
+fn lowering_never_raises_a_thread_already_lower() {
+    // The kernel would refuse the raise without `RLIMIT_NICE` room; with
+    // it, the program's own choice for its worker is still kept.
+    let Some(child) = TwoThreads::start() else {
+        eprintln!("skipped: this test runs too near the least favoured nice value");
+        return;
+    };
+    let (pid, worker) = (child.process.0, child.worker);
+    let main = nice_of(pid);
+    let between = i8::try_from(main + 1).expect("a nice value");
+    assert_eq!(actor().renice(child.process, between), Ok(()));
+    assert_eq!(
+        (nice_of(pid), nice_of(worker)),
+        (main + 1, main + WORKER_LOWER)
+    );
 }
 
 #[test]

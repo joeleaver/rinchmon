@@ -12,7 +12,7 @@
 use std::fmt;
 
 use super::credentials::{Credentials, Uids};
-use super::signal::Sig;
+use super::signal::{Effect, Sig};
 use crate::detail::Bound;
 use crate::process::ProcessState;
 
@@ -31,8 +31,14 @@ pub struct Target {
     pub state: ProcessState,
     /// Whether it is a kernel thread.
     pub kernel_thread: bool,
-    /// Its session's id.
+    /// Its session's id; 0 when its session's leader is outside
+    /// rinchmon's pid namespace.
     pub session: u32,
+    /// How many threads it has, an ended main thread among them while
+    /// another runs.
+    pub threads: u32,
+    /// The signals it handles (`SigCgt`): bit `n - 1` for signal `n`.
+    pub caught: u64,
     /// Its user ids.
     pub uids: Uids,
     /// Its main thread's nice value.
@@ -44,9 +50,23 @@ pub struct Target {
 }
 
 impl Target {
-    /// Whether it has ended, and only waits to be collected.
+    /// Whether it has ended, and only waits to be collected. Its main
+    /// thread having ended is not enough: the process lives on while
+    /// another thread runs, though its state reads as a zombie's.
     fn ended(&self) -> bool {
-        matches!(self.state, ProcessState::Zombie | ProcessState::Dead)
+        match self.state {
+            ProcessState::Dead => true,
+            ProcessState::Zombie => self.threads <= 1,
+            _ => false,
+        }
+    }
+
+    /// Whether it has a handler for `sig`.
+    fn catches(&self, sig: Sig) -> bool {
+        u32::try_from(sig.number() - 1)
+            .ok()
+            .and_then(|bit| 1_u64.checked_shl(bit))
+            .is_some_and(|mask| self.caught & mask != 0)
     }
 }
 
@@ -62,9 +82,13 @@ pub enum Refusal {
         /// Its real user id.
         uid: u32,
     },
-    /// It is the first process of rinchmon's pid namespace, which the
-    /// kernel shields from `SIGKILL` and `SIGSTOP` sent from inside it.
+    /// It is the first process of rinchmon's pid namespace, to which the
+    /// kernel delivers from inside it only the signals it handles: never
+    /// `SIGKILL` or `SIGSTOP`.
     FirstProcess,
+    /// It is rinchmon itself, which a stopping signal would freeze with
+    /// nothing left to continue it.
+    Itself,
 }
 
 impl fmt::Display for Refusal {
@@ -76,7 +100,10 @@ impl fmt::Display for Refusal {
                 write!(f, "It belongs to another user (uid {uid}).")
             }
             Self::FirstProcess => {
-                f.write_str("The system's first process cannot be killed or stopped.")
+                f.write_str("The system's first process ignores the signals it does not handle.")
+            }
+            Self::Itself => {
+                f.write_str("It is rinchmon itself: stopped, it could not be continued.")
             }
         }
     }
@@ -96,13 +123,19 @@ pub fn may_send(me: &Credentials, target: &Target, sig: Sig) -> Result<(), Refus
     if target.kernel_thread {
         return Err(Refusal::KernelThread);
     }
-    // `SIGNAL_UNKILLABLE`: the namespace's init never gets the two
-    // signals it cannot handle.
-    if target.pid == 1 && matches!(sig, Sig::Kill | Sig::Stop) {
+    // `SIGNAL_UNKILLABLE`: the namespace's init is sent, from inside
+    // the namespace, only the signals it has a handler for (`sig_task_ignored`),
+    // so never `SIGKILL` or `SIGSTOP`, which none can have.
+    if target.pid == 1 && !target.catches(sig) {
         return Err(Refusal::FirstProcess);
     }
+    if target.pid == me.pid && sig.effect() == Effect::Stops {
+        return Err(Refusal::Itself);
+    }
     // `SIGCONT` may also be sent to any process of the sender's session.
-    if sig == Sig::Cont && target.session == me.session {
+    // A session numbered 0 is one this namespace cannot see, so two such
+    // are not known to be the same.
+    if sig == Sig::Cont && target.session != 0 && target.session == me.session {
         return Ok(());
     }
     let mine = me.uids;

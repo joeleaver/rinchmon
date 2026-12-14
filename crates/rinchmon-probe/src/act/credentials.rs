@@ -54,9 +54,41 @@ pub fn parse_uids(status: &str) -> Result<Uids, ParseError> {
 /// A [`ParseError`] naming the line, when the line is missing or not
 /// hexadecimal.
 pub fn parse_effective_capabilities(status: &str) -> Result<u64, ParseError> {
-    let (number, value) = line(status, "CapEff")?;
+    hexadecimal(status, "CapEff")
+}
+
+/// The signals a process handles, from its `/proc/<pid>/status` (its
+/// `SigCgt` line): bit `n - 1` set when it has a handler for signal `n`.
+///
+/// # Errors
+///
+/// A [`ParseError`] naming the line, when the line is missing or not
+/// hexadecimal.
+pub fn parse_caught_signals(status: &str) -> Result<u64, ParseError> {
+    hexadecimal(status, "SigCgt")
+}
+
+/// How many threads a process has, from its `/proc/<pid>/status` (its
+/// `Threads` line). A main thread that has ended still counts while
+/// another runs: the process is collected only once all have ended.
+///
+/// # Errors
+///
+/// A [`ParseError`] naming the line, when the line is missing or not a
+/// number.
+pub fn parse_threads(status: &str) -> Result<u32, ParseError> {
+    let (number, value) = line(status, "Threads")?;
+    value
+        .trim()
+        .parse()
+        .map_err(|_| ParseError::new(number, "`Threads` is not a number"))
+}
+
+/// The hexadecimal mask on `status`'s `key` line.
+fn hexadecimal(status: &str, key: &str) -> Result<u64, ParseError> {
+    let (number, value) = line(status, key)?;
     u64::from_str_radix(value.trim(), 16)
-        .map_err(|_| ParseError::new(number, "`CapEff` is not hexadecimal"))
+        .map_err(|_| ParseError::new(number, format!("`{key}` is not hexadecimal")))
 }
 
 /// The line of `status` that starts `key:`, with its 1-based number and
@@ -90,6 +122,8 @@ pub fn is_initial_user_namespace(uid_map: &str) -> bool {
 /// The rights rinchmon acts with.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Credentials {
+    /// Its own pid, as its pid namespace numbers it.
+    pub pid: u32,
     /// Its user ids.
     pub uids: Uids,
     /// Its session's id.
@@ -102,8 +136,8 @@ pub struct Credentials {
 }
 
 impl Credentials {
-    /// Its credentials from its own `status`, its session id (from its
-    /// `stat`) and its `uid_map`.
+    /// Its credentials from its own `status`, its pid and session id
+    /// (from its `stat`) and its `uid_map`.
     ///
     /// A capability counts only in the initial user namespace: one held in
     /// another reaches only that namespace's processes (`CAP_KILL`) or none
@@ -113,12 +147,17 @@ impl Credentials {
     /// # Errors
     ///
     /// A [`ParseError`] when `status` lacks its `Uid` or `CapEff` line.
-    pub fn parse(status: &str, session: u32, uid_map: &str) -> Result<Self, ParseError> {
+    pub fn parse(
+        status: &str,
+        (pid, session): (u32, u32),
+        uid_map: &str,
+    ) -> Result<Self, ParseError> {
         let uids = parse_uids(status)?;
         let capabilities = parse_effective_capabilities(status)?;
         let global = is_initial_user_namespace(uid_map);
         let has = |bit: u32| global && capabilities & (1 << bit) != 0;
         Ok(Self {
+            pid,
             uids,
             session,
             cap_kill: has(CAP_KILL),
@@ -134,7 +173,8 @@ mod tests {
     /// A status as the kernel writes it, cut to the lines read here.
     const STATUS: &str = "Name:\tsleep\nUid:\t1000\t1001\t1002\t1003\n\
                           Gid:\t1000\t1000\t1000\t1000\nCapInh:\t0000000000000000\n\
-                          CapPrm:\t0000000000000000\nCapEff:\t0000000000800020\n";
+                          CapPrm:\t0000000000000000\nCapEff:\t0000000000800020\n\
+                          Threads:\t3\nSigCgt:\t0000000000004001\n";
 
     const INITIAL: &str = "         0          0 4294967295\n";
 
@@ -166,20 +206,35 @@ mod tests {
 
     #[test]
     fn capabilities_count_only_in_the_initial_namespace() {
-        let me = Credentials::parse(STATUS, 7, INITIAL).expect("credentials");
+        let me = Credentials::parse(STATUS, (42, 7), INITIAL).expect("credentials");
         assert!(me.cap_kill && me.cap_sys_nice);
-        assert_eq!(me.session, 7);
+        assert_eq!((me.pid, me.session), (42, 7));
         // A container's root: its capabilities reach only its namespace.
         let nested = "         0     100000      65536\n";
-        let me = Credentials::parse(STATUS, 7, nested).expect("credentials");
+        let me = Credentials::parse(STATUS, (42, 7), nested).expect("credentials");
         assert!(!me.cap_kill && !me.cap_sys_nice);
     }
 
     #[test]
     fn an_ordinary_user_has_no_capabilities() {
         let status = STATUS.replace("0000000000800020", "0000000000000000");
-        let me = Credentials::parse(&status, 1, INITIAL).expect("credentials");
+        let me = Credentials::parse(&status, (42, 1), INITIAL).expect("credentials");
         assert!(!me.cap_kill && !me.cap_sys_nice);
+    }
+
+    #[test]
+    fn threads_and_caught_signals_are_read() {
+        assert_eq!(parse_threads(STATUS), Ok(3));
+        // SIGHUP (1) and SIGTERM (15).
+        assert_eq!(parse_caught_signals(STATUS), Ok((1 << 0) | (1 << 14)));
+        assert_eq!(
+            parse_threads("Threads:\tmany\n"),
+            Err(ParseError::new(1, "`Threads` is not a number"))
+        );
+        assert_eq!(
+            parse_caught_signals("SigCgt:\tzz\n"),
+            Err(ParseError::new(1, "`SigCgt` is not hexadecimal"))
+        );
     }
 
     #[test]

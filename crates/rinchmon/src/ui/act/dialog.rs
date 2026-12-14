@@ -27,11 +27,12 @@ pub(in crate::ui) fn dialog(acting: Acting) -> NodeHandle {
     let (title, key) = match &ask {
         Ask::End => (format!("End {}?", named.title()), "end"),
         Ask::Kill => (format!("Kill {}?", named.title()), "kill"),
+        Ask::Stop => (format!("Stop {}?", named.title()), "stop"),
         Ask::Signal { .. } => (format!("Send a signal to {}", named.title()), "signal"),
         Ask::Priority { .. } => (format!("Priority of {}", named.title()), "priority"),
     };
     let body = match ask {
-        Ask::End | Ask::Kill => confirm(__scope, acting, &named, &ask),
+        Ask::End | Ask::Kill | Ask::Stop => confirm(__scope, acting, &named, &ask),
         Ask::Signal { allowed } => signal(__scope, acting, &named, &allowed),
         Ask::Priority { priority, limit } => nice(__scope, acting, &named, priority, limit),
     };
@@ -50,22 +51,28 @@ pub(in crate::ui) fn dialog(acting: Acting) -> NodeHandle {
     }
 }
 
-/// End or Kill: what it does, and the button that does it.
+/// End, Kill or Stop: what it does, and the button that does it.
 fn confirm(scope: &mut RenderScope, acting: Acting, named: &Named, ask: &Ask) -> NodeHandle {
     let __scope = scope;
-    let (sig, text, verb) = if *ask == Ask::Kill {
-        (
+    let (sig, text, verb) = match ask {
+        Ask::Kill => (
             Sig::Kill,
             "It will be ended at once (SIGKILL), with no chance to save its work or clean up.",
             "Kill",
-        )
-    } else {
-        (
+        ),
+        Ask::Stop => (
+            Sig::Stop,
+            "It will be paused (SIGSTOP), and answer nothing until it is continued. Stopping \
+             a part of the desktop itself, such as its compositor or panel, freezes the \
+             screen until then.",
+            "Stop",
+        ),
+        _ => (
             Sig::Term,
             "It will be asked to end (SIGTERM), and may save its work first. A program may \
              ignore the request.",
             "End",
-        )
+        ),
     };
     let request = acting.request;
     let named = named.clone();
