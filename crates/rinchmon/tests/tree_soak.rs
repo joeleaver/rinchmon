@@ -51,6 +51,7 @@ use rinchmon_probe::sampler::Config;
 
 use growth::{MAX_GROWTH, WINDOW, slope};
 use paced::Paced;
+use rinch::testing::TestApp;
 
 /// Sampling every 20 ms, sensors included: quick, so the test runs many
 /// rounds.
@@ -84,8 +85,13 @@ const MAX_NODE_GROWTH: f64 = 0.05;
 /// What Memory's tree is filtered on.
 const FILTER: &str = "e";
 
-/// Every app's name in either tree, where a click opens it.
-const NAMES: &str = ".rinchmon-apptree-row[data-depth=\"0\"] .rinchmon-apptree-name";
+/// The scroll each step through a tree takes: a few rows, less than the
+/// rows a tree shows, so that no app is scrolled past unseen.
+const SCROLL_STEP: f64 = 72.0;
+
+/// The most steps through one tree before the test gives up: far more than
+/// the fixture's apps need.
+const MAX_STEPS: usize = 200;
 
 #[test]
 #[ignore = "soak: run by the Soak CI job, in release"]
@@ -107,12 +113,8 @@ fn trees_hold_steady_under_process_churn() {
     }
     // Every app open to its processes, the pointer then off the trees so
     // that they re-sort.
-    let names = paced.app.query_all(NAMES);
-    assert!(names.len() > 4, "only {} apps to open", names.len());
-    for name in names {
-        paced.app.click_on(&name);
-        paced.app.settle();
-    }
+    let apps = open_every_app(&mut paced.app, "load") + open_every_app(&mut paced.app, "mem");
+    assert!(apps > 4, "only {apps} apps opened");
     // Memory's tree filtered on a letter most command lines hold.
     paced.app.click_on("[data-area=mem] .rinchmon-panel-title");
     paced.app.type_text(FILTER);
@@ -183,4 +185,42 @@ fn trees_hold_steady_under_process_churn() {
          process churn: {nodes:?}",
         WINDOW * WINDOWS
     );
+}
+
+/// Opens every app in the tree of `area` (`load` or `mem`) and returns how
+/// many it opened, leaving the tree scrolled back to its top.
+///
+/// The tree is a virtual list: only the rows in view are mounted, and an
+/// app opened pushes those below it out of view, unmounting them. So the
+/// closed apps are looked for again after every click, never clicked from a
+/// list read beforehand, and the tree is scrolled a few rows at a time to
+/// reach the apps below; it has reached its end when a step leaves the last
+/// row in view unchanged.
+fn open_every_app(app: &mut TestApp, area: &str) -> usize {
+    let chevrons =
+        format!("[data-area={area}] .rinchmon-apptree-row[data-depth=\"0\"] .rinchmon-chevron");
+    let rows = format!("[data-area={area}] .rinchmon-apptree-row");
+    let body = format!("[data-area={area}] .rinchmon-apptree-body");
+    let last = |app: &TestApp| app.query_all(&rows).last().map(|row| app.text(row));
+    let mut opened = 0;
+    for _ in 0..MAX_STEPS {
+        while let Some(closed) = app
+            .query_all(&chevrons)
+            .into_iter()
+            .find(|chevron| app.text(chevron) == "▸")
+        {
+            app.click_on(&closed);
+            app.settle();
+            opened += 1;
+        }
+        let before = last(app);
+        app.wheel_on(body.as_str(), 0.0, SCROLL_STEP);
+        app.settle();
+        if last(app) == before {
+            app.wheel_on(body.as_str(), 0.0, -1e6);
+            app.settle();
+            return opened;
+        }
+    }
+    panic!("{area}'s tree did not reach its end in {MAX_STEPS} steps");
 }
