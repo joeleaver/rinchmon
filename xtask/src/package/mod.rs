@@ -115,7 +115,6 @@ pub(crate) fn run(root: &Path, out: &Path, formats: &[Format]) -> Result<Vec<Pat
             destdir: &dir,
         },
     )?;
-    validate_metadata(&dir)?;
     settle(&dir, epoch)?;
     fs::create_dir_all(out).map_err(io_at(out))?;
 
@@ -140,22 +139,6 @@ pub(crate) fn run(root: &Path, out: &Path, formats: &[Format]) -> Result<Vec<Pat
         });
     }
     Ok(written)
-}
-
-/// Checks the staged desktop entry and metainfo with their specifications'
-/// own validators, which software centres and distributions also run.
-fn validate_metadata(dir: &Path) -> Result<(), Error> {
-    let share = dir.join("usr/share");
-    let app = dist::APP_ID;
-    cmd::run(
-        Command::new("desktop-file-validate")
-            .arg(share.join(format!("applications/{app}.desktop"))),
-    )?;
-    cmd::run(
-        Command::new("appstreamcli")
-            .args(["validate", "--no-net", "--explain"])
-            .arg(share.join(format!("metainfo/{app}.metainfo.xml"))),
-    )
 }
 
 /// The time packages are stamped with: `SOURCE_DATE_EPOCH` if it is set, as

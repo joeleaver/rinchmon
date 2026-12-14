@@ -21,6 +21,12 @@ profile (release, with symbols stripped, and no features, so never
 | `share/licenses/rinchmon/LICENSE-{APACHE,MIT}` | the repository |
 | `share/licenses/rinchmon/THIRD-PARTY-LICENSES` | `cargo about` |
 
+The desktop entry and the metainfo are checked by their specifications'
+validators (`desktop-file-validate`, `appstreamcli validate`) in CI on
+every push, and again as shipped in the release workflow. They are not
+checked during the build, because the oldest build image's `appstreamcli`
+predates tags the metainfo uses.
+
 Everything under `assets/` is installed under `share/` at the same relative
 path, so a new asset needs no code. The list is tested in
 `xtask/src/dist_tests.rs`. `THIRD-PARTY-LICENSES` holds the notice of every
@@ -33,12 +39,10 @@ It needs [`cargo-about`](https://github.com/EmbarkStudios/cargo-about) 0.9
 Every format is made from this one layout, so no file is listed twice:
 
 - `cargo xtask package [--out <dir>] [deb] [rpm] [tar]` stages the layout
-  with prefix `/usr`, validates the desktop entry
-  (`desktop-file-validate`) and the metainfo (`appstreamcli validate`), then
-  builds each format from it with `dpkg-deb`, `rpmbuild` and `tar`. Besides
-  `cargo-about` it needs `dpkg-dev`, `rpm`, `desktop-file-utils` and
-  `appstream` (the Debian package names), as
-  `packaging/ci/install-build-deps.sh` installs them.
+  with prefix `/usr` and builds each format from it with `dpkg-deb`,
+  `rpmbuild` and `tar`. Besides `cargo-about` it needs `dpkg-dev` and `rpm`
+  (the Debian package names), as `packaging/ci/install-build-deps.sh`
+  installs them.
 - The Arch PKGBUILDs run `cargo xtask dist` (source) or unpack the release
   tarball (`-bin`) and copy the tree into `$pkgdir`.
 

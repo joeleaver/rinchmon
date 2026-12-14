@@ -115,10 +115,18 @@ jobs:
         with:
           name: packages-x86_64
           path: dist
-      - name: Install lintian
+      - name: Install lintian and the metadata validators
         run: |
           apt-get update
-          apt-get install --yes --no-install-recommends lintian
+          apt-get install --yes --no-install-recommends lintian appstream desktop-file-utils
+      # The desktop entry and metainfo as shipped, by a current validator: the
+      # build image's is too old to know today's AppStream tags.
+      - name: Validate the shipped desktop entry and metainfo
+        run: |
+          mkdir unpacked
+          dpkg-deb --extract dist/*.deb unpacked
+          desktop-file-validate unpacked/usr/share/applications/*.desktop
+          appstreamcli validate --no-net --explain unpacked/usr/share/metainfo/*.metainfo.xml
       # initial-upload-closes-no-bugs is for uploads to Debian's archive,
       # which close an ITP bug; this package is not one.
       - run: lintian --fail-on error,warning --info --suppress-tags initial-upload-closes-no-bugs dist/*.deb

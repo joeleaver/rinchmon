@@ -19,10 +19,10 @@ CARGO_ABOUT_VERSION=0.9.3
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 # The build: a C toolchain for build scripts, Python for stylo's (rinch's
-# CSS engine), and fontconfig, which the binary links. Packaging: dpkg-dev (dpkg-shlibdeps), rpm (rpmbuild), and
-# the desktop entry's and metainfo's validators.
+# CSS engine), and fontconfig, which the binary links. Packaging: dpkg-dev
+# (dpkg-shlibdeps) and rpm (rpmbuild).
 apt-get install --yes --no-install-recommends \
-  appstream ca-certificates curl desktop-file-utils dpkg-dev file gcc git \
+  ca-certificates curl dpkg-dev file gcc git \
   libc6-dev libfontconfig-dev pkg-config python3 rpm xz-utils
 
 arch=$(uname -m)
