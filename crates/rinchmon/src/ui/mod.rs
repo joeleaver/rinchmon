@@ -15,6 +15,7 @@
 //! Changing how often to sample or how much history to keep starts the
 //! overview afresh, with a new sampler and histories of the new size.
 
+mod act;
 mod apptree;
 mod bar;
 mod cards;
@@ -224,6 +225,8 @@ pub fn Overview(
     let source = &run.source.0;
     // What the detail dialog reads its process from.
     let detail_source = Source::clone(source);
+    // What the trees' rows act on their processes with.
+    let acting = create_context(act::Acting::new(source));
     let collectors = Collectors::new(source).with_processes(source, plan, demand);
     let started = Sampler::start_with(collectors, run.sampling, move |sample| {
         posting.post(sample, SystemTime::now(), |posted| tick.send(posted));
@@ -283,6 +286,10 @@ pub fn Overview(
             if open.is_open() {
                 {detail::dialog(__scope, data, open, &detail_source)}
             }
+            if acting.request.with(Option::is_some) {
+                {act::dialog(__scope, acting)}
+            }
+            {act::notice(__scope, acting)}
         }
     }
 }

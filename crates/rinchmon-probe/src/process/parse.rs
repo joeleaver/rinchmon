@@ -56,6 +56,10 @@ pub struct ProcStat {
     /// Its parent's pid: 0 for the first process and for the kernel's
     /// thread starter.
     pub ppid: u32,
+    /// The id of its session (`setsid(2)`): the pid of the session's
+    /// leader, as the reader's pid namespace numbers it; 0 for a kernel
+    /// thread.
+    pub session: u32,
     /// Whether it is a kernel thread, with no user code and no memory of
     /// its own.
     pub kernel_thread: bool,
@@ -129,6 +133,7 @@ pub fn parse_stat(text: &str) -> Result<(ProcStat, &str), ParseError> {
         value
     };
     let ppid = counter(field(4), 1, "ppid")?;
+    let session = counter(field(6), 1, "session")?;
     let flags = counter(field(9), 1, "flags")?;
     let user_ticks = counter(field(14), 1, "utime")?;
     let system_ticks = counter(field(15), 1, "stime")?;
@@ -143,6 +148,7 @@ pub fn parse_stat(text: &str) -> Result<(ProcStat, &str), ParseError> {
     let stat = ProcStat {
         state,
         ppid: narrow(ppid, "ppid")?,
+        session: narrow(session, "session")?,
         kernel_thread: flags & PF_KTHREAD != 0,
         user_ticks,
         system_ticks,

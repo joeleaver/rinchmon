@@ -281,7 +281,8 @@
 .rinchmon .rinchmon-panel-body>.rinchmon-plot>.rinchmon-graph{flex:1 1 48px;min-height:48px;height:48px}
 .rinchmon-hover-card{z-index:3}
 /* Layers, lowest first: pinned table headers 1, row menus and name cards 2, the graph readout 3,
-   then the dialog's scrim 10 and the dialog 11, above everything in the window */
+   then the dialog's scrim 10 and the dialog 11, above everything in the window, and an action's
+   notice 12 */
 .rinchmon-scrim{z-index:10}
 .rinchmon-dialog{z-index:11}
 
@@ -335,6 +336,19 @@
   background:var(--rinchmon-color-surface);border:1px solid var(--rinchmon-color-hover-border);border-radius:var(--rinch-radius-sm);
   box-shadow:var(--rinchmon-shadow-dialog)}
 .rinchmon-row-menu-item{font:inherit;text-align:left;color:var(--rinch-color-text);background:none;border:0;border-radius:var(--rinch-radius-sm);padding:4px 8px}
+.rinchmon-row-menu-item[disabled]{color:var(--rinch-color-dimmed)}
+/* why the unavailable actions are: under them, small */
+.rinchmon-row-menu-note{margin:4px 8px 2px;max-width:220px;font-size:var(--rinch-font-size-xs);color:var(--rinch-color-dimmed)}
+/* acting on a process: the confirmation, and the outcome at the window's foot */
+.rinchmon-act-text{margin:0}
+.rinchmon-button[disabled]{color:var(--rinch-color-dimmed)}
+.rinchmon-button-danger{color:#fcfcfc;background:var(--rinchmon-color-gauge-hot);border-color:var(--rinchmon-color-gauge-hot)}
+.rinchmon-notice{position:absolute;right:16px;bottom:16px;z-index:12;max-width:480px;display:flex;align-items:flex-start;gap:12px;
+  padding:10px 12px;background:var(--rinchmon-color-surface);border:1px solid var(--rinchmon-color-hover-border);
+  border-left:3px solid var(--rinchmon-color-accent);border-radius:var(--rinch-radius-md);box-shadow:var(--rinchmon-shadow-dialog)}
+.rinchmon-notice[data-failed=true]{border-left-color:var(--rinchmon-color-gauge-hot)}
+.rinchmon-notice-text{flex:1;min-width:0}
+.rinchmon-notice-close{font:inherit;color:var(--rinch-color-dimmed);background:none;border:0;padding:0 2px}
 /* a process in detail: a tab for each part, the one shown scrolling under the head */
 .rinchmon-dialog.rinchmon-process{top:40px;bottom:40px;width:900px;margin-left:-450px;display:flex;flex-direction:column}
 .rinchmon-detail-titles{display:flex;flex-direction:column;gap:2px;min-width:0}

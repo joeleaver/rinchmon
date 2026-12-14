@@ -27,6 +27,7 @@ use rinchmon_probe::sampler::SharedDemand;
 
 pub(super) use filter::{TreeFilter, filter_field};
 
+use super::act::Acting;
 use super::detail::Open;
 use super::{Choices, Data};
 use crate::apptable::{AppTable, Row, RowId};
@@ -141,6 +142,8 @@ pub(super) struct Tree {
     menu: Signal<Option<RowId>>,
     /// The process whose history is open.
     open: Open,
+    /// What acts on a process.
+    acting: Acting,
     /// What is typed to filter it.
     filter: TreeFilter,
 }
@@ -204,6 +207,7 @@ pub(super) fn tree(data: Data, kind: TreeKind, filter: TreeFilter) -> NodeHandle
         lines,
         menu: filter.menu,
         open: use_context::<Open>(),
+        acting: use_context::<Acting>(),
         filter,
     };
     // Held still while the pointer is over it.

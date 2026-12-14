@@ -15,6 +15,7 @@ fn stat_of_a_claude_code_session() {
         ProcStat {
             state: ProcessState::Running,
             ppid: 2_537_082,
+            session: 2_537_082,
             kernel_thread: false,
             user_ticks: 851,
             system_ticks: 147,

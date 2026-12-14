@@ -20,6 +20,7 @@
 //! once a second by default, takes the rates against the sample before, and
 //! hands each sample to a callback.
 
+pub mod act;
 pub mod apps;
 mod chip_parent;
 pub mod cpu;
