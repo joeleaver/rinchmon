@@ -10,7 +10,8 @@ Written in Rust.
   `Personal/rinchmon`, read through the Pimble MCP tools. Start with its
   Board (what is in flight and what is next) and its Design. It is the only
   copy: don't recreate plan or design files in this repository.
-- **This repository** holds the code, its rustdoc, the README and these rules.
+- **This repository** holds the code, its rustdoc, the README, the user
+  docs it links to under `docs/`, and these rules.
 - **GitHub issues** are for issues filed from outside. Internal work is
   tracked on the Pimble Board.
 
