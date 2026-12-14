@@ -7,10 +7,13 @@
 //! unavailable, with the reason. End and Kill, a chosen signal and a new
 //! priority are confirmed in a dialog that names the process and its pid
 //! ([`dialog`]); Stop and Continue act at once. Every outcome, done or
-//! refused, is told in a notice ([`notice`]).
+//! refused, is told in a notice ([`notice`]). End tree and Kill tree act
+//! on a process and every process under it, or on an app's processes
+//! ([`tree`]).
 
 mod dialog;
 mod notice;
+mod tree;
 
 use std::cell::RefCell;
 
@@ -22,6 +25,7 @@ use rinchmon_probe::process::ProcessState;
 
 pub(super) use dialog::dialog;
 pub(super) use notice::notice;
+pub(super) use tree::{Subject, offer as tree_offer};
 
 /// How long a notice of something done stays, in milliseconds; one of
 /// something refused stays until it is closed.
@@ -66,13 +70,18 @@ pub(super) enum Ask {
     },
 }
 
-/// A dialog's question about a process.
+/// A dialog's question.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Request {
-    /// The process.
-    pub(super) named: Named,
-    /// What is asked.
-    pub(super) ask: Ask,
+pub(super) enum Request {
+    /// About one process.
+    Process {
+        /// The process.
+        named: Named,
+        /// What is asked.
+        ask: Ask,
+    },
+    /// Ending a process tree.
+    Tree(tree::TreeAsk),
 }
 
 /// The outcome of an action, told in a notice.
@@ -177,7 +186,7 @@ impl Acting {
 
     /// Asks, in the dialog, to confirm `ask` for `named`.
     pub(super) fn ask(self, named: Named, ask: Ask) {
-        self.request.set(Some(Request { named, ask }));
+        self.request.set(Some(Request::Process { named, ask }));
     }
 
     /// Asks to confirm sending `named` a signal, offering those it may be

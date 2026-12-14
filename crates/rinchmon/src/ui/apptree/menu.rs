@@ -1,19 +1,21 @@
 //! A row's ⋯ menu: what can be done with the row. The actions are one
-//! list, [`Action::ALL`], all of them a process's; the menu lists those
-//! that apply to its row's process as it stands. It opens from the row's ⋯
-//! button or a right-click on the row.
+//! list, [`Action::ALL`]; the menu lists those that apply to its row as it
+//! stands. A process row has a process's actions, and End tree and Kill
+//! tree when processes run under it; an app row has End tree and Kill tree
+//! for every process it groups. It opens from the row's ⋯ button or a
+//! right-click on the row.
 //!
-//! A process's actions past Details are read when the menu opens
-//! ([`Standing`]): one rinchmon may not take is listed unavailable, and
-//! the menu's foot says why.
+//! What may be done is read when the menu opens ([`Standing`], and the
+//! tree's plan): an action rinchmon may not take is listed unavailable,
+//! and the menu's foot says why.
 
 use rinch::prelude::*;
-use rinchmon_probe::act::Sig;
+use rinchmon_probe::act::{Ending, Scope, Sig, TreePlan};
 
 use super::Tree;
 use super::card::Place;
-use crate::apptable::{Row, RowId};
-use crate::ui::act::{Ask, Named, Standing};
+use crate::apptable::{AppTable, Row, RowId};
+use crate::ui::act::{Ask, Named, Standing, Subject, tree_offer};
 
 /// Something that can be done with a row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +26,12 @@ pub(super) enum Action {
     End,
     /// Kills a process, once confirmed (`SIGKILL`).
     Kill,
+    /// Asks a process and every process under it, or an app's processes,
+    /// to end, once confirmed.
+    EndTree,
+    /// Kills a process and every process under it, or an app's
+    /// processes, once confirmed.
+    KillTree,
     /// Stops a process (`SIGSTOP`); offered while it is not stopped.
     Stop,
     /// Continues a stopped process (`SIGCONT`); offered while it is.
@@ -36,10 +44,12 @@ pub(super) enum Action {
 
 impl Action {
     /// Every action, in the menu's order.
-    pub(super) const ALL: [Self; 7] = [
+    pub(super) const ALL: [Self; 9] = [
         Self::Details,
         Self::End,
         Self::Kill,
+        Self::EndTree,
+        Self::KillTree,
         Self::Stop,
         Self::Continue,
         Self::Priority,
@@ -52,6 +62,8 @@ impl Action {
             Self::Details => "Details",
             Self::End => "End…",
             Self::Kill => "Kill…",
+            Self::EndTree => "End tree…",
+            Self::KillTree => "Kill tree…",
             Self::Stop => "Stop…",
             Self::Continue => "Continue",
             Self::Priority => "Change priority…",
@@ -65,6 +77,8 @@ impl Action {
             Self::Details => "details",
             Self::End => "end",
             Self::Kill => "kill",
+            Self::EndTree => "end-tree",
+            Self::KillTree => "kill-tree",
             Self::Stop => "stop",
             Self::Continue => "continue",
             Self::Priority => "priority",
@@ -72,9 +86,25 @@ impl Action {
         }
     }
 
-    /// Whether it is listed for a process that stands as `standing`, and
-    /// if so whether it may be taken, or why not.
-    fn offer(self, standing: &Standing) -> Option<Result<(), String>> {
+    /// The tree action's signal; `None` for a process's own action.
+    fn ending(self) -> Option<Ending> {
+        match self {
+            Self::EndTree => Some(Ending::End),
+            Self::KillTree => Some(Ending::Kill),
+            _ => None,
+        }
+    }
+
+    /// Whether it is listed for a row read as `read`, and if so whether it
+    /// may be taken, or why not.
+    fn offer(self, read: &Read) -> Option<Result<(), String>> {
+        if let Some(ending) = self.ending() {
+            return match read.tree.as_ref()? {
+                Ok(plan) => Some(tree_offer(plan, ending)),
+                Err(why) => Some(Err(why.clone())),
+            };
+        }
+        let standing = read.standing.as_ref()?;
         match self {
             Self::Details => Some(Ok(())),
             Self::End => Some(standing.signal(Sig::Term)),
@@ -89,27 +119,25 @@ impl Action {
                     .find(Result::is_ok)
                     .unwrap_or_else(|| standing.signal(Sig::Term)),
             ),
+            Self::EndTree | Self::KillTree => None,
         }
     }
 
     /// Does it with row `id` of `tree`, if the row is still there.
     pub(super) fn run(self, tree: Tree, id: RowId) {
+        if let Some(ending) = self.ending() {
+            run_tree(tree, id, ending);
+            return;
+        }
         let found = tree.data.latest.with(|frame| {
             let (_, row) = frame.apps.find(id)?;
-            // Its app is the row at the top of its branch.
-            let mut app = row;
-            while let Some(parent) = app.parent {
-                app = frame.apps.row(parent)?;
-            }
-            let text = |row: &Row| frame.apps.text(row.label).to_owned();
-            let tag = frame.apps.text(row.tag);
-            // The actions name it as its row does: its label, then its tag.
-            let named = if tag.is_empty() {
-                text(row)
-            } else {
-                format!("{} · {tag}", text(row))
-            };
-            Some((row.process?, text(row), named, text(app)))
+            let app = frame.apps.row(app_of(&frame.apps, row)?)?;
+            Some((
+                row.process?,
+                frame.apps.text(row.label).to_owned(),
+                named(&frame.apps, row),
+                frame.apps.text(app.label).to_owned(),
+            ))
         });
         let Some((process, label, named, app)) = found else {
             return;
@@ -127,14 +155,99 @@ impl Action {
             Self::Continue => acting.send(&named, Sig::Cont),
             Self::Priority => acting.ask_priority(named),
             Self::Signal => acting.ask_signal(named),
+            Self::EndTree | Self::KillTree => {}
         }
     }
 
-    /// Whether `row` has actions, so it has a menu: every action is a
-    /// process's.
+    /// Whether `row` has actions, so it has a menu: a process's, or an
+    /// app's tree.
     pub(super) fn any_for(row: &Row) -> bool {
-        row.process.is_some()
+        row.process.is_some() || row.parent.is_none()
     }
+}
+
+/// The index of the app row at the top of `row`'s branch.
+fn app_of(table: &AppTable, row: &Row) -> Option<u32> {
+    let mut at = table.find(row.id)?.0;
+    let mut app = row;
+    while let Some(parent) = app.parent {
+        at = parent;
+        app = table.row(parent)?;
+    }
+    Some(at)
+}
+
+/// `row` named as the actions name it: its label, then its tag.
+fn named(table: &AppTable, row: &Row) -> String {
+    let label = table.text(row.label);
+    let tag = table.text(row.tag);
+    if tag.is_empty() {
+        label.to_owned()
+    } else {
+        format!("{label} · {tag}")
+    }
+}
+
+/// What row `id` is, as a tree's action names and reads it.
+enum Whole {
+    /// A process row: the process and everything under it.
+    Process(Named),
+    /// An app row: its name, and every process of it still running.
+    App(String, Vec<(u32, u64)>),
+}
+
+impl Whole {
+    /// Row `id` of `table`, if it is there.
+    fn of(table: &AppTable, id: RowId) -> Option<Self> {
+        let (at, row) = table.find(id)?;
+        if let Some(process) = row.process {
+            return Some(Self::Process(Named {
+                process,
+                label: named(table, row),
+            }));
+        }
+        let mut processes = Vec::new();
+        let mut pending = vec![at];
+        while let Some(parent) = pending.pop() {
+            for (child_at, child) in table.children(parent) {
+                if let (Some(process), None) = (child.process, child.ended) {
+                    processes.push(process);
+                }
+                pending.push(child_at);
+            }
+        }
+        Some(Self::App(table.text(row.label).to_owned(), processes))
+    }
+
+    fn scope(&self) -> Scope<'_> {
+        match self {
+            Self::Process(named) => Scope::Under(named.process),
+            Self::App(_, processes) => Scope::Group(processes),
+        }
+    }
+}
+
+/// Asks to confirm ending row `id`'s tree with `ending`, if the row is
+/// still there.
+fn run_tree(tree: Tree, id: RowId, ending: Ending) {
+    let Some(whole) = tree.data.latest.with(|frame| Whole::of(&frame.apps, id)) else {
+        return;
+    };
+    let scope = whole.scope();
+    let subject = match &whole {
+        Whole::Process(named) => Subject::Process(named.clone()),
+        Whole::App(name, _) => Subject::App(name.clone()),
+    };
+    tree.acting.ask_tree(subject, scope, ending);
+}
+
+/// What a menu read of its row when it opened.
+struct Read {
+    /// A process row's standing; `None` for an app.
+    standing: Option<Standing>,
+    /// Its tree, when it has one: an app's processes, or a process's with
+    /// processes under it; or why it could not be read.
+    tree: Option<Result<TreePlan, String>>,
 }
 
 /// An action as a menu lists it.
@@ -150,21 +263,34 @@ struct Item {
 /// The items of row `id`'s menu, read now, and the reasons the
 /// unavailable ones give, each once.
 fn items(tree: Tree, id: RowId) -> (Vec<Item>, Vec<String>) {
-    let process = tree.data.latest.with(|frame| {
-        frame
-            .apps
-            .find(id)
-            .filter(|(_, row)| Action::any_for(row))
-            .and_then(|(_, row)| row.process)
+    let found = tree.data.latest.with(|frame| {
+        let (_, row) = frame.apps.find(id)?;
+        Action::any_for(row).then(|| (Whole::of(&frame.apps, id), row.children > 0))
     });
-    let Some(process) = process else {
+    let Some((Some(whole), has_rows_under)) = found else {
         return (Vec::new(), Vec::new());
     };
-    let standing = tree.acting.standing(process);
+    let acting = tree.acting;
+    let plan = acting.plan_tree(whole.scope());
+    let read = match &whole {
+        Whole::Process(named) => Read {
+            standing: Some(acting.standing(named.process)),
+            // Offered where processes run under it; when that could not
+            // be read, where its row has rows under it.
+            tree: match plan {
+                Ok(plan) => (plan.len() > 1).then_some(Ok(plan)),
+                Err(why) => has_rows_under.then_some(Err(why)),
+            },
+        },
+        Whole::App(..) => Read {
+            standing: None,
+            tree: Some(plan),
+        },
+    };
     let items: Vec<Item> = Action::ALL
         .into_iter()
         .filter_map(|action| {
-            let offer = action.offer(&standing)?;
+            let offer = action.offer(&read)?;
             Some(Item {
                 action,
                 available: offer.is_ok(),

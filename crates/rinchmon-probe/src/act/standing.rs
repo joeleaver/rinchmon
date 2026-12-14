@@ -53,7 +53,7 @@ impl Target {
     /// Whether it has ended, and only waits to be collected. Its main
     /// thread having ended is not enough: the process lives on while
     /// another thread runs, though its state reads as a zombie's.
-    fn ended(&self) -> bool {
+    pub(super) fn ended(&self) -> bool {
         match self.state {
             ProcessState::Dead => true,
             ProcessState::Zombie => self.threads <= 1,

@@ -32,10 +32,19 @@
 //!   process of the same user, which would then be changed too; and a
 //!   thread made during the change keeps its creator's earlier value if
 //!   its creator had not been changed yet.
+//!
+//! A process tree is ended in four steps, so that none of it escapes by
+//! forking or by being respawned: it is planned ([`Actor::plan_tree`],
+//! fixed when the person confirms it), then stopped, ended and continued
+//! ([`Actor::end_tree`]); the `sweep` module tells how, and what can still
+//! slip through.
 
 mod credentials;
+mod family;
 mod signal;
 mod standing;
+mod sweep;
+mod tree;
 
 use std::fmt;
 use std::io;
@@ -51,6 +60,8 @@ pub use credentials::{
 };
 pub use signal::{Effect, Sig};
 pub use standing::{NICE_MAX, NICE_MIN, Priority, Refusal, Target, may_send, priority};
+pub use sweep::{STOP_WAIT, TreeOutcome};
+pub use tree::{Assessment, Ending, Scope, Skip, TreePlan};
 
 use crate::detail::{Bound, Limits};
 use crate::error::{ParseError, Unavailable};
@@ -126,6 +137,10 @@ pub struct Actor {
     limits: Limits,
     lister: Lister,
     tids: Vec<u32>,
+    /// Every pid in `/proc`, as a tree's listing reads them.
+    pids: Vec<u32>,
+    /// Every process, as a tree's last listing saw it.
+    seen: Vec<family::Seen>,
 }
 
 impl Actor {
@@ -140,6 +155,8 @@ impl Actor {
             limits: Limits::default(),
             lister: Lister::new(),
             tids: Vec::new(),
+            pids: Vec::new(),
+            seen: Vec::new(),
         }
     }
 

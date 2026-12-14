@@ -66,8 +66,8 @@ fn unavailable(app: &TestApp) -> Vec<Option<String>> {
 fn a_process_history_opens_from_its_row_menu_and_stays_once_it_ends() {
     let (machine, mut app) = claude_opened(QUICK, |_| Ok(())).expect("the desktop copied");
 
-    // A process's row has the ⋯ button, an app's has none: the one action,
-    // its detail, is a process's.
+    // A process's row has the ⋯ button, and so does an app's, for its
+    // tree's actions.
     point_at_process(&mut app);
     assert_eq!(
         attributes(
@@ -83,7 +83,7 @@ fn a_process_history_opens_from_its_row_menu_and_stays_once_it_ends() {
         "data-has",
     );
     assert!(
-        apps.iter().all(|has| has.as_deref() == Some("false")),
+        !apps.is_empty() && apps.iter().all(|has| has.as_deref() == Some("true")),
         "{apps:?}"
     );
     app.click_on(format!("{ITS_ROW} .rinchmon-apptree-actions").as_str());
@@ -151,18 +151,23 @@ fn right_click_opens_a_process_menu_and_esc_closes_its_history() {
         Ok(())
     })
     .expect("the desktop copied");
-    // An app's row has nothing to do with it, so no menu.
+    // An app's row has only its tree's actions: no history of its own.
     let Some(claude) = row(&app, "Claude") else {
         panic!("no Claude row in {:?}", texts(&app, LOAD_LABELS));
     };
-    let rows = app.query_all("[data-area=load] .rinchmon-apptree-row");
-    let (x, y) = app.center(&rows[claude]);
+    let names = app.query_all("[data-area=load] .rinchmon-apptree-name");
+    let (x, y) = app.center(&names[claude]);
     app.right_click(x, y);
-    app.settle();
-    assert!(
-        app.query_all(".rinchmon-row-menu").is_empty(),
-        "an app's row has a menu"
+    wait_for(&mut app, "its menu", |app| {
+        !app.query_all(".rinchmon-row-menu").is_empty()
+    });
+    assert_eq!(
+        texts(&app, ".rinchmon-row-menu-item"),
+        ["End tree…", "Kill tree…"]
     );
+    app.press_key("Escape");
+    app.settle();
+    assert!(app.query_all(".rinchmon-row-menu").is_empty());
 
     point_at_process(&mut app);
     let its_row = app.query_all(ITS_ROW);
