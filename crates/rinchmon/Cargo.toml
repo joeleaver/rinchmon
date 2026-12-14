@@ -19,6 +19,7 @@ resvg.workspace = true
 
 [dev-dependencies]
 png.workspace = true
+resvg.workspace = true
 rinch = { workspace = true, features = ["theme", "testing"] }
 rustix = { workspace = true, features = ["time"] }
 tempfile.workspace = true

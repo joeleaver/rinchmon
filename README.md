@@ -158,9 +158,11 @@ are laid out as the freedesktop `hicolor` theme, under
 
 The window carries the logo as its icon, rendered from the SVG at build
 time. On Wayland a compositor finds a window's icon through the desktop
-entry named after its app id. Until rinchmon is packaged with one, rinch
-writes a hidden entry and a copy of the icon under
-`~/.local/share` (`$XDG_DATA_HOME`) when the window opens.
+entry named after its app id. Until rinchmon is installed with a
+system-wide entry, rinch writes a copy of the icon to
+`$XDG_DATA_HOME/rinch/icons` and a hidden entry naming it to
+`$XDG_DATA_HOME/applications` (`~/.local/share` by default) when the window
+opens.
 
 ## Building
 

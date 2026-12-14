@@ -21,8 +21,10 @@ pub const APP_ID: &str = env!("RINCHMON_APP_ID");
 /// [`APP_ID`]) drawn 256 pixels a side as a PNG, by the build script. rinch
 /// sets it as the window's icon on X11. On Wayland, where a window has no
 /// icon of its own, the compositor finds it through the desktop entry named
-/// after the app id: an installed one, or else a hidden one rinch writes,
-/// with this PNG, under `$XDG_DATA_HOME`.
+/// after the app id. Unless a system-wide entry for the app id is installed,
+/// rinch writes a copy of this PNG to `$XDG_DATA_HOME/rinch/icons` and a
+/// hidden entry naming it to `$XDG_DATA_HOME/applications` when the window
+/// first opens, under X11 too.
 pub const WINDOW_ICON: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/window-icon.png"));
 
 /// The window: titled, with the app id and icon, and sized to show the whole

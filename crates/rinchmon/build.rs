@@ -16,8 +16,9 @@ use resvg::{tiny_skia, usvg};
 /// name its desktop entry and icons are installed under.
 const APP_ID: &str = "io.github.joeleaver.rinchmon";
 
-/// The window icon's side, in pixels: what rinch installs on Wayland and the
-/// largest size a taskbar asks X11 for.
+/// The window icon's side, in pixels: the size rinch scales the copy it
+/// installs for Wayland to, so nothing is lost there, and sharp on a
+/// high-DPI taskbar.
 const WINDOW_ICON_SIZE: u32 = 256;
 
 fn main() -> Result<(), Box<dyn Error>> {

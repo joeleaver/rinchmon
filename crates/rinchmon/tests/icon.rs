@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use resvg::usvg;
 use rinchmon::app::{APP_ID, WINDOW_ICON, window_props};
 use rinchmon::settings::Settings;
 
@@ -45,8 +46,15 @@ fn the_icon_theme_files_are_named_after_the_app_id() {
         hicolor().join(format!("scalable/apps/{APP_ID}.svg")),
         hicolor().join(format!("symbolic/apps/{APP_ID}-symbolic.svg")),
     ] {
-        let svg =
-            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        assert!(svg.starts_with("<svg "), "{} is an SVG", path.display());
+        let svg = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let tree = usvg::Tree::from_data(&svg, &usvg::Options::default())
+            .unwrap_or_else(|e| panic!("{} is an SVG: {e}", path.display()));
+        let size = tree.size();
+        assert_eq!(size.width(), size.height(), "{} is square", path.display());
+        assert!(
+            tree.root().has_children(),
+            "{} draws something",
+            path.display()
+        );
     }
 }
