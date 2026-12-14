@@ -212,13 +212,11 @@ impl Graphed {
 
     /// Which of its series the machine had at each sample, as bits in
     /// series order, for a graph whose series come and go: not a zram store
-    /// without zram, nor a kind of device without a temperature sensor, nor
-    /// threads waiting for a CPU on a kernel that does not count them.
+    /// without zram, nor a kind of device without a temperature sensor.
     /// `None` for a graph that always has all of them.
     #[must_use]
     pub fn had<'a>(&self, store: &'a Store) -> Option<&'a History<u8>> {
         match self {
-            Self::Load => Some(&store.load_had),
             Self::Memory => Some(&store.memory_had),
             Self::Temperatures => Some(&store.temperatures_had),
             _ => None,

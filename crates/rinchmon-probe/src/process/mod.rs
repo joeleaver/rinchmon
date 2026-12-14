@@ -48,6 +48,7 @@ mod parse;
 mod points;
 mod project;
 mod reader;
+pub mod run_delay;
 mod stale;
 
 pub use history::{HistoryShape, Point, Points, ProcessHistories, SPARE_COLUMNS, Unread};

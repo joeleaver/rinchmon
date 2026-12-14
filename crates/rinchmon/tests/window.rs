@@ -165,14 +165,7 @@ fn what_is_unavailable_is_a_dash_with_the_reason() {
             texts(&app, &selector).iter().all(|value| value == "–"),
             "{card}"
         );
-        let mut titles = attributes(&app, &selector, "title");
-        if card == "load" {
-            // With no /proc/schedstat, waiting is not provided by this
-            // kernel, rather than unreadable.
-            let waiting = titles.remove(1);
-            let not_provided = format!("Not available: {}", Unavailable::NotProvided);
-            assert_eq!(waiting.as_deref(), Some(not_provided.as_str()));
-        }
+        let titles = attributes(&app, &selector, "title");
         assert!(
             titles
                 .iter()

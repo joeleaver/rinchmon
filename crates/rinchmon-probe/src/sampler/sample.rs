@@ -45,10 +45,6 @@ pub struct Sample<'a> {
     /// How many CPUs are online, from `/sys/devices/system/cpu/online`:
     /// the threads the machine can run at once.
     pub online_cpus: Result<u32, Unavailable>,
-    /// Threads waiting for a CPU, on average since the sample before, from
-    /// `/proc/schedstat`'s run-queue wait. `None` when there is no earlier
-    /// reading to take it from.
-    pub waiting: Result<Option<f32>, Unavailable>,
     /// The host name; `None` when none is set.
     pub hostname: Result<Option<&'a str>, Unavailable>,
     /// Time since boot, from `/proc/uptime`.

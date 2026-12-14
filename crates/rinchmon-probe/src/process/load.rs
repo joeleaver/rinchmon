@@ -3,6 +3,8 @@
 
 use std::time::{Duration, Instant};
 
+use super::run_delay::RunDelays;
+
 /// A process's CPU over the last interval, each as an average number of
 /// threads: 1.0 is one thread's worth for the whole interval, so a figure
 /// can exceed 1 for a process with many threads.
@@ -16,7 +18,10 @@ pub struct ProcessLoad {
     /// interval between the last two reads of its threads
     /// ([`Reads::waiting_of`](super::Reads::waiting_of)). `None` until two reads.
     /// A thread that ends between the reads takes its waiting with it, so
-    /// that interval reads low.
+    /// that interval reads low. Waits the kernel over-counts are bounded
+    /// thread by thread when they add up to more than the threads can have
+    /// waited ([`run_delay`](super::run_delay), which says what that
+    /// check can miss).
     pub waiting: Option<f32>,
     /// Blocked on block I/O, over the same interval as
     /// [`waiting`](Self::waiting). `None` unless the kernel's delay
@@ -26,21 +31,17 @@ pub struct ProcessLoad {
 }
 
 /// What the rates are taken against.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub(super) struct Counters {
     /// CPU ticks at the last sample.
     pub(super) cpu: Option<(Instant, u64)>,
-    /// The threads' summed waits at their last read.
-    pub(super) waits: Option<(Instant, Waits)>,
-}
-
-/// A process's threads' waits, summed.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(super) struct Waits {
-    /// Nanoseconds runnable but waiting for a CPU.
-    pub(super) cpu_ns: u64,
-    /// Clock ticks blocked on block I/O, when delay accounting is on.
-    pub(super) io_ticks: Option<u64>,
+    /// When the threads' waits were last read, and their I/O ticks then,
+    /// summed, when delay accounting is on.
+    pub(super) waits: Option<(Instant, Option<u64>)>,
+    /// Each thread's run delay at that read: what the next is taken
+    /// against, thread by thread, so what the kernel can over-count is
+    /// bounded ([`RunDelays::waited_since`]).
+    pub(super) run_delays: RunDelays,
 }
 
 impl ProcessLoad {
@@ -58,34 +59,39 @@ impl ProcessLoad {
         counters.cpu = Some((at, ticks));
     }
 
-    /// Takes the waits read `at` against the last read's.
+    /// Takes the threads' run delays and summed I/O ticks read `at` against
+    /// the last read's. The run delays are kept, copied into the buffer the
+    /// last read left, so a process read again allocates nothing unless it
+    /// has more threads than ever.
     pub(super) fn advance_waits(
         &mut self,
         counters: &mut Counters,
-        waits: Waits,
+        run_delays: &RunDelays,
+        io_ticks: Option<u64>,
         at: Instant,
         ticks_per_second: u64,
     ) {
-        if let Some((then, earlier)) = counters.waits {
+        if let Some((then, earlier_io)) = counters.waits {
             let interval = at - then;
-            self.waiting = Some(threads(
-                Duration::from_nanos(waits.cpu_ns.saturating_sub(earlier.cpu_ns)),
-                interval,
-            ));
-            self.io = waits
-                .io_ticks
-                .zip(earlier.io_ticks)
+            let waited = run_delays.waited_since(&counters.run_delays, interval);
+            self.waiting = Some(threads(Duration::from_nanos(waited.ns), interval));
+            self.io = io_ticks
+                .zip(earlier_io)
                 .map(|(now, then)| ticks_rate(now, then, interval, ticks_per_second));
         }
-        counters.waits = Some((at, waits));
+        counters.waits = Some((at, io_ticks));
+        counters.run_delays.copy_from(run_delays);
     }
 
     /// Forgets the waits: they could not be read, or were not asked for, so
-    /// the next read has nothing to be taken against.
+    /// the next read has nothing to be taken against. The threads' run
+    /// delays are let go, not kept: a process off screen holds nothing for
+    /// its threads.
     pub(super) fn forget_waits(&mut self, counters: &mut Counters) {
         self.waiting = None;
         self.io = None;
         counters.waits = None;
+        counters.run_delays.release();
     }
 }
 
@@ -127,23 +133,45 @@ mod tests {
         assert_eq!(load.using, Some(1.25));
     }
 
+    /// The run delays of one thread, `tid` 7, at `delay_ns`.
+    fn one_thread(delay_ns: u64) -> RunDelays {
+        let mut delays = RunDelays::default();
+        delays.push(7, delay_ns);
+        delays
+    }
+
     #[test]
     fn waits_are_taken_between_reads_and_forgotten_on_failure() {
         let mut load = ProcessLoad::default();
         let mut counters = Counters::default();
         let start = Instant::now();
-        let waits = |cpu_ns, io_ticks| Waits { cpu_ns, io_ticks };
-        load.advance_waits(&mut counters, waits(0, None), start, 100);
+        load.advance_waits(&mut counters, &one_thread(0), None, start, 100);
         assert_eq!((load.waiting, load.io), (None, None));
         let later = start + Duration::from_secs(5);
-        load.advance_waits(&mut counters, waits(2_500_000_000, None), later, 100);
+        load.advance_waits(&mut counters, &one_thread(2_500_000_000), None, later, 100);
         assert_eq!((load.waiting, load.io), (Some(0.5), None));
         load.forget_waits(&mut counters);
         assert_eq!(load.waiting, None);
-        load.advance_waits(&mut counters, waits(0, Some(10)), later, 100);
+        assert_eq!(counters.run_delays.threads(), &[]);
+        load.advance_waits(&mut counters, &one_thread(0), Some(10), later, 100);
         let last = later + Duration::from_secs(1);
-        load.advance_waits(&mut counters, waits(0, Some(60)), last, 100);
+        load.advance_waits(&mut counters, &one_thread(0), Some(60), last, 100);
         assert_eq!((load.waiting, load.io), (Some(0.0), Some(0.5)));
+    }
+
+    #[test]
+    fn a_sleepers_stale_run_delay_is_bounded_by_the_interval() {
+        // The kernel's over-count (see `run_delay`): one thread of a
+        // one-thread process reports a day's sleep as run delay in a
+        // second. It cannot have waited more than the second.
+        let mut load = ProcessLoad::default();
+        let mut counters = Counters::default();
+        let start = Instant::now();
+        load.advance_waits(&mut counters, &one_thread(1_000), None, start, 100);
+        let day_ns = 86_400 * 1_000_000_000;
+        let later = start + Duration::from_secs(1);
+        load.advance_waits(&mut counters, &one_thread(day_ns), None, later, 100);
+        assert_eq!(load.waiting, Some(1.0));
     }
 
     #[test]

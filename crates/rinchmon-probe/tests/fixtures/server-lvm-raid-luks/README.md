@@ -1,7 +1,6 @@
 An eight-thread x86 server with its storage stacked the way installers
 commonly build it, built by hand in the kernel's documented formats. Its
-host name is `server`; it has no GPU; `proc/schedstat` is version 15
-(Documentation/scheduler/sched-stats.rst) and `proc/pressure` is present
+host name is `server`; it has no GPU, and `proc/pressure` is present
 (Documentation/accounting/psi.rst).
 
 - **Storage:** two SATA disks, `sda` and `sdb`, each with two partitions.

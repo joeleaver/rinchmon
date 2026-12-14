@@ -198,14 +198,48 @@ fn waits_out_of_their_part_keep_their_figure_until_its_turn() {
 
     // Out of turn: the figure stands, and the next read is taken against
     // the counters it came from, over both seconds.
-    write(&dir, "proc/300/schedstat", "0 2000000000 3\n");
+    write(&dir, "proc/300/schedstat", "0 1500000000 3\n");
     let processes = reader
         .sample(at + Duration::from_secs(2), &reads(1))
         .expect("lists");
     assert_eq!(processes[0].load().waiting, Some(1.0), "kept");
-    write(&dir, "proc/300/schedstat", "0 4000000000 4\n");
+    write(&dir, "proc/300/schedstat", "0 2200000000 4\n");
     let processes = reader
         .sample(at + Duration::from_secs(3), &reads(0))
         .expect("lists");
-    assert_eq!(processes[0].load().waiting, Some(1.5), "3 s waited in 2 s");
+    assert_eq!(
+        processes[0].load().waiting,
+        Some(0.6),
+        "1.2 s waited in 2 s"
+    );
+}
+
+#[test]
+fn a_sleepers_whole_sleep_reported_as_waiting_is_bounded() {
+    // The kernel's over-count (see `run_delay`): thread 301, asleep, wakes
+    // and reports 143,166 s of run delay in one second. The column shows
+    // what two threads can have waited in that second, at most.
+    let (dir, source) = scratch();
+    let app = FakeProcess {
+        pid: 300,
+        threads: 2,
+        ..FakeProcess::default()
+    };
+    fake_process(&dir, &app);
+    write(&dir, "proc/300/task/300/schedstat", "0 0 1\n");
+    write(&dir, "proc/300/task/301/schedstat", "0 0 1\n");
+    write(&dir, "proc/sys/kernel/task_delayacct", "0\n");
+    let mut reader = ProcessReader::new(&source);
+    let reads = Reads {
+        waiting_of: &[300],
+        ..Reads::default()
+    };
+    let at = Instant::now();
+    reader.sample(at, &reads).expect("lists");
+    write(&dir, "proc/300/task/300/schedstat", "0 250000000 2\n");
+    write(&dir, "proc/300/task/301/schedstat", "0 143166000000000 2\n");
+    let processes = reader
+        .sample(at + Duration::from_secs(1), &reads)
+        .expect("lists");
+    assert_eq!(find(processes, 300).load().waiting, Some(1.25));
 }
