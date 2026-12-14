@@ -40,10 +40,10 @@ pub(crate) fn check(root: &Path, tag: &str) -> Result<(), Error> {
     for pkgbuild in PKGBUILDS {
         let text = read(&root.join(pkgbuild))?;
         let found = pkgbuild_field(&text, "pkgver").unwrap_or_default();
-        if found != VERSION.replace('-', "_") {
+        if found != arch_pkgver(VERSION) {
             return Err(Error::Mismatch {
                 what: format!("pkgver in {pkgbuild}"),
-                expected: VERSION.replace('-', "_"),
+                expected: arch_pkgver(VERSION),
                 found,
             });
         }
@@ -148,6 +148,13 @@ pub(crate) fn pkgbuild_field(text: &str, name: &str) -> Option<String> {
     })
 }
 
+/// `version` as a PKGBUILD's `pkgver`, which allows no `-`: a `SemVer`
+/// pre-release's (`1.0.0-rc.1`) becomes `_`, and the PKGBUILDs turn it back
+/// (`${pkgver//_/-}`) to name the tag and the tarball.
+pub(crate) fn arch_pkgver(version: &str) -> String {
+    version.replace('-', "_")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,12 +196,18 @@ mod tests {
     }
 
     #[test]
+    fn a_pre_release_pkgver_has_no_hyphen() {
+        assert_eq!(arch_pkgver("0.1.0"), "0.1.0");
+        assert_eq!(arch_pkgver("1.0.0-rc.1"), "1.0.0_rc.1");
+    }
+
+    #[test]
     fn the_pkgbuilds_name_the_libraries_libs_rs_names() {
         let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
         for pkgbuild in PKGBUILDS {
             let text = read(&root.join(pkgbuild)).unwrap();
             check_pkgbuild_libraries(pkgbuild, &text).unwrap();
-            assert_eq!(pkgbuild_field(&text, "pkgver").as_deref(), Some(VERSION));
+            assert_eq!(pkgbuild_field(&text, "pkgver"), Some(arch_pkgver(VERSION)));
         }
         let missing = "depends=('glibc')\noptdepends=()\n";
         assert!(check_pkgbuild_libraries("x", missing).is_err());

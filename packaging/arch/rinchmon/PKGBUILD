@@ -38,7 +38,9 @@ makedepends=('cargo' 'cargo-about' 'git' 'python')
 # dependency of rinch's icon crate) GCC bitcode, which Rust's linker cannot
 # read, so the build fails to link without `!lto`.
 options=('!debug' '!lto')
-source=("$pkgname::git+$url.git#tag=v$pkgver")
+# The version as tagged: a pre-release's `-` is `_` in pkgver.
+_version=${pkgver//_/-}
+source=("$pkgname::git+$url.git#tag=v$_version")
 sha256sums=('SKIP')
 
 prepare() {
@@ -49,6 +51,10 @@ prepare() {
   cargo fetch --locked
 }
 
+# No check(): the whole test suite runs in the project's CI on every push,
+# and some of rinchmon-probe's tests read the block devices of the machine
+# running them, which a clean chroot does not have.
+
 build() {
   cd "$pkgname"
   export RUSTUP_TOOLCHAIN=stable
@@ -56,18 +62,6 @@ build() {
   export CARGO_NET_OFFLINE=true
   rm -rf "$srcdir/stage"
   cargo xtask dist --prefix /usr --destdir "$srcdir/stage"
-}
-
-check() {
-  cd "$pkgname"
-  export RUSTUP_TOOLCHAIN=stable
-  export CARGO_TARGET_DIR=target
-  export CARGO_NET_OFFLINE=true
-  # These two stat a block device node of the machine running them, and a
-  # clean chroot or container has none in /dev; the rest use fixtures.
-  cargo test --locked --package rinchmon-probe -- \
-    --skip mounts::tests::a_device_resolved_later_replaces_its_unresolved_row \
-    --skip mounts::tests::stat_resolves_block_devices_and_leaves_out_other_files
 }
 
 package() {

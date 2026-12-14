@@ -161,12 +161,28 @@ jobs:
         run: |
           if command -v zypper; then
             zypper --non-interactive install --recommends --allow-unsigned-rpm ./dist/*.rpm
-            zypper --non-interactive install xvfb-run xwininfo
           else
             dnf install --assumeyes --setopt=install_weak_deps=True ./dist/*.rpm
+          fi
+      # EL10 has no X server to install, so its window opens in weston
+      # (from EPEL), headless, instead.
+      - name: Install a display to open the window on
+        run: |
+          if command -v zypper; then
+            zypper --non-interactive install xvfb-run xwininfo
+          elif [ -e /etc/almalinux-release ]; then
+            dnf install --assumeyes epel-release
+            dnf install --assumeyes weston
+          else
             dnf install --assumeyes xorg-x11-server-Xvfb xwininfo xauth
           fi
-      - run: packaging/ci/smoke-test.sh
+      - name: Open the window
+        run: |
+          if [ -e /etc/almalinux-release ]; then
+            packaging/ci/smoke-test.sh --wayland
+          else
+            packaging/ci/smoke-test.sh
+          fi
       - name: Lint it
         if: startsWith(matrix.image, 'fedora')
         run: |
@@ -218,7 +234,8 @@ jobs:
       - name: Fill in the tarballs' checksums, and give makepkg the tarballs
         if: matrix.package == 'rinchmon-bin'
         run: |
-          version=$(sed -n 's/^pkgver=//p' aur/rinchmon-bin/PKGBUILD)
+          pkgver=$(sed -n 's/^pkgver=//p' aur/rinchmon-bin/PKGBUILD)
+          version=${pkgver//_/-}
           for arch in x86_64 aarch64; do
             tarball="rinchmon-$version-$arch-linux.tar.gz"
             sum=$(sha256sum "dist/$tarball" | cut -d' ' -f1)
@@ -287,14 +304,19 @@ jobs:
         run: |
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
-      # A release the owner made for the tag gets the files; otherwise a
-      # draft is made, for the owner to read and publish.
-      - name: Attach the files to the tag's release
+      # A draft the owner made for the tag gets the files; otherwise a draft
+      # is made, for the owner to read and publish. A published release is
+      # never changed: what users downloaded stays what it says it is.
+      - name: Attach the files to the tag's draft release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+          if draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [ "$draft" != true ]; then
+              echo "::error::$GITHUB_REF_NAME is already published; not replacing its files"
+              exit 1
+            fi
             gh release upload "$GITHUB_REF_NAME" dist/* --clobber
           else
             gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag \

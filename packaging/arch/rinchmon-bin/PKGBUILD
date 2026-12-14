@@ -38,11 +38,13 @@ provides=('rinchmon')
 conflicts=('rinchmon')
 # The binary is stripped when it is built.
 options=('!strip' '!debug')
-source_x86_64=("$url/releases/download/v$pkgver/rinchmon-$pkgver-x86_64-linux.tar.gz")
-source_aarch64=("$url/releases/download/v$pkgver/rinchmon-$pkgver-aarch64-linux.tar.gz")
+# The version as tagged: a pre-release's `-` is `_` in pkgver.
+_version=${pkgver//_/-}
+source_x86_64=("$url/releases/download/v$_version/rinchmon-$_version-x86_64-linux.tar.gz")
+source_aarch64=("$url/releases/download/v$_version/rinchmon-$_version-aarch64-linux.tar.gz")
 sha256sums_x86_64=('SKIP')
 sha256sums_aarch64=('SKIP')
 
 package() {
-  cp -r --preserve=mode "$srcdir/rinchmon-$pkgver-$CARCH-linux/usr" "$pkgdir/"
+  cp -r --preserve=mode "$srcdir/rinchmon-$_version-$CARCH-linux/usr" "$pkgdir/"
 }

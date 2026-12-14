@@ -137,3 +137,39 @@ fn rinchmon_has_no_default_features() {
         "crates/rinchmon/Cargo.toml has default features"
     );
 }
+
+#[test]
+fn the_binary_is_where_cargo_says_it_built_it() {
+    // Abridged from `cargo build --message-format=json-render-diagnostics`:
+    // a library of the same name and the build script come first, and only
+    // the binary target's artifact has an executable.
+    let messages = [
+        r#"{"reason":"compiler-artifact","target":{"name":"rinchmon","kind":["custom-build"]},"executable":null}"#,
+        r#"{"reason":"build-script-executed","package_id":"rinchmon"}"#,
+        r#"{"reason":"compiler-artifact","target":{"name":"rinchmon-probe","kind":["lib"]},"executable":null}"#,
+        r#"{"reason":"compiler-artifact","target":{"name":"rinchmon","kind":["bin"]},"executable":"/elsewhere/x86_64-unknown-linux-gnu/dist/rinchmon"}"#,
+        r#"{"reason":"build-finished","success":true}"#,
+    ]
+    .join("\n");
+    assert_eq!(
+        built_binary(&messages).unwrap(),
+        Path::new("/elsewhere/x86_64-unknown-linux-gnu/dist/rinchmon")
+    );
+}
+
+#[test]
+fn no_binary_in_cargos_messages_is_an_error() {
+    let messages = r#"{"reason":"build-finished","success":true}"#;
+    assert!(
+        built_binary(messages)
+            .unwrap_err()
+            .contains("no executable")
+    );
+    assert!(built_binary("not json").is_err());
+}
+
+#[test]
+fn the_target_directory_is_cargos() {
+    let dir = target_dir(repository()).unwrap();
+    assert!(dir.is_absolute(), "{}", dir.display());
+}

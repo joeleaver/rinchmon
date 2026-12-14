@@ -42,6 +42,8 @@ pub(crate) fn build(staged: &Staged<'_>) -> Result<PathBuf, Error> {
     write(&changelog, &changelog_entry(staged.epoch)?)?;
     cmd::run(Command::new("gzip").arg("-9n").arg(&changelog))?;
     settle(&root, staged.epoch)?;
+    // Counted before `DEBIAN` exists, which is not installed.
+    let installed_kib = installed_size(&root)?;
 
     // `dpkg-shlibdeps` knows the package's files by the `DEBIAN` beside them.
     let debian = root.join("DEBIAN");
@@ -49,11 +51,13 @@ pub(crate) fn build(staged: &Staged<'_>) -> Result<PathBuf, Error> {
     let depends = shlibdeps(&root.join("usr/bin").join(PACKAGE), staged.work)?;
     let fields = Fields {
         arch: staged.arch.deb,
-        installed_kib: installed_size(&root)?,
+        installed_kib,
         depends: &depends,
     };
     write(&debian.join("control"), &control(&fields))?;
     write(&debian.join("md5sums"), &md5sums(&root)?)?;
+    // `dpkg-deb` refuses a `DEBIAN` that a strict umask left unreadable.
+    settle(&debian, staged.epoch)?;
 
     let version = format!("{}-{REVISION}", package_version(VERSION));
     let deb = staged

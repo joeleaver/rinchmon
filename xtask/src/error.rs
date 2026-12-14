@@ -49,6 +49,14 @@ pub(crate) enum Error {
     )]
     UnsupportedArch(&'static str),
     /// A path that must be absolute was not.
+    #[error("`{command}` printed JSON this task cannot read: {detail}")]
+    CargoJson {
+        /// The command, as [`crate::cmd::describe`] shows it.
+        command: String,
+        /// What was wrong with it.
+        detail: String,
+    },
+
     #[error("{} is not an absolute path", .0.display())]
     NotAbsolute(PathBuf),
     /// `SOURCE_DATE_EPOCH` or Git's commit time was not a time.

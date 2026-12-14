@@ -67,10 +67,25 @@ impl Layout<'_> {
     }
 }
 
-/// Cargo's target directory for the workspace at `root`: `CARGO_TARGET_DIR`
-/// if it is set (relative to `root`, as Cargo reads it), `target` otherwise.
-pub(crate) fn target_dir(root: &Path) -> PathBuf {
-    env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), |dir| root.join(dir))
+/// Cargo's target directory for the workspace at `root`, as Cargo itself
+/// resolves it (`CARGO_TARGET_DIR`, `build.target-dir` in any config file,
+/// or `target`).
+pub(crate) fn target_dir(root: &Path) -> Result<PathBuf, Error> {
+    let mut command = Command::new(cargo());
+    command
+        .current_dir(root)
+        .args(["metadata", "--format-version", "1", "--no-deps", "--locked"]);
+    let json = cmd::output(&mut command)?;
+    let bad = |detail: &str| Error::CargoJson {
+        command: cmd::describe(&command),
+        detail: detail.to_owned(),
+    };
+    let metadata: serde_json::Value =
+        serde_json::from_str(&json).map_err(|error| bad(&error.to_string()))?;
+    metadata["target_directory"]
+        .as_str()
+        .map(PathBuf::from)
+        .ok_or_else(|| bad("no `target_directory`"))
 }
 
 /// The `cargo` that runs this task, or the one on `PATH`.
@@ -92,21 +107,47 @@ pub(crate) struct Built {
 /// notices: the `dist` profile, the dependencies `Cargo.lock` pins, and
 /// only the default features (rinchmon has none, so never `debug`).
 pub(crate) fn build(root: &Path) -> Result<Built, Error> {
-    cmd::run(Command::new(cargo()).current_dir(root).args([
+    let mut command = Command::new(cargo());
+    command.current_dir(root).args([
         "build",
         "--profile",
         "dist",
         "--locked",
         "--package",
         PACKAGE,
-    ]))?;
-    let out = target_dir(root).join("dist");
+        "--message-format=json-render-diagnostics",
+    ]);
+    let messages = cmd::output(&mut command)?;
+    // Where Cargo says it put the binary, whatever the configuration's
+    // target directory or `build.target`.
+    let binary = built_binary(&messages).map_err(|detail| Error::CargoJson {
+        command: cmd::describe(&command),
+        detail,
+    })?;
+    let out = target_dir(root)?.join("dist");
+    fs::create_dir_all(&out).map_err(io_at(&out))?;
     let notices = out.join(THIRD_PARTY);
     write_third_party(root, &notices)?;
-    Ok(Built {
-        binary: out.join(PACKAGE),
-        notices,
-    })
+    Ok(Built { binary, notices })
+}
+
+/// The executable of rinchmon's binary target, from the JSON messages of
+/// `cargo build --message-format=json`, one object a line.
+pub(crate) fn built_binary(messages: &str) -> Result<PathBuf, String> {
+    for line in messages.lines() {
+        let message: serde_json::Value =
+            serde_json::from_str(line).map_err(|error| format!("{error}: {line:?}"))?;
+        if message["reason"] == "compiler-artifact"
+            && message["target"]["name"] == PACKAGE
+            && message["target"]["kind"]
+                .as_array()
+                .is_some_and(|kinds| kinds.iter().any(|kind| kind == "bin"))
+            && let Some(executable) = message["executable"].as_str()
+        {
+            return Ok(PathBuf::from(executable));
+        }
+    }
+    Err(format!("no executable of the `{PACKAGE}` binary"))
 }
 
 /// Installs what [`build`] made and the rest of the layout from the

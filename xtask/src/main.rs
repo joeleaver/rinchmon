@@ -63,11 +63,11 @@ fn main() -> ExitCode {
 fn dist_task(root: &Path, prefix: Option<PathBuf>, destdir: Option<PathBuf>) -> Result<(), Error> {
     let prefix = prefix.unwrap_or_else(|| PathBuf::from("/usr"));
     let destdir = if let Some(destdir) = destdir {
-        destdir
+        std::path::absolute(&destdir).map_err(io_at(&destdir))?
     } else {
         // The default staging directory is this task's alone: start it
         // afresh, so nothing from an earlier layout stays in it.
-        let stage = dist::target_dir(root).join("stage");
+        let stage = dist::target_dir(root)?.join("stage");
         if stage.exists() {
             fs::remove_dir_all(&stage).map_err(io_at(&stage))?;
         }
@@ -93,7 +93,11 @@ fn package_task(
     out: Option<PathBuf>,
     formats: &[package::Format],
 ) -> Result<(), Error> {
-    let out = out.unwrap_or_else(|| dist::target_dir(root).join("packages"));
+    // Absolute, as the tools the formats are made with run elsewhere.
+    let out = match out {
+        Some(out) => std::path::absolute(&out).map_err(io_at(&out))?,
+        None => dist::target_dir(root)?.join("packages"),
+    };
     for written in package::run(root, &out, formats)? {
         println!("{}", written.display());
     }

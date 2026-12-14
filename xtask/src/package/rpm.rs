@@ -70,6 +70,9 @@ fn spec(dir: &Path, files: &[PathBuf], epoch: i64) -> Result<String, Error> {
         "%global _build_id_links none".to_owned(),
         "%global use_source_date_epoch_as_buildtime 1".to_owned(),
         "%global clamp_mtime_to_source_date_epoch 1".to_owned(),
+        // The header records the build host, which is a container's random
+        // name in CI; a fixed one keeps builds of one commit alike.
+        "%global _buildhost reproducible".to_owned(),
         String::new(),
         format!("Name: {PACKAGE}"),
         format!("Version: {version}"),

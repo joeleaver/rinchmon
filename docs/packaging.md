@@ -51,9 +51,12 @@ database are refreshed by the distributions' own triggers (the
 `hicolor-icon-theme` and `desktop-file-utils` triggers on Debian, file
 triggers on Fedora and openSUSE, pacman hooks on Arch).
 
-Builds are reproducible from a commit: every time stamp is
-`SOURCE_DATE_EPOCH` (the last commit's time when it is unset), files and
-directories get fixed modes, and archives are sorted and owned by root.
+The packages' own metadata does not vary between builds of one commit:
+every time stamp is `SOURCE_DATE_EPOCH` (the last commit's time when it is
+unset), files and directories get fixed modes, archives are sorted and
+owned by root, and the `.rpm` names a fixed build host. The binary is not
+yet bit-for-bit reproducible: it holds the paths of the checkout and of
+Cargo's registry it was built from, in panic messages.
 
 ## Dependencies
 
@@ -96,7 +99,8 @@ supported; supporting them would mean building in an older image.
 
 Before the release is drafted, the workflow installs each package on the
 systems above, with recommended packages, starts the window under Xvfb
-(`packaging/ci/smoke-test.sh`), and removes it again, checking that nothing
+(`packaging/ci/smoke-test.sh`; in headless weston on EL10, which has no X
+server), and removes it again, checking that nothing
 is left. lintian checks the `.deb`, rpmlint the `.rpm`, namcap the
 PKGBUILDs and the Arch packages. `packaging/ci/install-build-deps.sh` sets
 up the build image; running it in `ubuntu:22.04` with Docker reproduces a
@@ -112,9 +116,10 @@ release build locally.
 
 The workflow first runs `cargo xtask check-release <tag>`, which fails if
 any of those disagree with the tag. When every check passes it uploads the
-`.deb`s, `.rpm`s, tarballs and `SHA256SUMS` to a **draft** release, with
-the PKGBUILDs (the `-bin` one with the tarballs' checksums filled in) as
-workflow artifacts for the AUR. Publishing the draft is the owner's step.
+`.deb`s, `.rpm`s, tarballs, the PKGBUILDs and their `.SRCINFO` (the `-bin`
+one with the tarballs' checksums filled in, ready for the AUR) and
+`SHA256SUMS` to a **draft** release. Publishing the draft is the owner's
+step; a release already published is never changed by a later run.
 
 Running the workflow by hand (`workflow_dispatch`) does all of this for a
 branch except checking the version and drafting the release: a dry run of
@@ -142,14 +147,16 @@ users download them from the release. The plan, when the owner wants it:
 
 Actions that need root (ending another user's process, raising a
 priority) will go through a small helper run by `pkexec`, decided on its
-own. When it exists, it slots into the same layout, so every format gets it
-without other changes:
+own. It goes into the same layout, so every format made from it gets the
+helper at once:
 
-- `libexec/rinchmon/rinchmon-helper`: the helper binary, built by
-  `cargo xtask dist` beside `bin/rinchmon` and installed at 0755;
+- `libexec/rinchmon/rinchmon-helper`: the helper binary. `cargo xtask dist`
+  will build it with `rinchmon` and install it at 0755, which is new code
+  in `dist.rs`. Arch puts such helpers in `lib/rinchmon/` instead, so the
+  install directory becomes an option of `dist` that the PKGBUILDs set.
 - `share/polkit-1/actions/io.github.joeleaver.rinchmon.policy`: its polkit
-  action, under `assets/polkit-1/actions/`, which `dist` already installs
-  to `share/` as it does every asset.
+  action, under `assets/polkit-1/actions/`, which `dist` installs to
+  `share/` as it does every asset, with no code.
 
 The packages would then recommend or depend on polkit's `pkexec`, under
 each distribution's package name for it. Nothing in the packages is
