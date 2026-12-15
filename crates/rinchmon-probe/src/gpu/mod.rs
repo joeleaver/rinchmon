@@ -17,6 +17,10 @@
 //!   how busy it is from its DRM clients when the driver reports their
 //!   engine time (the drivers of ARM GPUs do).
 //!
+//! How much of each GPU's VRAM each process holds is listed by
+//! [`GpuReader::process_vram`], from the DRM clients' `fdinfo` or NVML
+//! (`gpu/vram.rs`).
+//!
 //! The name comes from the card or the system's PCI ID database. The types
 //! are not tied to any driver: a card whose driver reports none of them is
 //! still listed, with its driver's name, and each value it lacks is `None`.
@@ -25,10 +29,12 @@ mod clients;
 mod fdinfo;
 mod name;
 mod nvml;
+mod nvml_processes;
 mod pace;
 mod reader;
 mod readings;
 mod sample;
+mod vram;
 
 use std::path::Path;
 use std::time::Instant;
@@ -43,6 +49,8 @@ use nvml::LibraryCard;
 use pace::{Pace, Takes};
 pub use reader::GpuReader;
 use readings::{GpuPaths, Readings};
+use vram::VramNames;
+pub use vram::{ProcessVram, ProcessVramSource};
 
 /// Memory in use out of a total, in bytes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -108,6 +116,11 @@ pub struct Gpu {
     /// clients' descriptors are told apart from other cards'.
     nodes: Vec<String>,
     busy_source: Option<BusySource>,
+    /// Which of its clients' memory regions are its VRAM, when its driver
+    /// is known to write them.
+    vram_names: Option<VramNames>,
+    /// Where its processes' VRAM came from at the last sample.
+    process_vram: Option<ProcessVramSource>,
     paths: GpuPaths,
     /// How often its reads that take a runtime-PM reference may be made.
     pace: Pace,
@@ -237,6 +250,17 @@ impl Gpu {
     #[must_use]
     pub fn busy_source(&self) -> Option<BusySource> {
         self.busy_source
+    }
+
+    /// Where the VRAM its processes hold
+    /// ([`GpuReader::process_vram`]) came from at the last sample. `None`
+    /// when it was not listed: the driver writes no per-process VRAM (it
+    /// has none of its own, or is not known to say which memory is), no
+    /// client of it has been seen yet, the card sleeps, or its library
+    /// does not list processes.
+    #[must_use]
+    pub fn process_vram(&self) -> Option<ProcessVramSource> {
+        self.process_vram
     }
 
     /// Its own memory (VRAM). An integrated GPU has a small carve-out of
@@ -404,10 +428,12 @@ impl Gpu {
             }
             _ => None,
         };
-        let takes = pace::takes(match &identity {
+        let driver = match &identity {
             Ok(identity) => identity.driver.as_deref(),
             Err(_) => None,
-        });
+        };
+        let takes = pace::takes(driver);
+        let vram_names = VramNames::of(driver);
         Self {
             pace: Pace::new(&device),
             takes,
@@ -428,6 +454,8 @@ impl Gpu {
             library,
             nodes,
             busy_source: None,
+            vram_names,
+            process_vram: None,
         }
     }
 }
@@ -462,3 +490,7 @@ struct LibraryPace {
 #[cfg(test)]
 #[path = "pace_tests.rs"]
 mod pace_tests;
+
+#[cfg(test)]
+#[path = "vram_reader_tests.rs"]
+mod vram_reader_tests;

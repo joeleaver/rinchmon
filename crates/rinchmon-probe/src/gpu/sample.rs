@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use super::clients::Want;
 use super::nvml::{LibraryState, Opener};
 use super::readings::Readings;
+use super::vram::{Holding, ProcessVram, ProcessVramSource, VramNames};
 use super::{BusySource, Gpu, LibraryPace};
 use crate::sysfs;
 
@@ -128,6 +129,7 @@ impl Gpu {
             }
             self.readings = Readings::default();
             self.busy_source = None;
+            self.process_vram = None;
             self.device_busy = false;
             self.read_at = None;
             self.clients_read_at = None;
@@ -168,16 +170,24 @@ impl Gpu {
     }
 
     /// What this sample does with its DRM clients: nothing when it sleeps
-    /// or its driver gives a busy share of its own; otherwise read them,
-    /// unless reading them takes its runtime-PM reference and is not due.
+    /// or is read through its library; otherwise read them, for their
+    /// memory and, when its driver gives no busy share of its own, their
+    /// engine time, unless reading them takes its runtime-PM reference and
+    /// is not due.
     pub(super) fn clients_want(&self) -> Want {
-        if !self.is_awake() || self.library.is_some() || self.device_busy {
+        if !self.is_awake() || self.library.is_some() {
             Want::Skip
         } else if self.takes.clients && !self.due {
             Want::Hold
         } else {
             Want::Read
         }
+    }
+
+    /// Whether its busy share is taken from its clients: its driver gives
+    /// none of its own.
+    pub(super) fn takes_client_busy(&self) -> bool {
+        !self.device_busy
     }
 
     /// Takes its busy share from its clients, read in this sample.
@@ -204,6 +214,32 @@ impl Gpu {
     /// would sleep.
     pub(super) fn may_hold_library(&self) -> bool {
         self.is_awake() && !self.pace.may_suspend()
+    }
+
+    /// Adds to `into` the processes its library listed at its last read,
+    /// as card `index` of the reader, and says where its processes' VRAM
+    /// came from: its library, or else its DRM clients when one of them
+    /// has written its VRAM (`clients_vram`).
+    pub(super) fn list_process_vram(
+        &mut self,
+        index: usize,
+        clients_vram: bool,
+        into: &mut Vec<ProcessVram>,
+    ) {
+        self.process_vram = match &self.library {
+            Some((card, _)) => card.processes().map(|processes| {
+                into.extend(processes.iter().map(|process| {
+                    ProcessVram::new(process.pid, index, Holding::resident(process.used))
+                }));
+                ProcessVramSource::Library
+            }),
+            None => (self.is_awake() && clients_vram).then_some(ProcessVramSource::Clients),
+        };
+    }
+
+    /// Which of its clients' memory regions are its VRAM.
+    pub(super) fn vram_names(&self) -> Option<VramNames> {
+        self.vram_names
     }
 
     /// Forgets its library's numbering: the library was closed.

@@ -11,7 +11,9 @@
 //! the figure is a lower bound, and is reported as
 //! [`BusySource::Clients`](super::BusySource::Clients).
 //!
-//! The keys read are described in `gpu/fdinfo.rs`.
+//! The keys read are described in `gpu/fdinfo.rs`. The same reads give
+//! each client's memory, for how much VRAM each process holds
+//! (`gpu/vram.rs`).
 //!
 //! A card's busy share is its busiest class's: the sum over its clients of
 //! each one's share of the time since the last sample, divided by the
@@ -27,6 +29,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::fdinfo::{Usage, parse_fdinfo, share};
+use super::vram::{ProcessVram, VramNames};
 use crate::process::listing::Lister;
 use crate::source::Source;
 
@@ -110,6 +113,9 @@ pub(crate) struct Clients {
     next_scan: Option<Instant>,
     /// The clients counted in this sample, by card and id.
     counted: Vec<(usize, u64)>,
+    /// The clients counted in the last list of VRAM, by card and id, with
+    /// the place of their entry in the list.
+    counted_vram: Vec<(usize, u64, usize)>,
     /// Each card's class shares in this sample.
     shares: Vec<Vec<ClassShare>>,
     /// Each card's state.
@@ -143,6 +149,8 @@ struct Card {
     /// Whether one of its clients has ever written engine usage, which
     /// says its driver writes it.
     writes: bool,
+    /// What its clients have ever written of their memory.
+    memory: Memory,
     /// Until when its clients are left alone, when none wrote usage at
     /// the last scan and none ever has.
     silent_until: Option<Instant>,
@@ -151,6 +159,18 @@ struct Card {
     paired: bool,
     /// What this sample does with its clients.
     now: Now,
+}
+
+/// What a card's clients have ever written of their memory.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Memory {
+    /// Nothing.
+    #[default]
+    Unwritten,
+    /// Some region's, none its driver's [`VramNames`] count as VRAM.
+    Written,
+    /// A region's its driver's [`VramNames`] count as VRAM.
+    Vram,
 }
 
 /// What a sample does with one card's clients.
@@ -179,6 +199,7 @@ impl Clients {
             files: Vec::new(),
             next_scan: None,
             counted: Vec::new(),
+            counted_vram: Vec::new(),
             shares: Vec::new(),
             cards: Vec::new(),
         }
@@ -264,6 +285,9 @@ impl Clients {
             } else if state.now == Now::Reading {
                 state.now = Now::Read;
             }
+            if state.memory == Memory::Unwritten && !now.regions.is_empty() {
+                state.memory = Memory::Written;
+            }
             add_classes(&mut self.shares[card], now);
             let id = now.client_id;
             let counted = id.is_some_and(|id| self.counted.contains(&(card, id)));
@@ -289,7 +313,8 @@ impl Clients {
             // Silent only from a whole scan's reads: some clients of a
             // driver that writes usage may write none (amdgpu leaves out
             // engines a client never used).
-            card.silent_until = (scanned && !card.writes).then(|| at + SILENT_FOR);
+            let writes = card.writes || card.memory != Memory::Unwritten;
+            card.silent_until = (scanned && !writes).then(|| at + SILENT_FOR);
         }
     }
 
@@ -320,6 +345,52 @@ impl Clients {
         #[expect(clippy::cast_possible_truncation, reason = "a share from 0 to 1")]
         let busy = busiest.clamp(0.0, 1.0) as f32;
         Some(busy)
+    }
+
+    /// Adds to `into` the VRAM each client holds, from its last read, on
+    /// the cards whose driver has [`VramNames`] (`names` gives them by
+    /// card). A client is counted once, with the process of lowest pid
+    /// holding it; a process with several clients on a card has an entry
+    /// for each, for [`merge`](super::vram::merge) to add up. The clients
+    /// of a card whose reads were forgotten (it sleeps, or is not read)
+    /// add nothing; those held between reads add their last.
+    pub(crate) fn vram(
+        &mut self,
+        names: impl Fn(usize) -> Option<VramNames>,
+        into: &mut Vec<ProcessVram>,
+    ) {
+        self.counted_vram.clear();
+        for client in &self.files {
+            let (at, usage) = &client.reads[client.latest];
+            if at.is_none() {
+                continue;
+            }
+            let Some(holding) = names(client.card).and_then(|names| names.sum(&usage.regions))
+            else {
+                continue;
+            };
+            if let Some(id) = usage.client_id {
+                let counted = self
+                    .counted_vram
+                    .iter()
+                    .find(|(card, counted, _)| (*card, *counted) == (client.card, id));
+                if let Some(&(_, _, at)) = counted {
+                    let entry = &mut into[at];
+                    entry.pid = entry.pid.min(client.pid);
+                    continue;
+                }
+                self.counted_vram.push((client.card, id, into.len()));
+            }
+            self.cards[client.card].memory = Memory::Vram;
+            into.push(ProcessVram::new(client.pid, client.card, holding));
+        }
+    }
+
+    /// Whether a client of card `card` has ever written its VRAM.
+    pub(crate) fn writes_vram(&self, card: usize) -> bool {
+        self.cards
+            .get(card)
+            .is_some_and(|card| card.memory == Memory::Vram)
     }
 
     /// Looks through every process's descriptors for DRM device nodes.

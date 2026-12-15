@@ -39,6 +39,9 @@ serde_json = "1.0.157"
 # NVIDIA's management library, opened at run time with `dlopen` only when a
 # card bound to `nvidia` is found: never a build or link dependency.
 nvml-wrapper = "0.13.0"
+# Its raw bindings, for the process lists `nvml-wrapper` returns only in a
+# new `Vec`: read into a reused buffer instead (`gpu/nvml_processes.rs`).
+nvml-wrapper-sys = "0.10.0"
 thiserror = "2.0.21"
 # Renders the app icon's SVG to the window icon's PNG at build time
 # (`crates/rinchmon/build.rs`). No text or raster images in an icon, so

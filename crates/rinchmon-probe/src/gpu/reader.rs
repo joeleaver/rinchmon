@@ -8,6 +8,7 @@ use std::time::Instant;
 use super::clients::{Clients, Want};
 use super::name::PciIds;
 use super::nvml::{self, LibraryState, Opener};
+use super::vram::{self, ProcessVram};
 use super::{Gpu, is_card};
 use crate::error::{ProbeError, Unavailable};
 use crate::source::Source;
@@ -42,6 +43,8 @@ pub struct GpuReader {
     served: Vec<PathBuf>,
     /// The buffer those are read into.
     check_buf: String,
+    /// The VRAM each process holds on each card, at the last sample.
+    process_vram: Vec<ProcessVram>,
 }
 
 /// The opener for a source that is not the live system: there is no
@@ -81,6 +84,7 @@ impl GpuReader {
             wants: Vec::new(),
             served: Vec::new(),
             check_buf: String::new(),
+            process_vram: Vec::new(),
         }
     }
 
@@ -103,6 +107,7 @@ impl GpuReader {
             }
         }
         self.clients.reset(self.gpus.len());
+        self.process_vram.clear();
         self.served.clear();
         for gpu in self.gpus.iter().filter(|gpu| gpu.has_library()) {
             self.served.push(gpu.runtime_status().to_path_buf());
@@ -187,11 +192,35 @@ impl GpuReader {
                 .position(|gpu| gpu.nodes.iter().any(|n| n == node))
         });
         for (index, gpu) in self.gpus.iter_mut().enumerate() {
-            if self.wants[index] == Want::Read {
+            if self.wants[index] == Want::Read && gpu.takes_client_busy() {
                 gpu.set_client_busy(self.clients.busy(index));
             }
             gpu.finish(at, self.clients.read(index));
         }
+        self.process_vram.clear();
+        let gpus = &self.gpus;
+        self.clients.vram(
+            |card| gpus.get(card).and_then(Gpu::vram_names),
+            &mut self.process_vram,
+        );
+        for (index, gpu) in self.gpus.iter_mut().enumerate() {
+            let clients_vram = self.clients.writes_vram(index);
+            gpu.list_process_vram(index, clients_vram, &mut self.process_vram);
+        }
+        vram::merge(&mut self.process_vram);
+    }
+
+    /// The VRAM each process held on each GPU at the last sample, one entry
+    /// per process and GPU, sorted by pid and then GPU. Only processes
+    /// with a figure are listed: a GPU whose
+    /// [`process_vram`](Gpu::process_vram) is `None` has none, and one
+    /// whose figures come from its DRM clients has only the processes this
+    /// user can read (see [`ProcessVramSource`](super::ProcessVramSource)).
+    /// Its figures are held between reads of a card under runtime PM, as
+    /// its own values are.
+    #[must_use]
+    pub fn process_vram(&self) -> &[ProcessVram] {
+        &self.process_vram
     }
 
     /// Whether its library is open.

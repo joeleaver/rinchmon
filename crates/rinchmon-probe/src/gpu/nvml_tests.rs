@@ -11,7 +11,11 @@ use super::*;
 pub(crate) struct Fake {
     pub(crate) slot: &'static str,
     pub(crate) answers: HashMap<Query, Result<u64, Failure>>,
+    /// The processes it lists, as the library would; `None`: it does not
+    /// support listing them.
+    pub(crate) processes: Option<Result<Vec<LibraryProcess>, Failure>>,
     asked: Mutex<HashMap<Query, u32>>,
+    listed: Mutex<u32>,
 }
 
 impl Library for Fake {
@@ -31,11 +35,30 @@ impl Library for Fake {
             .copied()
             .unwrap_or(Err(Failure::NotSupported))
     }
+
+    fn processes(&self, index: u32, into: &mut Vec<LibraryProcess>) -> Result<(), Failure> {
+        assert_eq!(index, 0);
+        *self.listed.lock().unwrap() += 1;
+        into.clear();
+        match &self.processes {
+            None => Err(Failure::NotSupported),
+            Some(Err(failure)) => Err(*failure),
+            Some(Ok(list)) => {
+                into.extend_from_slice(list);
+                Ok(())
+            }
+        }
+    }
 }
 
 impl Fake {
     pub(crate) fn asked(&self, query: Query) -> u32 {
         self.asked.lock().unwrap().get(&query).copied().unwrap_or(0)
+    }
+
+    /// How many times its processes were listed.
+    pub(crate) fn listed(&self) -> u32 {
+        *self.listed.lock().unwrap()
     }
 }
 
