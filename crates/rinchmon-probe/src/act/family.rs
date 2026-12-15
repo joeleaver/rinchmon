@@ -158,6 +158,29 @@ pub(super) fn new_children(
     }
 }
 
+/// Orders `processes` (pids and start times) so that each comes before
+/// every one of its ancestors among them, deepest first: the order in
+/// which ending them takes no process from under a child of it that has
+/// not yet been signalled. Depth is how many of `processes` are above a
+/// process in `seen` (sorted by pid); one `seen` does not list counts as
+/// having none above it. Processes at the same depth keep their order.
+pub(super) fn children_first<T>(seen: &[Seen], processes: &mut [T], id: impl Fn(&T) -> (u32, u64)) {
+    let mut ids: Vec<(u32, u64)> = processes.iter().map(&id).collect();
+    ids.sort_unstable();
+    processes.sort_by_cached_key(|process| {
+        let process = id(process);
+        let depth = if find(seen, process).is_some() {
+            ancestors(seen, process.0)
+                .iter()
+                .filter(|above| ids.binary_search(above).is_ok())
+                .count()
+        } else {
+            0
+        };
+        std::cmp::Reverse(depth)
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,6 +242,29 @@ mod tests {
         assert_eq!(ancestors(&list, 99), []);
         // 30's parent pid names a process younger than it.
         assert_eq!(ancestors(&list, 30), []);
+    }
+
+    #[test]
+    fn children_come_before_their_ancestors() {
+        let list = listing();
+        // Parents first, as a plan lists them, and in no order, as an
+        // app's group may.
+        for mut order in [
+            vec![(10, 100), (11, 110), (12, 120), (13, 130)],
+            vec![(11, 110), (10, 100), (13, 130), (12, 120)],
+        ] {
+            children_first(&list, &mut order, |&process| process);
+            let at = |process| order.iter().position(|&one| one == process).unwrap();
+            assert!(at((13, 130)) < at((11, 110)));
+            assert!(at((11, 110)) < at((10, 100)));
+            assert!(at((12, 120)) < at((10, 100)));
+        }
+        // Only the processes being ordered count: 22's ancestors 20 and
+        // 21 are not among them, so 22 stays where it was. A process the
+        // listing has lost counts as having none above it.
+        let mut order = vec![(22, 220), (10, 100), (99, 1), (11, 110)];
+        children_first(&list, &mut order, |&process| process);
+        assert_eq!(order, [(11, 110), (22, 220), (10, 100), (99, 1)]);
     }
 
     #[test]
