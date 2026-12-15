@@ -64,10 +64,6 @@
 mod churn;
 mod easing;
 mod fixture;
-#[expect(
-    dead_code,
-    reason = "the soaks' shared measure; this soak sets its own limit"
-)]
 mod growth;
 mod heap;
 mod paced;
@@ -78,7 +74,7 @@ use rinchmon::settings::{Interval, Keep, Settings};
 
 use rinchmon_probe::sampler::Config;
 
-use growth::{WINDOW, slope};
+use growth::{MAX_GROWTH, WINDOW, slope};
 use paced::Paced;
 
 /// Windows measured after the warm-up: enough that dips crowding one end
@@ -88,26 +84,6 @@ use paced::Paced;
 /// every round, windows of 40 to 80 rounds), so the soak measures longer:
 /// 640 rounds more.
 const WINDOWS: usize = 20;
-
-/// The most the heap may grow over this soak, in bytes a round, as the
-/// floors' slope: a guard against regressions, no longer a target (the
-/// owner's decision of 2026-12-12, ending the optimisation pass).
-///
-/// Above `growth`'s 128 for now, because of rinch's test harness, not
-/// the window: `TestApp` keeps every frame request the app makes until a
-/// test takes its actions, and the easing frames [`Paced::show`] plays
-/// make a few each round, so the harness's own list grows with the run
-/// (joeleaver/rinch#3375). A real window's shell serves each request as it
-/// comes. Measured 2026-12-14 in release builds: the main commits from
-/// d258234 to c1913b4 gave −23 to +23 bytes a round, within the −40 to +72
-/// the notes above were drawn from, but for 63005d8, whose dips tilted it
-/// to −137; 45cfb9e, the first to play easing
-/// frames, gave 110, 126 and 135, with heaptrack putting all of the rise
-/// in that one list (0 to 256 KiB); and 45cfb9e with the actions taken
-/// each round gave 1.5 and −6.2. 192 is about 42 % above the highest,
-/// and a leak of 200 bytes a round on the lowest would measure over 300.
-/// Once rinch's fix is in, this goes back to `growth`'s limit.
-const MAX_GROWTH: f64 = 192.0;
 
 /// Sampling every 20 ms, sensors included: quick, so the test runs many
 /// rounds.

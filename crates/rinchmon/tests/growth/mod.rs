@@ -10,9 +10,16 @@
 /// rounds the floors are no more reliable than at 80.
 pub(crate) const WINDOW: usize = 80;
 
-/// The most the heap may grow, in bytes a round, as the floors' slope: the
-/// tree soak's limit. The memory soak has a higher one until rinch stops
-/// keeping its test harness's frame requests (`soak.rs`, joeleaver/rinch#3375).
+/// The most the heap may grow, in bytes a round, as the floors' slope, in
+/// both soaks: a guard against regressions, no longer a target (the
+/// owner's decision of 2026-12-12, ending the optimisation pass).
+///
+/// The memory soak's limit was 192 for a while: rinch's `TestApp` kept
+/// every frame request until a test took its actions, and the easing frames
+/// the soaks play made a few each round (joeleaver/rinch#3375). Measured
+/// 2026-12-14 in release builds, at rinch d8da56c: 231.6 bytes a round, and
+/// −5.3 with the actions taken each round; with rinch's fix
+/// (joeleaver/rinch#3432), 20.5.
 ///
 /// Set between no leak and a leak of 200 bytes a round, the smallest the
 /// soak must catch: over the memory soak's 20 windows the recorded runs give −40 to +72 bytes

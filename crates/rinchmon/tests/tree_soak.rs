@@ -129,6 +129,7 @@ fn trees_hold_steady_under_process_churn() {
         .app
         .query_all(".rinchmon-apptree-row[data-depth=\"1\"]")
         .len();
+    eprintln!("{apps} apps opened, {opened} process rows shown");
     assert!(opened > 10, "only {opened} process rows shown");
     for _ in 0..WARM_UP {
         round(&mut paced);
@@ -190,34 +191,48 @@ fn trees_hold_steady_under_process_churn() {
 /// Opens every app in the tree of `area` (`load` or `mem`) and returns how
 /// many it opened, leaving the tree scrolled back to its top.
 ///
-/// The tree is a virtual list: only the rows in view are mounted, and an
-/// app opened pushes those below it out of view, unmounting them. So the
-/// closed apps are looked for again after every click, never clicked from a
-/// list read beforehand, and the tree is scrolled a few rows at a time to
-/// reach the apps below; it has reached its end when a step leaves the last
-/// row in view unchanged.
+/// The tree is a virtual list: only the rows in or near its view are
+/// mounted, and an app opened pushes those below it away, unmounting them.
+/// So the closed apps are looked for again after every click, never clicked
+/// from a list read beforehand, and only those whose chevron is inside the
+/// list's box: a mounted row just outside it is clipped, and a click there
+/// would land on something else. The tree is scrolled a few rows at a time
+/// to reach the apps below; it has reached its end when a step leaves the
+/// list's spacer, whose box moves up as the list scrolls, where it was.
 fn open_every_app(app: &mut TestApp, area: &str) -> usize {
     let chevrons =
         format!("[data-area={area}] .rinchmon-apptree-row[data-depth=\"0\"] .rinchmon-chevron");
-    let rows = format!("[data-area={area}] .rinchmon-apptree-row");
-    let body = format!("[data-area={area}] .rinchmon-apptree-body");
-    let last = |app: &TestApp| app.query_all(&rows).last().map(|row| app.text(row));
+    let list = format!("[data-area={area}] .rinch-vlist");
+    let spacer = format!("[data-area={area}] .rinch-vlist__spacer");
+    let scrolled = |app: &TestApp| app.bounds(spacer.as_str()).y;
     let mut opened = 0;
     for _ in 0..MAX_STEPS {
-        while let Some(closed) = app
-            .query_all(&chevrons)
-            .into_iter()
-            .find(|chevron| app.text(chevron) == "▸")
-        {
+        loop {
+            let view = app.bounds(list.as_str());
+            let Some(closed) = app.query_all(&chevrons).into_iter().find(|chevron| {
+                let centre = {
+                    let b = app.bounds(chevron);
+                    b.y + b.height / 2.0
+                };
+                app.text(chevron) == "▸" && centre > view.y && centre < view.y + view.height
+            }) else {
+                break;
+            };
             app.click_on(&closed);
             app.settle();
+            assert_ne!(
+                app.text(&closed),
+                "▸",
+                "a click on a closed app in {area}'s tree did not open it"
+            );
             opened += 1;
         }
-        let before = last(app);
-        app.wheel_on(body.as_str(), 0.0, SCROLL_STEP);
+        let before = scrolled(app);
+        app.wheel_on(list.as_str(), 0.0, SCROLL_STEP);
         app.settle();
-        if last(app) == before {
-            app.wheel_on(body.as_str(), 0.0, -1e6);
+        // Under half a pixel: the list did not move.
+        if (scrolled(app) - before).abs() < 0.5 {
+            app.wheel_on(list.as_str(), 0.0, -1e6);
             app.settle();
             return opened;
         }
