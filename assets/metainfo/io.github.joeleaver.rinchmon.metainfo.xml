@@ -12,8 +12,8 @@
 
   <description>
     <p>
-      A system monitor for Linux that is cheap to leave open: small, light on
-      CPU, and with memory that stays flat however long it runs.
+      A very sexy system monitor for Linux: small, light on CPU, and with
+      memory that stays flat however long it runs.
     </p>
     <p>It shows what other monitors leave out:</p>
     <ul>

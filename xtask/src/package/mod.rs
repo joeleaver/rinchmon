@@ -29,13 +29,13 @@ pub(crate) const HOMEPAGE: &str = "https://github.com/joeleaver/rinchmon";
 pub(crate) const MAINTAINER: &str = "Joe Leaver <joe@joeleaver.com>";
 
 /// The packages' one-line summary.
-pub(crate) const SUMMARY: &str = "System monitor, cheap to leave open, with deep process detail";
+pub(crate) const SUMMARY: &str = "Very sexy system monitor, with deep process detail";
 
 /// The packages' longer description, as paragraphs.
 pub(crate) const DESCRIPTION: &[&str] = &[
-    "rinchmon is a system monitor for Linux: CPU, memory, disks, network, \
-     GPUs, temperatures and processes. It is cheap to leave open, light on \
-     CPU, with memory that stays flat however long it runs.",
+    "rinchmon is a very sexy system monitor for Linux: CPU, memory, disks, \
+     network, GPUs, temperatures and processes. It is light on CPU, with \
+     memory that stays flat however long it runs.",
     "It shows where memory goes, the page cache included, what a process \
      and all its subprocesses use together, apps grouped by their systemd \
      unit, and each process in detail. It runs as an ordinary user.",
