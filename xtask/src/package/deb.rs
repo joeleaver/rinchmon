@@ -6,6 +6,12 @@
 //! workflow uses Ubuntu 22.04). The icon cache and the desktop database are
 //! refreshed by the triggers `hicolor-icon-theme` and `desktop-file-utils`
 //! hold on their directories, so the package needs no scripts.
+//!
+//! The package adds rinchmon's apt repository: its source is a conffile
+//! (`repo`), so dpkg keeps a version the user changed, replaces one they did
+//! not on upgrade, and removes it on purge. Debian keeps apt sources for
+//! packages named `*-apt-source`, so the package overrides lintian's
+//! `package-installs-apt-sources`, saying why.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,7 +19,7 @@ use std::process::Command;
 
 use super::{
     DESCRIPTION, HOMEPAGE, MAINTAINER, REVISION, SUMMARY, Staged, VERSION, libs, package_version,
-    read, settle, wrap, write,
+    read, repo, settle, wrap, write,
 };
 use crate::cmd;
 use crate::dist::{LICENSES, PACKAGE, THIRD_PARTY, files_under};
@@ -41,6 +47,21 @@ pub(crate) fn build(staged: &Staged<'_>) -> Result<PathBuf, Error> {
     let changelog = doc.join("changelog.Debian");
     write(&changelog, &changelog_entry(staged.epoch)?)?;
     cmd::run(Command::new("gzip").arg("-9n").arg(&changelog))?;
+    let key = repo::read_key(&staged.root.join(repo::KEY))?;
+    let conffiles = repo::deb_files(&key);
+    for file in &conffiles {
+        let path = under(&root, file.path);
+        let dir = path.parent().unwrap_or(&root);
+        fs::create_dir_all(dir).map_err(io_at(dir))?;
+        write(&path, &file.text)?;
+    }
+    let overrides = root.join("usr/share/lintian/overrides");
+    fs::create_dir_all(&overrides).map_err(io_at(&overrides))?;
+    let conffile_paths: Vec<&str> = conffiles.iter().map(|file| file.path).collect();
+    write(
+        &overrides.join(PACKAGE),
+        &lintian_overrides(&conffile_paths),
+    )?;
     settle(&root, staged.epoch)?;
     // Counted before `DEBIAN` exists, which is not installed.
     let installed_kib = installed_size(&root)?;
@@ -55,7 +76,8 @@ pub(crate) fn build(staged: &Staged<'_>) -> Result<PathBuf, Error> {
         depends: &depends,
     };
     write(&debian.join("control"), &control(&fields))?;
-    write(&debian.join("md5sums"), &md5sums(&root)?)?;
+    write(&debian.join("conffiles"), &listed(&conffile_paths))?;
+    write(&debian.join("md5sums"), &md5sums(&root, &conffile_paths)?)?;
     // `dpkg-deb` refuses a `DEBIAN` that a strict umask left unreadable.
     settle(&debian, staged.epoch)?;
 
@@ -212,12 +234,52 @@ fn parse_shlibdeps(output: &str) -> Option<String> {
         .filter(|depends| !depends.is_empty())
 }
 
+/// `path`, absolute, as it is staged under `root`.
+fn under(root: &Path, path: &str) -> PathBuf {
+    root.join(path.trim_start_matches('/'))
+}
+
+/// The package's lintian overrides. Debian keeps apt sources for packages
+/// named `*-apt-source`, which a user installs to add a repository; this
+/// one adds its own, so that a downloaded `.deb` brings later releases as
+/// updates, as the owner chose (docs/packaging.md, "Repositories").
+fn lintian_overrides(sources: &[&str]) -> String {
+    let mut text = String::from(
+        "# rinchmon adds its own apt repository, so that a downloaded .deb brings\n\
+         # later releases as updates. It is a conffile, and the user's to change.\n",
+    );
+    for source in sources {
+        text.push_str(PACKAGE);
+        text.push_str(": package-installs-apt-sources [");
+        text.push_str(source.trim_start_matches('/'));
+        text.push_str("]\n");
+    }
+    text
+}
+
+/// `paths`, a line each, as the `conffiles` control file lists them.
+fn listed(paths: &[&str]) -> String {
+    let mut text = String::new();
+    for path in paths {
+        text.push_str(path);
+        text.push('\n');
+    }
+    text
+}
+
 /// The `md5sums` control file: each file's MD5 and its path, which
 /// `debsums` and `dpkg --verify` check an installed package against.
-fn md5sums(root: &Path) -> Result<String, Error> {
+/// Conffiles are left out, as `dh_md5sums` leaves them: dpkg keeps their
+/// sums itself, and the user may change them.
+fn md5sums(root: &Path, conffiles: &[&str]) -> Result<String, Error> {
     let files: Vec<PathBuf> = files_under(root)?
         .into_iter()
         .filter(|path| !path.starts_with("DEBIAN"))
+        .filter(|path| {
+            !conffiles
+                .iter()
+                .any(|conffile| Path::new(conffile).strip_prefix("/") == Ok(path.as_path()))
+        })
         .collect();
     cmd::output(
         Command::new("md5sum")

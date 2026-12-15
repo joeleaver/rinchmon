@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rinchmon package repository</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; color: #1f2328; background: #fff; }
+  pre { background: #f3f4f6; padding: .75rem 1rem; overflow-x: auto; border-radius: 6px; }
+  code, pre { font: 14px/1.45 ui-monospace, monospace; }
+  @media (prefers-color-scheme: dark) {
+    body { color: #e6edf3; background: #0d1117; }
+    pre { background: #161b22; }
+    a { color: #58a6ff; }
+  }
+</style>
+</head>
+<body>
+<h1>rinchmon package repository</h1>
+<p><a href="https://github.com/joeleaver/rinchmon">rinchmon</a> is a system
+monitor for Linux. Add this repository once, and new releases arrive with
+your system's updates. Packages are built for x86_64 and aarch64.</p>
+<p>A <code>.deb</code> or <code>.rpm</code> downloaded from a
+<a href="https://github.com/joeleaver/rinchmon/releases">release</a>,
+from 0.1.1 on, adds the repository by itself.</p>
+
+<h2>Debian, Ubuntu (apt)</h2>
+<p>Debian 12 or later, Ubuntu 22.04 or later. The source file holds the
+signing key.</p>
+<pre>sudo wget -O /etc/apt/sources.list.d/rinchmon.sources https://joeleaver.github.io/rinchmon/rinchmon.sources
+sudo apt update
+sudo apt install rinchmon</pre>
+
+<h2>Fedora, AlmaLinux, RHEL (dnf)</h2>
+<p>Fedora, and EL 10 or later.</p>
+<pre>sudo curl --create-dirs -fsSLo /etc/pki/rpm-gpg/RPM-GPG-KEY-rinchmon https://joeleaver.github.io/rinchmon/key.asc
+sudo curl -fsSLo /etc/yum.repos.d/rinchmon.repo https://joeleaver.github.io/rinchmon/rinchmon.repo
+sudo dnf install rinchmon</pre>
+
+<h2>openSUSE Tumbleweed (zypper)</h2>
+<pre>sudo curl --create-dirs -fsSLo /etc/pki/rpm-gpg/RPM-GPG-KEY-rinchmon https://joeleaver.github.io/rinchmon/key.asc
+sudo curl -fsSLo /etc/zypp/repos.d/rinchmon.repo https://joeleaver.github.io/rinchmon/rinchmon-zypper.repo
+sudo rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-rinchmon
+sudo zypper install rinchmon</pre>
+
+<h2>Signing key</h2>
+<p>The repository and its packages are signed by
+<a href="key.asc">key.asc</a>, “rinchmon package repository”,
+fingerprint<br><code>06B5 695B 0696 7379 A144  8D32 664C E11A 8D3D BD48</code>.</p>
+</body>
+</html>

@@ -9,6 +9,8 @@
 //!   ([`package`]).
 //! - `check-release`: fails unless a tag and everything that names the
 //!   version agree ([`release`]).
+//! - `repo-files`: writes the package repository's config files, as its
+//!   site serves them ([`package::repo`]).
 //!
 //! `docs/packaging.md` says how they fit together.
 
@@ -47,6 +49,14 @@ fn main() -> ExitCode {
         Task::Package { out, formats } => package_task(root, out, &formats),
         Task::CheckRelease { tag } => {
             release::check(root, &tag).map(|()| println!("{tag} is ready to package"))
+        }
+        Task::RepoFiles { out, key } => {
+            let key = key.unwrap_or_else(|| root.join(package::repo::KEY));
+            package::repo::write_site_files(&key, &out).map(|written| {
+                for path in written {
+                    println!("{}", path.display());
+                }
+            })
         }
     };
     match result {

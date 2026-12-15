@@ -1,9 +1,11 @@
 //! The `package` task: the `.deb`, `.rpm` and tarball, each made from one
-//! install of the layout (`dist`), at the prefix `/usr`.
+//! install of the layout (`dist`), at the prefix `/usr`. The `.deb` and the
+//! `.rpm` also add rinchmon's package repository ([`repo`]).
 
 mod arch;
 mod deb;
 pub(crate) mod libs;
+pub(crate) mod repo;
 mod rpm;
 mod tarball;
 

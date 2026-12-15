@@ -4,7 +4,7 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitStatus;
 
-/// Why `dist`, `package` or `check-release` failed.
+/// Why a task failed.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
     /// Reading or writing a file failed.
@@ -62,6 +62,10 @@ pub(crate) enum Error {
     /// `SOURCE_DATE_EPOCH` or Git's commit time was not a time.
     #[error("not a number of seconds since 1970: {0:?}")]
     BadEpoch(String),
+    /// A file that must hold one armored `OpenPGP` public key, and nothing
+    /// else, does not.
+    #[error("{} is not one armored OpenPGP public key", .0.display())]
+    NotAPublicKey(PathBuf),
     /// Two things that must agree did not.
     #[error("{what}: expected {expected:?}, found {found:?}")]
     Mismatch {

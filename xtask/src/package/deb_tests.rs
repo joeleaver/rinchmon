@@ -77,3 +77,30 @@ fn the_installed_size_counts_kib_per_file_and_one_per_directory() {
     fs::write(dir.path().join("a/b/two"), [0; 1025]).unwrap();
     assert_eq!(installed_size(dir.path()).unwrap(), 1 + 2 + 2);
 }
+
+#[test]
+fn conffiles_are_listed_and_kept_out_of_the_md5sums() {
+    let dir = tempfile::tempdir().unwrap();
+    let conffile = "/etc/apt/sources.list.d/rinchmon.sources";
+    let staged = under(dir.path(), conffile);
+    fs::create_dir_all(staged.parent().unwrap()).unwrap();
+    fs::write(&staged, "Types: deb\n").unwrap();
+    fs::create_dir_all(dir.path().join("usr/bin")).unwrap();
+    fs::write(dir.path().join("usr/bin/rinchmon"), "binary").unwrap();
+    fs::create_dir_all(dir.path().join("DEBIAN")).unwrap();
+    fs::write(dir.path().join("DEBIAN/control"), "Package: x\n").unwrap();
+
+    assert_eq!(listed(&[conffile]), format!("{conffile}\n"));
+    let sums = md5sums(dir.path(), &[conffile]).unwrap();
+    assert!(sums.contains("  usr/bin/rinchmon\n"), "{sums}");
+    assert!(!sums.contains("etc/") && !sums.contains("DEBIAN"), "{sums}");
+}
+
+#[test]
+fn the_lintian_override_names_each_apt_source_without_its_slash() {
+    let text = lintian_overrides(&["/etc/apt/sources.list.d/rinchmon.sources"]);
+    assert!(text.starts_with('#'));
+    assert!(text.ends_with(
+        "\nrinchmon: package-installs-apt-sources [etc/apt/sources.list.d/rinchmon.sources]\n"
+    ));
+}
