@@ -46,6 +46,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/rust-toolchain
+      # The scripts make their own output directories, and refuse one that
+      # is already there; this is the directory those go in.
+      - name: Make the inputs directory
+        run: mkdir -- "$RUNNER_TEMP/inputs"
       - name: Download every published release's packages
         env:
           GH_TOKEN: ${{ github.token }}
