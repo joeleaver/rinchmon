@@ -1,0 +1,143 @@
+name: Repository
+
+# Builds rinchmon's apt and dnf/zypper repository from the packages of every
+# published release, installs rinchmon from it on Debian, Ubuntu, Fedora,
+# AlmaLinux and openSUSE, and only then deploys it to GitHub Pages
+# (https://joeleaver.github.io/rinchmon/). Nothing carries over from one run
+# to the next: each builds the whole site again from the releases, so running
+# it twice deploys the same tree. docs/packaging.md says how the pieces fit.
+#
+# It runs when a release is published, and by hand; by hand, with deploy
+# off, it builds and tests without deploying.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy the site to GitHub Pages (off for a dry run)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# One run at a time. Every run builds from all the releases, so a run that
+# waits behind another loses nothing, and a newer one replaces it.
+concurrency:
+  group: repository
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+# Third-party actions are pinned to a full commit SHA, with the release in the
+# comment beside it.
+jobs:
+  build:
+    name: Build the site
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      key-id: ${{ steps.key.outputs.fingerprint }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust-toolchain
+      - name: Install the repository's tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends apt-utils createrepo-c gnupg rpm
+      - name: Download every published release's packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: packaging/repository/fetch-releases.sh "$RUNNER_TEMP/packages"
+      - name: Write the files that add the repository
+        run: cargo xtask repo-files --out "$RUNNER_TEMP/config"
+      # The secret key goes into a keyring of this job's own, and must be the
+      # key whose public half the packages carry (packaging/repository/key.asc).
+      - name: Import the signing key
+        id: key
+        env:
+          REPO_SIGNING_KEY: ${{ secrets.REPO_SIGNING_KEY }}
+          REPO_SIGNING_KEY_FINGERPRINT: ${{ secrets.REPO_SIGNING_KEY_FINGERPRINT }}
+        run: |
+          GNUPGHOME=$(mktemp -d)
+          echo "GNUPGHOME=$GNUPGHOME" >> "$GITHUB_ENV"
+          export GNUPGHOME
+          printf '%s\n' "$REPO_SIGNING_KEY" | gpg --batch --quiet --import
+          first_fingerprint() { awk -F: '$1 == "fpr" { print $10; exit }'; }
+          carried=$(gpg --show-keys --with-colons packaging/repository/key.asc | first_fingerprint)
+          secret=$(gpg --list-secret-keys --with-colons | first_fingerprint)
+          if [ "$secret" != "$carried" ] || [ "$REPO_SIGNING_KEY_FINGERPRINT" != "$carried" ]; then
+            echo "::error::the signing key is $secret and the secret names $REPO_SIGNING_KEY_FINGERPRINT, but the packages carry $carried"
+            exit 1
+          fi
+          # The site and the README show the fingerprint for users to check.
+          for page in packaging/repository/index.html README.md; do
+            if ! tr -d ' \n' < "$page" | grep -q "$carried"; then
+              echo "::error::$page does not show the key's fingerprint, $carried"
+              exit 1
+            fi
+          done
+          echo "REPO_KEY_ID=$carried" >> "$GITHUB_ENV"
+          echo "fingerprint=$carried" >> "$GITHUB_OUTPUT"
+      - name: Build and sign the site
+        run: packaging/repository/build-site.sh "$RUNNER_TEMP/packages" "$RUNNER_TEMP/config" site
+      - name: Forget the signing key
+        if: always()
+        run: if [ -n "${GNUPGHOME:-}" ]; then rm -rf -- "$GNUPGHOME"; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site
+          path: site
+          if-no-files-found: error
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site
+
+  # Served from the runner, the repository is added in a container from the
+  # site's own files, with every signature checked, and rinchmon installed
+  # from it.
+  test:
+    name: Install from it on ${{ matrix.image }} (${{ matrix.arch }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["ubuntu:22.04", "debian:13", "fedora:latest", "almalinux:10", "opensuse/tumbleweed"]
+        arch: [x86_64, aarch64]
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: packaging/repository
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site
+          path: site
+      - name: Install rinchmon from the repository
+        env:
+          IMAGE: ${{ matrix.image }}
+          KEY_ID: ${{ needs.build.outputs.key-id }}
+        run: packaging/repository/test-install.sh "$IMAGE" site "$KEY_ID"
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: [build, test]
+    if: github.event_name == 'release' || inputs.deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

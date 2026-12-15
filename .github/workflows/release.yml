@@ -96,11 +96,20 @@ jobs:
           apt-get install --yes --install-recommends ./dist/*.deb
           apt-get install --yes --no-install-recommends x11-utils xauth xvfb
       - run: packaging/ci/smoke-test.sh
-      - name: Remove it, leaving nothing behind
+      # The package adds rinchmon's repository (docs/packaging.md,
+      # "Repositories"): apt fetches the live one with the package's own
+      # source and key, and offers rinchmon from it.
+      - name: Fetch the repository the package added
+        run: packaging/ci/apt-repository.sh
+      # A removed package's source stays until it is purged, with its key.
+      - name: Remove it, its repository working until it is purged
         run: |
+          apt-get remove --yes rinchmon
+          packaging/ci/apt-repository.sh
           apt-get purge --yes rinchmon
           if dpkg -L rinchmon 2>/dev/null; then exit 1; fi
-          for path in /usr/bin/rinchmon /usr/share/licenses/rinchmon /usr/share/doc/rinchmon; do
+          for path in /usr/bin/rinchmon /usr/share/licenses/rinchmon /usr/share/doc/rinchmon \
+            /etc/apt/sources.list.d/rinchmon.sources; do
             if [ -e "$path" ]; then echo "::error::$path is left"; exit 1; fi
           done
 
@@ -155,14 +164,32 @@ jobs:
         with:
           name: packages-${{ matrix.arch }}
           path: dist
-      # The package is not signed yet (docs/packaging.md, "Repositories").
-      # Container images turn weak dependencies off; a desktop installs them.
+      # The release's .rpm is not signed; the repository's copies are
+      # (docs/packaging.md, "Repositories"). Container images turn weak
+      # dependencies off; a desktop installs them.
       - name: Install the package, with its weak dependencies
         run: |
           if command -v zypper; then
             zypper --non-interactive install --recommends --allow-unsigned-rpm ./dist/*.rpm
           else
             dnf install --assumeyes --setopt=install_weak_deps=True ./dist/*.rpm
+          fi
+      # The package adds rinchmon's repository: dnf or zypper fetches the
+      # live one, its signature checked with the package's own key.
+      - name: Fetch the repository the package added
+        run: |
+          if command -v zypper; then
+            # zypper asks before it trusts a key; trusting the package's in
+            # rpm answers that, and any other key fails the refresh.
+            rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-rinchmon
+            zypper --non-interactive refresh rinchmon
+            zypper --non-interactive search --details --repo rinchmon rinchmon
+          else
+            # The package's file skips an unreachable repository; here it
+            # must fail.
+            dnf --assumeyes --repo rinchmon --setopt=rinchmon.skip_if_unavailable=False makecache
+            dnf --repo rinchmon repoquery rinchmon | tee offered.txt
+            grep -q '^rinchmon-' offered.txt
           fi
       # EL10 has no X server to install, so its window opens in weston
       # (from EPEL), headless, instead.
@@ -191,7 +218,9 @@ jobs:
       - name: Remove it, leaving nothing behind
         run: |
           rpm --erase rinchmon
-          for path in /usr/bin/rinchmon /usr/share/licenses/rinchmon; do
+          for path in /usr/bin/rinchmon /usr/share/licenses/rinchmon \
+            /etc/yum.repos.d/rinchmon.repo /etc/zypp/repos.d/rinchmon.repo \
+            /etc/pki/rpm-gpg/RPM-GPG-KEY-rinchmon; do
             if [ -e "$path" ]; then echo "::error::$path is left"; exit 1; fi
           done
 

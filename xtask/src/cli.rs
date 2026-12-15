@@ -16,7 +16,10 @@ tasks:
   package [--out DIR] [deb|rpm|tar ...]    make packages from the layout
                                            (all three, in target/packages)
   check-release TAG                        fail unless TAG and everything that
-                                           names the version agree";
+                                           names the version agree
+  repo-files --out DIR [--key FILE]        write the package repository's
+                                           config files for its site (key
+                                           packaging/repository/key.asc)";
 
 /// A task and its options.
 #[derive(Debug, PartialEq, Eq)]
@@ -41,6 +44,13 @@ pub(crate) enum Task {
     CheckRelease {
         /// The tag.
         tag: String,
+    },
+    /// `repo-files`.
+    RepoFiles {
+        /// `--out`.
+        out: PathBuf,
+        /// `--key`, if given.
+        key: Option<PathBuf>,
     },
 }
 
@@ -94,6 +104,18 @@ pub(crate) fn parse(args: Vec<OsString>) -> Result<Task, String> {
             let rest: Vec<_> = args.collect::<Result<_, _>>()?;
             no_more(&rest)?;
             Ok(Task::CheckRelease { tag })
+        }
+        "repo-files" => {
+            let (mut out, mut key) = (None, None);
+            while let Some(flag) = args.next().transpose()? {
+                match flag.as_str() {
+                    "--out" => out = Some(value_of(&mut args, &flag)?),
+                    "--key" => key = Some(value_of(&mut args, &flag)?),
+                    _ => return Err(format!("unknown option {flag:?}")),
+                }
+            }
+            let out = out.ok_or("repo-files needs --out")?;
+            Ok(Task::RepoFiles { out, key })
         }
         _ => Err(format!("unknown task {task:?}")),
     }
@@ -174,6 +196,15 @@ mod tests {
             })
         );
         assert!(parse_words("check-release").is_err());
+        assert_eq!(
+            parse_words("repo-files --out site --key k.asc"),
+            Ok(Task::RepoFiles {
+                out: "site".into(),
+                key: Some("k.asc".into())
+            })
+        );
+        assert!(parse_words("repo-files").is_err());
+        assert!(parse_words("repo-files --out").is_err());
         assert!(parse_words("").is_err());
         assert!(parse_words("nonsense").is_err());
     }

@@ -6,25 +6,55 @@
 //! distribution provides whatever it calls the package. The icon cache and
 //! the desktop database are refreshed by the file triggers Fedora and
 //! openSUSE ship, so the package needs no scriptlets.
+//!
+//! The package adds rinchmon's repository for dnf and for zypper, and the
+//! key both check it with (`repo`). The repository files are
+//! `%config(noreplace)`: an upgrade keeps a file the user changed and puts
+//! its own beside it as `.rpmnew`. The key is `%config`, replaced on
+//! upgrade, so a new key always arrives. Erasing the package removes them
+//! all (a changed one is kept as `.rpmsave`, which neither dnf nor zypper
+//! reads), and the directories they are in, unless another package owns
+//! those too.
 
+use std::collections::BTreeSet;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::{
     DESCRIPTION, HOMEPAGE, MAINTAINER, REVISION, SUMMARY, Staged, VERSION, libs, package_version,
-    write,
+    repo, settle, write,
 };
 use crate::cmd;
 use crate::dist::{LICENSES, PACKAGE, THIRD_PARTY};
-use crate::error::Error;
+use crate::error::{Error, io_at};
 
 /// The SPDX expression of rinchmon's licence.
 const LICENSE: &str = "MIT OR Apache-2.0";
 
 /// Makes the `.rpm` and answers its path.
 pub(crate) fn build(staged: &Staged<'_>) -> Result<PathBuf, Error> {
+    // The config files under /etc, staged apart from the layout, which
+    // every format shares.
+    let key = repo::read_key(&staged.root.join(repo::KEY))?;
+    let config = repo::rpm_files(&key);
+    let etc_root = staged.work.join("config");
+    for file in &config {
+        let path = etc_root.join(file.path.trim_start_matches('/'));
+        let dir = path.parent().unwrap_or(&etc_root);
+        fs::create_dir_all(dir).map_err(io_at(dir))?;
+        write(&path, &file.text)?;
+    }
+    settle(&etc_root, staged.epoch)?;
+
     let spec_path = staged.work.join(format!("{PACKAGE}.spec"));
-    write(&spec_path, &spec(staged.dir, staged.files, staged.epoch)?)?;
+    let tree = Tree {
+        dir: staged.dir,
+        files: staged.files,
+        config_dir: &etc_root,
+        config: &config,
+    };
+    write(&spec_path, &spec(&tree, staged.epoch)?)?;
 
     let version = package_version(VERSION);
     let name = format!("{PACKAGE}-{version}-{REVISION}.{}.rpm", staged.arch.rpm);
@@ -45,9 +75,22 @@ pub(crate) fn build(staged: &Staged<'_>) -> Result<PathBuf, Error> {
     Ok(staged.out.join(name))
 }
 
-/// The spec that packages the layout staged in `dir`, whose files are
-/// `files`.
-fn spec(dir: &Path, files: &[PathBuf], epoch: i64) -> Result<String, Error> {
+/// What the package holds, as staged.
+#[derive(Debug)]
+struct Tree<'a> {
+    /// The layout's staging directory.
+    dir: &'a Path,
+    /// The layout's files, as paths under `/usr`.
+    files: &'a [PathBuf],
+    /// The directory the config files are staged in, under their paths.
+    config_dir: &'a Path,
+    /// The config files, at absolute paths under `/etc`.
+    config: &'a [repo::ConfigFile],
+}
+
+/// The spec that packages `tree`.
+fn spec(tree: &Tree<'_>, epoch: i64) -> Result<String, Error> {
+    let (dir, files) = (tree.dir, tree.files);
     let date = jiff::Timestamp::from_second(epoch)
         .map_err(|_| Error::BadEpoch(epoch.to_string()))?
         .strftime("%a %b %d %Y");
@@ -106,9 +149,11 @@ fn spec(dir: &Path, files: &[PathBuf], epoch: i64) -> Result<String, Error> {
         String::new(),
         "%install".to_owned(),
         format!("cp -a '{}/.' %{{buildroot}}/", dir.display()),
+        format!("cp -a '{}/.' %{{buildroot}}/", tree.config_dir.display()),
         String::new(),
         "%files".to_owned(),
     ]);
+    spec.extend(config_lines(tree.config));
     let licenses = Path::new("/usr/share/licenses").join(PACKAGE);
     spec.push(format!("%dir {}", licenses.display()));
     for file in files {
@@ -131,9 +176,43 @@ fn spec(dir: &Path, files: &[PathBuf], epoch: i64) -> Result<String, Error> {
     Ok(spec.join("\n"))
 }
 
+/// The `%files` lines of the config files, and of the directories they are
+/// in below `/etc`. Those directories belong to dnf, zypper or the system
+/// on each distribution, but to no one package rinchmon could depend on
+/// everywhere, so the package owns them too, as RPM allows: they are
+/// removed with it only when nothing else is in them.
+fn config_lines(config: &[repo::ConfigFile]) -> Vec<String> {
+    let dirs: BTreeSet<&Path> = config
+        .iter()
+        .flat_map(|file| Path::new(file.path).ancestors().skip(1))
+        .filter(|dir| dir.starts_with("/etc") && *dir != Path::new("/etc"))
+        .collect();
+    let mut lines: Vec<String> = dirs
+        .iter()
+        .map(|dir| format!("%dir {}", dir.display()))
+        .collect();
+    lines.extend(config.iter().map(|file| {
+        if file.keep_edits {
+            format!("%config(noreplace) {}", file.path)
+        } else {
+            format!("%config {}", file.path)
+        }
+    }));
+    lines
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tree<'a>(files: &'a [PathBuf], config: &'a [repo::ConfigFile]) -> Tree<'a> {
+        Tree {
+            dir: Path::new("/stage"),
+            files,
+            config_dir: Path::new("/config"),
+            config,
+        }
+    }
 
     #[test]
     fn the_spec_lists_the_staged_files_and_marks_the_licences() {
@@ -142,17 +221,37 @@ mod tests {
             PathBuf::from("/usr/share/licenses/rinchmon/LICENSE-MIT"),
             PathBuf::from("/usr/share/licenses/rinchmon/THIRD-PARTY-LICENSES"),
         ];
-        let spec = spec(Path::new("/stage"), &files, 1_765_000_000).unwrap();
+        let spec = spec(&tree(&files, &[]), 1_765_000_000).unwrap();
         assert!(spec.contains("\n/usr/bin/rinchmon\n"));
         assert!(spec.contains("\n%license /usr/share/licenses/rinchmon/LICENSE-MIT\n"));
         assert!(spec.contains("\n%license /usr/share/licenses/rinchmon/THIRD-PARTY-LICENSES\n"));
         assert!(spec.contains("\n%dir /usr/share/licenses/rinchmon\n"));
         assert!(spec.contains("cp -a '/stage/.' %{buildroot}/"));
+        assert!(spec.contains("cp -a '/config/.' %{buildroot}/"));
+    }
+
+    #[test]
+    fn repository_files_keep_edits_and_their_directories_are_owned() {
+        let config = repo::rpm_files("key");
+        let spec = spec(&tree(&[], &config), 1_765_000_000).unwrap();
+        for line in [
+            "%config(noreplace) /etc/yum.repos.d/rinchmon.repo",
+            "%config(noreplace) /etc/zypp/repos.d/rinchmon.repo",
+            "%config /etc/pki/rpm-gpg/RPM-GPG-KEY-rinchmon",
+            "%dir /etc/yum.repos.d",
+            "%dir /etc/zypp",
+            "%dir /etc/zypp/repos.d",
+            "%dir /etc/pki",
+            "%dir /etc/pki/rpm-gpg",
+        ] {
+            assert!(spec.lines().any(|l| l == line), "{line} missing:\n{spec}");
+        }
+        assert!(!spec.lines().any(|l| l == "%dir /etc"));
     }
 
     #[test]
     fn opened_libraries_are_named_by_soname() {
-        let spec = spec(Path::new("/stage"), &[], 1_765_000_000).unwrap();
+        let spec = spec(&tree(&[], &[]), 1_765_000_000).unwrap();
         assert!(spec.contains("\nRequires: libxkbcommon.so.0()(64bit)\n"));
         assert!(spec.contains("\nRecommends: libvulkan.so.1()(64bit)\n"));
         assert!(!spec.contains("Recommends: libxkbcommon.so.0"));

@@ -46,7 +46,9 @@ Every format is made from this one layout, so no file is listed twice:
 - The Arch PKGBUILDs run `cargo xtask dist` (source) or unpack the release
   tarball (`-bin`) and copy the tree into `$pkgdir`.
 
-The packages run no maintainer scripts. The icon cache and the desktop
+The packages run no maintainer scripts. Besides the layout, the `.deb` and
+the `.rpm` install the files that add rinchmon's package repository
+([Repositories](#repositories)). The icon cache and the desktop
 database are refreshed by the distributions' own triggers (the
 `hicolor-icon-theme` and `desktop-file-utils` triggers on Debian, file
 triggers on Fedora and openSUSE, pacman hooks on Arch).
@@ -123,7 +125,9 @@ one with the tarballs' checksums filled in, ready for the AUR) and
 `SHA256SUMS` to a **draft** release. Publishing is a separate step, done
 by hand once the run is green and the draft's files have been checked
 (`gh release edit v<version> --draft=false --latest`); a release already
-published is never changed by a later run.
+published is never changed by a later run. Publishing it starts the
+repository workflow, which adds its packages to the apt and dnf
+repositories ([Repositories](#repositories)).
 
 Running the workflow by hand (`workflow_dispatch`) does all of this for a
 branch except checking the version and drafting the release: a dry run of
@@ -131,15 +135,109 @@ the packaging.
 
 ## Repositories
 
-Nothing is published to a repository yet, and the packages are not signed:
-users download them from the release. The plan, when the owner wants it:
+rinchmon's apt repository and its dnf and zypper repository are served from
+GitHub Pages, at <https://joeleaver.github.io/rinchmon/>, and built by
+[`.github/workflows/repository.yml`](../.github/workflows/repository.yml)
+whenever a release is published (and by hand: `workflow_dispatch`, whose
+`deploy` input off makes it a dry run). The scripts it runs are in
+[`packaging/repository/`](../packaging/repository).
 
-- **apt and dnf repositories on GitHub Pages**, built by the release
-  workflow after a draft is published: the `.deb`s indexed with
-  `apt-ftparchive` and `Release`/`InRelease` signed, the `.rpm`s signed with
-  `rpmsign` and indexed with `createrepo_c`, and the public key served
-  beside them. The owner provides a GPG signing key and its passphrase as
-  Actions secrets and turns on Pages.
+### The site
+
+The workflow keeps nothing between runs. It downloads the `.deb`s and
+`.rpm`s of every published release that is not a pre-release
+(`fetch-releases.sh`, each file checked against its release's
+`SHA256SUMS`), and builds the whole site from them (`build-site.sh`):
+
+| Path | What |
+| --- | --- |
+| `apt/pool/main/r/rinchmon/` | every `.deb` |
+| `apt/dists/stable/main/binary-{amd64,arm64}/Packages{,.gz}` | their index, by `apt-ftparchive` |
+| `apt/dists/stable/{Release,InRelease,Release.gpg}` | the indexes' hashes, signed |
+| `rpm/{x86_64,aarch64}/` | every `.rpm`, signed with `rpmsign`, and `repodata/` by `createrepo_c`, with `repomd.xml.asc` |
+| `key.asc` | the public key |
+| `rinchmon.sources`, `rinchmon.repo`, `rinchmon-zypper.repo` | the files that add the repository, as the packages install them (`cargo xtask repo-files`) |
+| `index.html` | how to add it ([`packaging/repository/index.html`](../packaging/repository/index.html)) |
+
+The `.rpm`s are signed as copies: a release's own files never change. Every
+time stamp in the site, the `Release` file's `Date` included, is the newest
+package's build time, so the same releases give the same tree, all but the
+signatures. The `Release` file has no `Valid-Until`: the site is rebuilt
+only when a release is published, and an expiry would lapse in between.
+
+Before it deploys, the workflow serves the site on the runner and, in
+containers of Ubuntu 22.04, Debian 13, Fedora, AlmaLinux 10 and openSUSE
+Tumbleweed on both architectures, adds the repository from the site's own
+files and installs rinchmon from it with every signature checked
+(`test-install.sh` and `check-install.sh`). It deploys only if all pass.
+The same test runs locally against a site built with a throwaway key:
+
+```bash
+export GNUPGHOME=$(mktemp -d)
+gpg --batch --passphrase '' --quick-generate-key 'test <test@invalid>' rsa4096 sign never
+fpr=$(gpg --with-colons --list-secret-keys | awk -F: '$1 == "fpr" { print $10; exit }')
+gpg --armor --export > "$GNUPGHOME/test.asc"
+cargo xtask repo-files --key "$GNUPGHOME/test.asc" --out "$GNUPGHOME/config"
+REPO_KEY_ID=$fpr packaging/repository/build-site.sh <dir of .deb and .rpm> "$GNUPGHOME/config" "$GNUPGHOME/site"
+packaging/repository/test-install.sh debian:13 "$GNUPGHOME/site" "$fpr"
+```
+
+`build-site.sh` needs `apt-utils`, `createrepo-c`, `rpm` and `gnupg`, as
+Ubuntu names them.
+
+### The signing key
+
+An RSA-4096 key with no expiry, "rinchmon package repository", fingerprint
+`8D4DA115B6CDCA92220FEB634A987FB085B8B84B`. Its secret half is only in the
+Actions secrets `REPO_SIGNING_KEY` (armored, with no passphrase) and
+`REPO_SIGNING_KEY_FINGERPRINT`; the workflow imports it into a keyring of
+its own, and fails unless it is the key whose public half is
+[`packaging/repository/key.asc`](../packaging/repository/key.asc) and
+whose fingerprint the README and `index.html` show. Changing the key means
+changing all of these together, and the packages carry the new key only
+from the next release.
+
+### Deploying
+
+The `github-pages` environment decides which refs may deploy. A run started
+by a published release runs on its tag, so the environment must allow tags
+`v*` as well as `main`.
+
+### Packages that add the repository
+
+From 0.1.1, the `.deb` and the `.rpm` add the repository themselves, as
+Chrome's and VS Code's packages do, with no maintainer scripts. The files
+are written by [`xtask/src/package/repo.rs`](../xtask/src/package/repo.rs),
+and the site serves the same bytes, so a package installed where the
+README's commands were run takes the files over without a question.
+
+| Package | Installs | As |
+| --- | --- | --- |
+| `.deb` | `/etc/apt/sources.list.d/rinchmon.sources` (deb822, its key inside as `Signed-By`) | conffile |
+| `.rpm` | `/etc/yum.repos.d/rinchmon.repo`, `/etc/zypp/repos.d/rinchmon.repo` (`gpgcheck=1`, `repo_gpgcheck=1`) | `%config(noreplace)` |
+| `.rpm` | `/etc/pki/rpm-gpg/RPM-GPG-KEY-rinchmon` | `%config` |
+
+- **Upgrade:** an unchanged file is replaced; one the user changed (say,
+  `Enabled: no` or `enabled=0`) is kept, and dpkg asks or rpm puts the new
+  one beside it as `.rpmnew`. The `.rpm`'s key is always replaced, so a new
+  key arrives with the package.
+- **Removal:** dpkg keeps a conffile until the package is purged, so the
+  apt source carries its own key: a keyring under `/usr/share/keyrings`
+  would be removed with the package, leaving a source whose key is gone,
+  and every `apt update` after it would fail. `apt purge` removes it. RPM
+  removes the files with the package (a changed one is kept as `.rpmsave`,
+  which neither dnf nor zypper reads). The key dnf or zypper imported into
+  RPM's database stays, as every repository's does.
+- **An unreachable repository:** dnf skips it (`skip_if_unavailable`), so
+  an outage of the site never stops a system's other updates.
+
+The release workflow's install tests check that an installed package
+fetches the live repository with its own files and key, that the apt source
+still works after `apt remove`, and that purging or erasing removes the
+files.
+
+### Not yet
+
 - **The AUR**: the workflow's PKGBUILD and `.SRCINFO` artifacts pushed to
   `aur.archlinux.org` for `rinchmon` and `rinchmon-bin`. The owner provides
   an AUR account, with its SSH key as an Actions secret.

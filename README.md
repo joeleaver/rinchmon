@@ -70,19 +70,50 @@ Also:
 
 ## Install
 
-Each release has packages for x86_64 and aarch64, attached to its
-[GitHub release](https://github.com/joeleaver/rinchmon/releases) with a
-`SHA256SUMS` file. To build it from source instead, see
+rinchmon has an apt repository and a dnf and zypper repository, for x86_64
+and aarch64: add one once, and new releases arrive with the system's
+updates. Its page, [joeleaver.github.io/rinchmon](https://joeleaver.github.io/rinchmon/),
+has the same commands.
+
+**Debian 12 and later, Ubuntu 22.04 LTS and later:**
+
+```bash
+sudo wget -O /etc/apt/sources.list.d/rinchmon.sources https://joeleaver.github.io/rinchmon/rinchmon.sources
+sudo apt update && sudo apt install rinchmon
+```
+
+**Fedora, AlmaLinux and RHEL 10:**
+
+```bash
+sudo curl --create-dirs -fsSLo /etc/pki/rpm-gpg/RPM-GPG-KEY-rinchmon https://joeleaver.github.io/rinchmon/key.asc
+sudo curl -fsSLo /etc/yum.repos.d/rinchmon.repo https://joeleaver.github.io/rinchmon/rinchmon.repo
+sudo dnf install rinchmon
+```
+
+**openSUSE Tumbleweed:**
+
+```bash
+sudo curl --create-dirs -fsSLo /etc/pki/rpm-gpg/RPM-GPG-KEY-rinchmon https://joeleaver.github.io/rinchmon/key.asc
+sudo curl -fsSLo /etc/zypp/repos.d/rinchmon.repo https://joeleaver.github.io/rinchmon/rinchmon-zypper.repo
+sudo zypper install rinchmon
+```
+
+The repository and its packages are signed by the key
+[`packaging/repository/key.asc`](packaging/repository/key.asc), fingerprint
+`8D4D A115 B6CD CA92 220F  EB63 4A98 7FB0 85B8 B84B`; apt, dnf and zypper
+check every signature. RHEL 9 and openSUSE Leap 15 are older than glibc
+2.35, which the packages need, and are not supported.
+
+Each release also has its packages attached to its
+[GitHub release](https://github.com/joeleaver/rinchmon/releases), with a
+`SHA256SUMS` file. To build rinchmon from source instead, see
 [Building](#building).
 
-- **Debian and Ubuntu:** `sudo apt install ./rinchmon_<version>-1_amd64.deb`
-  (or `arm64`). The package works on Ubuntu 22.04 LTS and later and on
-  Debian 12 and later: it is built on Ubuntu 22.04, the oldest of them, so
-  it needs glibc 2.35 at most.
-- **Fedora, AlmaLinux and RHEL 10, openSUSE Tumbleweed:**
-  `sudo dnf install ./rinchmon-<version>-1.x86_64.rpm` (or `zypper
-  install`). RHEL 9 and openSUSE Leap 15 are older than glibc 2.35 and are
-  not supported.
+- **A downloaded `.deb` or `.rpm`:** `sudo apt install
+  ./rinchmon_<version>-1_amd64.deb` (or `arm64`), `sudo dnf install
+  ./rinchmon-<version>-1.x86_64.rpm` (or `zypper install`). From 0.1.1 on,
+  the package adds the repository above by itself, so later releases come
+  as updates.
 - **Arch Linux:** the PKGBUILDs in [`packaging/arch`](packaging/arch):
   `rinchmon` builds from source, `rinchmon-bin` repackages the release's
   tarball.
