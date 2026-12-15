@@ -54,3 +54,32 @@ What each driver gives:
   since 6.11). Only your own processes' files can be read, so the figure
   leaves out other users' work, and the card says so.
 
+
+## Who holds the VRAM
+
+Each GPU's card lists the apps holding the most of its VRAM, largest first,
+an app's processes together as in the app trees; then how much the others
+hold, and how much of the card's used VRAM none of them accounts for. The
+Memory tree's Advanced view has a VRAM column (all GPUs together), and a
+row's name card splits it by GPU. The figure is resident VRAM.
+
+- **From the DRM clients' `fdinfo`** (`Documentation/gpu/drm-usage-stats.rst`):
+  the `drm-resident-<region>` keys (or `drm-memory-<region>`, the older
+  name amdgpu still writes) of the regions that are the card's own memory:
+  amdgpu's `vram`, xe's `vram0`, `vram1`… and discrete i915's `local0`,
+  `local1`…, on kernels whose driver writes them. Only your own processes'
+  files can be read, so the list leaves out other users' processes, the
+  display server's when it runs as another user, and memory the kernel
+  and driver hold themselves: that is what the card counts as not
+  accounted for. A client open in several processes (handed to a child, or
+  across `fork`) is counted once, under the lowest pid holding it. A buffer
+  shared between clients counts in full in each, as the driver writes it,
+  so an app's figure can include memory another app holds too, and when
+  the apps together hold more than the card uses, nothing is shown as not
+  accounted for.
+- **On NVIDIA's driver**, from NVML's lists of the compute and graphics
+  processes running on each card, which cover every user's processes.
+- **Any other driver** (nouveau, the ARM GPUs' drivers) and Intel's
+  integrated graphics, whose memory is the system's, report none, and the
+  card lists nothing. An AMD APU's VRAM carve-out is listed like a
+  discrete card's.
