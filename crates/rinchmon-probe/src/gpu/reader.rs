@@ -204,8 +204,11 @@ impl GpuReader {
             &mut self.process_vram,
         );
         for (index, gpu) in self.gpus.iter_mut().enumerate() {
-            let clients_vram = self.clients.writes_vram(index);
-            gpu.list_process_vram(index, clients_vram, &mut self.process_vram);
+            let clients = (
+                self.clients.writes_vram(index),
+                self.clients.reads_everyone(),
+            );
+            gpu.list_process_vram(index, clients, &mut self.process_vram);
         }
         vram::merge(&mut self.process_vram);
     }
@@ -223,7 +226,9 @@ impl GpuReader {
     /// whose figures come from its DRM clients has only the processes this
     /// user can read (see [`ProcessVramSource`](super::ProcessVramSource)).
     /// Its figures are held between reads of a card under runtime PM, as
-    /// its own values are.
+    /// its own values are: while they are held, an entry can name a
+    /// process that has ended since, under a pid the kernel may have given
+    /// another process by then, until the card's next read.
     #[must_use]
     pub fn process_vram(&self) -> &[ProcessVram] {
         &self.process_vram

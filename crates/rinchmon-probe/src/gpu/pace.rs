@@ -58,7 +58,9 @@ pub(crate) struct Takes {
 pub(crate) fn takes(driver: Option<&str>) -> Takes {
     match driver {
         // amdgpu: every sensor and hwmon read (`amd/pm/amdgpu_pm.c`); its
-        // clients are not read, as it gives its own busy share.
+        // clients are read for their VRAM (its busy share is its own) and,
+        // as the module documentation does not list them as taking none,
+        // are presumed to take one, as any other driver's.
         // xe: `xe_gt_freq.c`, `xe_hwmon.c`, `xe_drm_client.c`.
         // Any other driver: presumed to take a reference.
         // i915: `i915_hwmon.c` and `gt/intel_rps.c` take one;

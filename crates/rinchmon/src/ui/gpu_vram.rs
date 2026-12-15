@@ -43,8 +43,8 @@ impl fmt::Display for Name<'_> {
 /// What the list is of, from where its figures come.
 fn heading(source: Option<ProcessVramSource>) -> &'static str {
     match source {
-        Some(ProcessVramSource::Library) => "VRAM by app",
-        Some(ProcessVramSource::Clients) | None => "VRAM by app, yours",
+        Some(ProcessVramSource::Library | ProcessVramSource::AllClients) => "VRAM by app",
+        Some(ProcessVramSource::YourClients) | None => "VRAM by app, yours",
     }
 }
 
@@ -55,7 +55,10 @@ fn unaccounted_about(source: Option<ProcessVramSource>) -> &'static str {
         Some(ProcessVramSource::Library) => {
             "What the driver lists no process for: the kernel's and the driver's own"
         }
-        Some(ProcessVramSource::Clients) | None => {
+        Some(ProcessVramSource::AllClients) => {
+            "What no process's DRM file holds: the kernel's and the driver's own"
+        }
+        Some(ProcessVramSource::YourClients) | None => {
             "Only your own processes can be read: this is other users' processes \
              (the display server's, when it runs as another user), the kernel's and the driver's"
         }
@@ -188,11 +191,14 @@ mod tests {
     #[test]
     fn the_heading_and_what_is_left_say_whose_processes_are_listed() {
         assert_eq!(
-            heading(Some(ProcessVramSource::Clients)),
+            heading(Some(ProcessVramSource::YourClients)),
             "VRAM by app, yours"
         );
         assert_eq!(heading(Some(ProcessVramSource::Library)), "VRAM by app");
-        assert!(unaccounted_about(Some(ProcessVramSource::Clients)).contains("other users"));
+        // Run as root: every process's clients were read.
+        assert_eq!(heading(Some(ProcessVramSource::AllClients)), "VRAM by app");
+        assert!(unaccounted_about(Some(ProcessVramSource::YourClients)).contains("other users"));
         assert!(!unaccounted_about(Some(ProcessVramSource::Library)).contains("other users"));
+        assert!(!unaccounted_about(Some(ProcessVramSource::AllClients)).contains("other users"));
     }
 }

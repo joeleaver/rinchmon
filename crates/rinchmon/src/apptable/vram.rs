@@ -112,7 +112,13 @@ impl AppTable {
                 .processes
                 .binary_search_by_key(&pid, |process| process.pid())
                 .ok()?;
-            self.scratch.rows_of.get(at).copied()
+            // A process put in no app's rows keeps the placeholder: it has
+            // no row to hold its VRAM, and adds none.
+            self.scratch
+                .rows_of
+                .get(at)
+                .copied()
+                .filter(|&row| row != u32::MAX)
         };
         // Each entry is added to its process's row and every row above.
         let wanted: usize = listed

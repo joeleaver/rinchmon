@@ -115,10 +115,6 @@ const CHANGE: &str = "10 min";
 /// Memory's column of VRAM.
 const VRAM: &str = "VRAM";
 
-/// What Memory's VRAM column holds, on its header.
-const VRAM_NOTE: &str = "VRAM resident on all GPUs together, its split by GPU on the name card; \
-     ? when a GPU does not report a part of it. Other users' processes are read only on NVIDIA";
-
 /// Load's column of time blocked on I/O, shown when it is measured.
 const IO: &str = "I/O";
 
@@ -246,10 +242,15 @@ pub(super) fn tree(data: Data, kind: TreeKind, filter: TreeFilter) -> NodeHandle
     };
     // Load's Waiting header says why there is no I/O column after it;
     // Memory's change column says what it holds.
+    let vram_note = Memo::new(move || {
+        latest.with(|frame| {
+            text::vram_note(frame.gpus.list.iter().map(|gpu| gpu.values.users.source))
+        })
+    });
     let note = move |header: &str| match header {
         "Waiting" if !io.get() => IO_UNMEASURED,
         CHANGE => CHANGE_NOTE,
-        VRAM => VRAM_NOTE,
+        VRAM => vram_note.get(),
         _ => "",
     };
     rsx! {

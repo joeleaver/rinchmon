@@ -67,12 +67,17 @@ row's name card splits it by GPU. The figure is resident VRAM.
   the `drm-resident-<region>` keys (or `drm-memory-<region>`, the older
   name amdgpu still writes) of the regions that are the card's own memory:
   amdgpu's `vram`, xe's `vram0`, `vram1`… and discrete i915's `local0`,
-  `local1`…, on kernels whose driver writes them. Only your own processes'
-  files can be read, so the list leaves out other users' processes, the
-  display server's when it runs as another user, and memory the kernel
-  and driver hold themselves: that is what the card counts as not
-  accounted for. A client open in several processes (handed to a child, or
-  across `fork`) is counted once, under the lowest pid holding it. A buffer
+  `local1`…, on kernels whose driver writes them. The memory the firmware
+  sets aside from it (xe's `stolen`, i915's `stolen-local0`) is not
+  counted, so it falls under not accounted for. Unless rinchmon runs as
+  root, only your own processes' files can be read, so the list leaves out
+  other users' processes and the display server's when it runs as another
+  user, and the card's heading says the list is yours; with every
+  process's files read, it does not. Memory the kernel and driver hold
+  themselves is in no process's files: with other users' processes, that
+  is what the card counts as not accounted for. A client open in several
+  processes (handed to a child, or across `fork`) is counted once, under
+  the lowest pid holding it. A buffer
   shared between clients counts in full in each, as the driver writes it,
   so an app's figure can include memory another app holds too, and when
   the apps together hold more than the card uses, nothing is shown as not

@@ -11,6 +11,7 @@ use super::nvml_processes::LibraryProcess;
 use super::vram::{ProcessVram, VramNames, merge};
 use super::*;
 use crate::error::Unavailable;
+use crate::source::Source;
 use crate::test_support::{copy_fixture, fixture, nvidia_desktop, write};
 
 /// The captured desktop's cards: the iGPU is card 0, the dGPU card 1.
@@ -179,8 +180,9 @@ fn an_unsupported_process_list_is_not_asked_again() {
     assert_eq!(card.processes(), None);
 }
 
-#[test]
-fn an_amdgpu_keeps_its_own_busy_share_while_its_clients_give_vram() {
+/// The captured desktop, with its amdgpu clients' files from the
+/// captured clients.
+fn amd_desktop_with_clients() -> (tempfile::TempDir, Source) {
     let (dir, source) = copy_fixture("desktop-32-threads");
     // The captured desktop's render nodes, and its clients.
     for (card, node) in [("card0", "renderD129"), ("card1", "renderD128")] {
@@ -204,7 +206,12 @@ fn an_amdgpu_keeps_its_own_busy_share_while_its_clients_give_vram() {
             }
         }
     }
+    (dir, source)
+}
 
+#[test]
+fn an_amdgpu_keeps_its_own_busy_share_while_its_clients_give_vram() {
+    let (_dir, source) = amd_desktop_with_clients();
     let mut reader = GpuReader::new(&source);
     let gpus = reader.sample(Instant::now()).unwrap();
     for gpu in gpus {
@@ -214,7 +221,8 @@ fn an_amdgpu_keeps_its_own_busy_share_while_its_clients_give_vram() {
             "{}",
             gpu.card()
         );
-        assert_eq!(gpu.process_vram(), Some(ProcessVramSource::Clients));
+        // Every process's descriptors could be read.
+        assert_eq!(gpu.process_vram(), Some(ProcessVramSource::AllClients));
     }
     let chrome: Vec<(usize, Option<u64>)> = reader
         .process_vram()
@@ -223,4 +231,31 @@ fn an_amdgpu_keeps_its_own_busy_share_while_its_clients_give_vram() {
         .map(|entry| (entry.gpu, entry.resident))
         .collect();
     assert_eq!(chrome, [(0, Some(12 << 10)), (1, Some(12_828 << 10))]);
+}
+
+#[test]
+fn clients_of_only_the_readable_processes_say_so() {
+    let (dir, source) = amd_desktop_with_clients();
+    // A process whose descriptors cannot be listed, as another user's
+    // cannot without privilege: its `fd` is no directory to list.
+    let other = dir.path().join("proc/4242");
+    std::fs::create_dir_all(&other).expect("a directory");
+    std::fs::write(other.join("fd"), "").expect("a file");
+    // And one that has ended since the processes were listed: that is
+    // not a process that could not be read.
+    std::fs::create_dir_all(dir.path().join("proc/4243")).expect("a directory");
+
+    let mut reader = GpuReader::new(&source);
+    let gpus = reader.sample(Instant::now()).unwrap();
+    for gpu in gpus {
+        assert_eq!(gpu.process_vram(), Some(ProcessVramSource::YourClients));
+    }
+
+    std::fs::remove_file(other.join("fd")).expect("removed");
+    std::fs::remove_dir(&other).expect("removed");
+    let mut reader = GpuReader::new(&source);
+    let gpus = reader.sample(Instant::now()).unwrap();
+    for gpu in gpus {
+        assert_eq!(gpu.process_vram(), Some(ProcessVramSource::AllClients));
+    }
 }

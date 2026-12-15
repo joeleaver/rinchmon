@@ -117,3 +117,38 @@ fn a_copy_holds_the_same_and_unread_processes_hold_none() {
             .is_none()
     }));
 }
+
+#[test]
+fn a_process_in_no_app_holds_nothing_and_breaks_nothing() {
+    let dir = machine();
+    let mut collectors = collectors(dir.path());
+    let mut desktop = Collectors::new(&Source::at(std::path::PathBuf::from(DESKTOP)));
+    let at = Instant::now();
+    let gpus_sample = desktop.take(at, false);
+    let gpus = gpus_sample.gpus.expect("the desktop's GPUs");
+    let sample = collectors.take(at, false);
+    let processes = sample.processes.and_then(Result::ok).expect("processes");
+    let listed = [held(901, 0, Some(100)), held(951, 0, Some(200))];
+    let mut table = AppTable::default();
+    table.fill(
+        Some(&processes),
+        VramSample {
+            gpus,
+            listed: &listed,
+        },
+        at,
+        600,
+        None,
+    );
+    // Process 901 as one no app took: its place keeps the placeholder.
+    let place = processes
+        .processes
+        .iter()
+        .position(|process| process.pid() == 901)
+        .expect("process 901");
+    table.scratch.rows_of[place] = u32::MAX;
+    table.fill_vram(&processes, gpus, &listed);
+    let (firefox, _) = app(&table, "firefox");
+    assert_eq!(table.vram_total(firefox), VramTotal::Bytes(200));
+    assert_eq!(table.vram_total(row_of(&table, 901)), VramTotal::None);
+}
