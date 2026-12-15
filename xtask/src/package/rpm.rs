@@ -8,10 +8,10 @@
 //! openSUSE ship, so the package needs no scriptlets.
 //!
 //! The package adds rinchmon's repository for dnf and for zypper, and the
-//! key both check it with (`repo`). The repository files are
-//! `%config(noreplace)`: an upgrade keeps a file the user changed and puts
-//! its own beside it as `.rpmnew`. The key is `%config`, replaced on
-//! upgrade, so a new key always arrives. Erasing the package removes them
+//! key both check it with (`repo`). They are `%config(noreplace)`: an
+//! upgrade replaces a file the user left alone, so a new key arrives with
+//! the package, and keeps one they changed (to turn the repository off,
+//! say), putting its own beside it as `.rpmnew`. Erasing the package removes them
 //! all (a changed one is kept as `.rpmsave`, which neither dnf nor zypper
 //! reads), and the directories they are in, unless another package owns
 //! those too.
@@ -191,13 +191,11 @@ fn config_lines(config: &[repo::ConfigFile]) -> Vec<String> {
         .iter()
         .map(|dir| format!("%dir {}", dir.display()))
         .collect();
-    lines.extend(config.iter().map(|file| {
-        if file.keep_edits {
-            format!("%config(noreplace) {}", file.path)
-        } else {
-            format!("%config {}", file.path)
-        }
-    }));
+    lines.extend(
+        config
+            .iter()
+            .map(|file| format!("%config(noreplace) {}", file.path)),
+    );
     lines
 }
 
@@ -237,7 +235,7 @@ mod tests {
         for line in [
             "%config(noreplace) /etc/yum.repos.d/rinchmon.repo",
             "%config(noreplace) /etc/zypp/repos.d/rinchmon.repo",
-            "%config /etc/pki/rpm-gpg/RPM-GPG-KEY-rinchmon",
+            "%config(noreplace) /etc/pki/rpm-gpg/RPM-GPG-KEY-rinchmon",
             "%dir /etc/yum.repos.d",
             "%dir /etc/zypp",
             "%dir /etc/zypp/repos.d",

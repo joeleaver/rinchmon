@@ -61,8 +61,9 @@ else
   fi
   installed=$(rpm -q --qf '%{VERSION}-%{RELEASE}' rinchmon)
   [ "$installed" = "$rpm_version" ] || fail "installed $installed, not $rpm_version"
-  rpm -qi rinchmon | grep -i '^Signature'
-  rpm -qi rinchmon | grep -i '^Signature' | grep -qi "key id $long_id" ||
-    fail "rinchmon is not signed by $key_id"
+  # The header's signature, as rpm 4 and rpm 6 both print it.
+  signature=$(rpm -q --qf '%{RSAHEADER:pgpsig}' rinchmon)
+  echo "signature: $signature"
+  echo "$signature" | grep -q "Key ID $long_id\$" || fail "rinchmon is not signed by $key_id"
 fi
 echo "check-install: rinchmon $installed installed from the repository"

@@ -68,12 +68,7 @@ fn the_rpm_repositories_check_signatures_with_the_installed_key() {
     let files = rpm_files(&key);
     let installed_key = files.iter().find(|f| f.site_name == "key.asc").unwrap();
     assert_eq!(installed_key.text, key);
-    assert!(
-        !installed_key.keep_edits,
-        "a new key must arrive on upgrade"
-    );
     for repo in files.iter().filter(|f| f.site_name != "key.asc") {
-        assert!(repo.keep_edits);
         let lines: Vec<&str> = repo.text.lines().collect();
         for line in [
             "[rinchmon]",

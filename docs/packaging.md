@@ -214,13 +214,12 @@ README's commands were run takes the files over without a question.
 | Package | Installs | As |
 | --- | --- | --- |
 | `.deb` | `/etc/apt/sources.list.d/rinchmon.sources` (deb822, its key inside as `Signed-By`) | conffile |
-| `.rpm` | `/etc/yum.repos.d/rinchmon.repo`, `/etc/zypp/repos.d/rinchmon.repo` (`gpgcheck=1`, `repo_gpgcheck=1`) | `%config(noreplace)` |
-| `.rpm` | `/etc/pki/rpm-gpg/RPM-GPG-KEY-rinchmon` | `%config` |
+| `.rpm` | `/etc/yum.repos.d/rinchmon.repo`, `/etc/zypp/repos.d/rinchmon.repo` (`gpgcheck=1`, `repo_gpgcheck=1`), and `/etc/pki/rpm-gpg/RPM-GPG-KEY-rinchmon` | `%config(noreplace)` |
 
 - **Upgrade:** an unchanged file is replaced; one the user changed (say,
   `Enabled: no` or `enabled=0`) is kept, and dpkg asks or rpm puts the new
-  one beside it as `.rpmnew`. The `.rpm`'s key is always replaced, so a new
-  key arrives with the package.
+  one beside it as `.rpmnew`. So a new key arrives with the package, unless
+  someone changed the key file by hand.
 - **Removal:** dpkg keeps a conffile until the package is purged, so the
   apt source carries its own key: a keyring under `/usr/share/keyrings`
   would be removed with the package, leaving a source whose key is gone,
@@ -228,13 +227,17 @@ README's commands were run takes the files over without a question.
   removes the files with the package (a changed one is kept as `.rpmsave`,
   which neither dnf nor zypper reads). The key dnf or zypper imported into
   RPM's database stays, as every repository's does.
+- **lintian:** Debian keeps apt sources for packages named `*-apt-source`,
+  so lintian's `package-installs-apt-sources` is overridden in the package
+  (`/usr/share/lintian/overrides/rinchmon`), with the reason.
 - **An unreachable repository:** dnf skips it (`skip_if_unavailable`), so
   an outage of the site never stops a system's other updates.
 
 The release workflow's install tests check that an installed package
 fetches the live repository with its own files and key, that the apt source
 still works after `apt remove`, and that purging or erasing removes the
-files.
+files. They need the live repository: deploy it (run the repository
+workflow) before the first release, or dry run, that carries these files.
 
 ### Not yet
 

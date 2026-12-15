@@ -37,11 +37,6 @@ pub(crate) struct ConfigFile {
     pub(crate) site_name: &'static str,
     /// What it says.
     pub(crate) text: String,
-    /// Whether an upgrade keeps a copy the user changed. A repository file
-    /// is the user's to change (to turn the repository off, say); the key
-    /// is not, and a new one must arrive with the package. dpkg asks about
-    /// a changed conffile whatever this says.
-    pub(crate) keep_edits: bool,
 }
 
 /// The `.deb`'s: the apt source, with its key inside.
@@ -50,7 +45,6 @@ pub(crate) fn deb_files(key: &str) -> Vec<ConfigFile> {
         path: "/etc/apt/sources.list.d/rinchmon.sources",
         site_name: "rinchmon.sources",
         text: apt_sources(key),
-        keep_edits: true,
     }]
 }
 
@@ -62,19 +56,16 @@ pub(crate) fn rpm_files(key: &str) -> Vec<ConfigFile> {
             path: "/etc/yum.repos.d/rinchmon.repo",
             site_name: "rinchmon.repo",
             text: dnf_repo(),
-            keep_edits: true,
         },
         ConfigFile {
             path: "/etc/zypp/repos.d/rinchmon.repo",
             site_name: "rinchmon-zypper.repo",
             text: zypper_repo(),
-            keep_edits: true,
         },
         ConfigFile {
             path: RPM_KEY,
             site_name: "key.asc",
             text: key.to_owned(),
-            keep_edits: false,
         },
     ]
 }

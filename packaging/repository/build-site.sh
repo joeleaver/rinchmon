@@ -24,7 +24,7 @@ packages=$1
 config=$2
 out=$3
 here=$(cd -- "$(dirname -- "$0")" && pwd)
-: "${REPO_KEY_ID:?the signing key's fingerprint}"
+: "${REPO_KEY_ID:?must be the fingerprint of the signing key}"
 
 shopt -s nullglob
 debs=("$packages"/*.deb)
@@ -41,9 +41,13 @@ SOURCE_DATE_EPOCH=$(rpm -qp --qf '%{BUILDTIME}\n' -- "${rpms[@]}" | sort -n | ta
 export SOURCE_DATE_EPOCH
 date=$(LC_ALL=C date --utc --date "@$SOURCE_DATE_EPOCH" '+%a, %d %b %Y %H:%M:%S UTC')
 
-sign() { # sign MODE FILE OUTPUT: a detached or clear signature by the key
+sign() { # sign clear|detached FILE OUTPUT: a signature by the key
+  case $1 in
+    clear) mode=(--clearsign) ;;
+    detached) mode=(--armor --detach-sign) ;;
+  esac
   gpg --batch --yes --local-user "$REPO_KEY_ID" --digest-algo SHA512 \
-    "$1" --output "$3" -- "$2"
+    "${mode[@]}" --output "$3" -- "$2"
 }
 
 # --- apt -------------------------------------------------------------------
@@ -78,8 +82,8 @@ apt-ftparchive \
 # apt-ftparchive dates it now; the newest package's time keeps it the same.
 sed "s/^Date: .*/Date: $date/" "$release" >"$apt/dists/stable/Release"
 rm -- "$release"
-sign --clearsign "$apt/dists/stable/Release" "$apt/dists/stable/InRelease"
-sign --armor --detach-sign "$apt/dists/stable/Release" "$apt/dists/stable/Release.gpg"
+sign clear "$apt/dists/stable/Release" "$apt/dists/stable/InRelease"
+sign detached "$apt/dists/stable/Release" "$apt/dists/stable/Release.gpg"
 
 # --- dnf and zypper --------------------------------------------------------
 for file in "${rpms[@]}"; do
@@ -88,15 +92,27 @@ for file in "${rpms[@]}"; do
   cp -- "$file" "$out/rpm/$arch/"
 done
 # rpm 4.20 and later name the key with _openpgp_sign_id, older ones with
-# _gpg_name.
+# _gpg_name. Some distributions' macros name a gpg2 that is not there.
 rpmsign --addsign \
+  --define "__gpg $(command -v gpg)" \
   --define "_gpg_name $REPO_KEY_ID" \
   --define "_openpgp_sign_id $REPO_KEY_ID" \
   --define "_gpg_path ${GNUPGHOME:-$HOME/.gnupg}" \
   -- "$out"/rpm/*/*.rpm
+# rpmsign can report a failure and still exit 0: each package must now
+# carry the key's signature.
+long_id=$(printf '%s' "$REPO_KEY_ID" | tail -c 16 | tr 'A-F' 'a-f')
+for file in "$out"/rpm/*/*.rpm; do
+  if ! rpm -qp --qf '%{RSAHEADER:pgpsig}\n' -- "$file" | grep -q "Key ID $long_id\$"; then
+    echo "$file is not signed by $REPO_KEY_ID" >&2
+    exit 1
+  fi
+done
 for tree in "$out"/rpm/*/; do
-  createrepo_c --revision "$SOURCE_DATE_EPOCH" --set-timestamp-to-revision -- "$tree"
-  sign --armor --detach-sign "$tree/repodata/repomd.xml" "$tree/repodata/repomd.xml.asc"
+  # dnf and zypper read the XML metadata only; the sqlite copies would
+  # double what users download for nothing.
+  createrepo_c --no-database --revision "$SOURCE_DATE_EPOCH" --set-timestamp-to-revision -- "$tree"
+  sign detached "$tree/repodata/repomd.xml" "$tree/repodata/repomd.xml.asc"
 done
 
 # --- the root --------------------------------------------------------------

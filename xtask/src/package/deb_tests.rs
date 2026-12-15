@@ -95,3 +95,12 @@ fn conffiles_are_listed_and_kept_out_of_the_md5sums() {
     assert!(sums.contains("  usr/bin/rinchmon\n"), "{sums}");
     assert!(!sums.contains("etc/") && !sums.contains("DEBIAN"), "{sums}");
 }
+
+#[test]
+fn the_lintian_override_names_each_apt_source_without_its_slash() {
+    let text = lintian_overrides(&["/etc/apt/sources.list.d/rinchmon.sources"]);
+    assert!(text.starts_with('#'));
+    assert!(text.ends_with(
+        "\nrinchmon: package-installs-apt-sources [etc/apt/sources.list.d/rinchmon.sources]\n"
+    ));
+}

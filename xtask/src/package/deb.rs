@@ -9,7 +9,9 @@
 //!
 //! The package adds rinchmon's apt repository: its source is a conffile
 //! (`repo`), so dpkg keeps a version the user changed, replaces one they did
-//! not on upgrade, and removes it on purge.
+//! not on upgrade, and removes it on purge. Debian keeps apt sources for
+//! packages named `*-apt-source`, so the package overrides lintian's
+//! `package-installs-apt-sources`, saying why.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -53,6 +55,13 @@ pub(crate) fn build(staged: &Staged<'_>) -> Result<PathBuf, Error> {
         fs::create_dir_all(dir).map_err(io_at(dir))?;
         write(&path, &file.text)?;
     }
+    let overrides = root.join("usr/share/lintian/overrides");
+    fs::create_dir_all(&overrides).map_err(io_at(&overrides))?;
+    let conffile_paths: Vec<&str> = conffiles.iter().map(|file| file.path).collect();
+    write(
+        &overrides.join(PACKAGE),
+        &lintian_overrides(&conffile_paths),
+    )?;
     settle(&root, staged.epoch)?;
     // Counted before `DEBIAN` exists, which is not installed.
     let installed_kib = installed_size(&root)?;
@@ -67,7 +76,6 @@ pub(crate) fn build(staged: &Staged<'_>) -> Result<PathBuf, Error> {
         depends: &depends,
     };
     write(&debian.join("control"), &control(&fields))?;
-    let conffile_paths: Vec<&str> = conffiles.iter().map(|file| file.path).collect();
     write(&debian.join("conffiles"), &listed(&conffile_paths))?;
     write(&debian.join("md5sums"), &md5sums(&root, &conffile_paths)?)?;
     // `dpkg-deb` refuses a `DEBIAN` that a strict umask left unreadable.
@@ -229,6 +237,24 @@ fn parse_shlibdeps(output: &str) -> Option<String> {
 /// `path`, absolute, as it is staged under `root`.
 fn under(root: &Path, path: &str) -> PathBuf {
     root.join(path.trim_start_matches('/'))
+}
+
+/// The package's lintian overrides. Debian keeps apt sources for packages
+/// named `*-apt-source`, which a user installs to add a repository; this
+/// one adds its own, so that a downloaded `.deb` brings later releases as
+/// updates, as the owner chose (docs/packaging.md, "Repositories").
+fn lintian_overrides(sources: &[&str]) -> String {
+    let mut text = String::from(
+        "# rinchmon adds its own apt repository, so that a downloaded .deb brings\n\
+         # later releases as updates. It is a conffile, and the user's to change.\n",
+    );
+    for source in sources {
+        text.push_str(PACKAGE);
+        text.push_str(": package-installs-apt-sources [");
+        text.push_str(source.trim_start_matches('/'));
+        text.push_str("]\n");
+    }
+    text
 }
 
 /// `paths`, a line each, as the `conffiles` control file lists them.
