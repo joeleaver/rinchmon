@@ -12,7 +12,7 @@ rinchmon shows what your machine is doing and which programs are doing it:
 CPU, memory, swap, pressure, disks, network, temperatures and every GPU, on
 one screen, with processes grouped by the app they belong to.
 
-It is early and not yet released.
+It is early: 0.1.0 is its first release.
 
 ## Features
 
@@ -70,11 +70,10 @@ Also:
 
 ## Install
 
-There is no release yet; until there is, build it from source (see
-[Building](#building)). From the first release on, each has packages for
-x86_64 and aarch64, attached to its
+Each release has packages for x86_64 and aarch64, attached to its
 [GitHub release](https://github.com/joeleaver/rinchmon/releases) with a
-`SHA256SUMS` file:
+`SHA256SUMS` file. To build it from source instead, see
+[Building](#building).
 
 - **Debian and Ubuntu:** `sudo apt install ./rinchmon_<version>-1_amd64.deb`
   (or `arm64`). The package works on Ubuntu 22.04 LTS and later and on

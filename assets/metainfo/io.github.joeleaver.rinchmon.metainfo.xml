@@ -47,5 +47,16 @@
   <!-- One <release> per version, newest first. The release workflow
        (`cargo xtask check-release`) fails unless the tagged one is here. -->
   <releases>
+    <release version="0.1.0" date="2026-12-15">
+      <description>
+        <p>The first release.</p>
+        <ul>
+          <li>CPU, memory, swap, pressure, disks, network, temperatures and every GPU on one screen</li>
+          <li>Processes grouped by the app they belong to, with per-process memory and time spent waiting for a CPU</li>
+          <li>End or kill a process or its whole tree, and stop or continue a process</li>
+          <li>Around 70 MB of memory, with no daemon</li>
+        </ul>
+      </description>
+    </release>
   </releases>
 </component>
