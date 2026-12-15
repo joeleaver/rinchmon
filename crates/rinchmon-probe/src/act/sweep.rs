@@ -34,8 +34,12 @@
 //! continued by the kernel and run, free to fork, or end on `SIGHUP`
 //! instead of the ending signal. A process counts as stopped no longer
 //! from the moment it is sent `SIGKILL` or `SIGCONT`, before it runs, so
-//! signalling children first leaves no stopped process under a parent
-//! for that parent's end to orphan.
+//! signalling children first leaves no stopped descendant of a process
+//! for that process's end to orphan. It does not order processes that
+//! are not each other's descendants: under [`Scope::Group`](super::Scope::Group), two
+//! unrelated members that share a process group (which takes unusual
+//! reparenting) can still orphan each other's stopped members, which are
+//! then continued by the kernel before their ending signal comes.
 //!
 //! Why stop first: a process sent `SIGTERM` or `SIGKILL` straight away
 //! could, until its own signal came, fork a child the listing missed, or
@@ -152,6 +156,8 @@ impl Actor {
             }
         }
         self.settle(plan, ending, &mut held, &mut outcome);
+        // Guarded by `kill_tree_ends_a_parent_that_respawns`, which fails
+        // (under load) without it: see the module's documentation.
         family::children_first(&self.seen, &mut held, |one| one.process);
         let sig = ending.sig().raw();
         for one in &held {
