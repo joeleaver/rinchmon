@@ -49,6 +49,17 @@ const FEW: usize = 200;
 
 /// The most live heap the window may hold at [`BUSY`] processes, in bytes.
 ///
+/// Raised from 28 to 29 MiB on 2026-12-14, when rinch began easing a
+/// percentage width (joeleaver/rinch#2051) and the bars' transitions ran:
+/// the many tree-row segments easing at once raise the peak by about
+/// 0.4 MiB, a cost that does not grow. Measured that day at 2,000
+/// processes, each pair side by side: `main` before the change, 27.93 MiB
+/// in a debug build and 26.49 in release; with it, 28.34 and 26.91; with
+/// it but the bars' transitions taken out, 26.57 in release. The slope
+/// stayed where it was: 3,928 and 3,899 bytes a process in debug, 3,887
+/// and 3,845 in release. 29 MiB leaves the same room over the debug
+/// figure that 28 did over 2026-12-12's.
+///
 /// Measured on 2026-12-12: 26.49 and 26.86 MiB at 2,000 processes in a
 /// debug build, 26.26 twice in release; 19.6 MiB (20.6 in debug) at 200.
 /// It was 31.2 MiB (31.3 in debug) before rinch parsed its component
@@ -63,13 +74,13 @@ const FEW: usize = 200;
 /// [`CMDLINE_KEPT`](rinchmon_probe::process::CMDLINE_KEPT), processes
 /// boxed, history rings kept as columns, the trees' text kept in one
 /// buffer a table and lists grown by an eighth rather than doubled, 57.7
-/// MiB and 32.0 MiB. 28 MiB leaves about 4% for the scatter between runs
+/// MiB and 32.0 MiB. 28 MiB left about 4% for the scatter between runs
 /// and machines while catching any of those coming back. Of the 19.6 MiB
 /// a window over 200 processes holds, about 9 MiB is rinch's software
 /// frame-sized buffers and 3.5 MiB the 77 apps' ten minutes of history:
 /// 6,000 samples of 8 bytes each at this test's 100 ms, ten times what the
 /// default 1 s interval keeps.
-const BUSY_BUDGET: usize = 28 << 20;
+const BUSY_BUDGET: usize = 29 << 20;
 
 /// The most heap each process may add, in bytes: the slope of the peak
 /// from [`FEW`] processes to [`BUSY`].
@@ -131,12 +142,7 @@ fn peak(count: usize) -> io::Result<usize> {
          the window did not keep up with the samples, so this measured nothing",
         paced.changes()
     );
-    eprintln!("a dial caught easing in {} rounds", paced.eased());
-    assert!(
-        paced.eased() > 0,
-        "no dial was ever caught easing to a new sample: the easing frames ran no \
-         transition, so this measured a window that doesn't ease"
-    );
+    paced.eased().check("rounds");
     Ok(peak)
 }
 

@@ -10,7 +10,7 @@
 //! still the steady loop, and the tests count heap bytes, never wall time.
 //!
 //! [`Paced::show`] then plays the frames a display would draw while the
-//! sample's dials ease ([`easing::play`]).
+//! sample's dials and bars ease ([`easing::play`]).
 
 use std::io;
 use std::thread;
@@ -25,7 +25,7 @@ use rinchmon_probe::Source;
 use rinchmon_probe::sampler::Config;
 
 use crate::churn::Churn;
-use crate::easing;
+use crate::easing::{self, Tally};
 use crate::fixture::DESKTOP;
 
 /// Where the Load card shows its figure, which changes with every sample.
@@ -40,7 +40,7 @@ pub(crate) struct Paced {
     pause: Duration,
     figure: String,
     changes: usize,
-    eased: usize,
+    eased: Tally,
 }
 
 impl Paced {
@@ -66,7 +66,7 @@ impl Paced {
             pause: config.interval,
             figure: String::new(),
             changes: 0,
-            eased: 0,
+            eased: Tally::default(),
         }
     }
 
@@ -80,9 +80,7 @@ impl Paced {
     pub(crate) fn show(&mut self) {
         thread::sleep(self.pause);
         self.app.settle();
-        if easing::play(&mut self.app) {
-            self.eased += 1;
-        }
+        self.eased.add(easing::play(&mut self.app));
     }
 
     /// Notes what the Load figure shows now, counting each change, so a test
@@ -106,9 +104,9 @@ impl Paced {
         self.changes
     }
 
-    /// How many rounds caught a dial easing to its new value
+    /// How many rounds caught a dial, and a bar, easing to a new value
     /// ([`easing::play`]).
-    pub(crate) fn eased(&self) -> usize {
+    pub(crate) fn eased(&self) -> Tally {
         self.eased
     }
 }

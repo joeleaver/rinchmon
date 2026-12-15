@@ -51,6 +51,7 @@ use rinchmon_probe::sampler::Config;
 
 use growth::{MAX_GROWTH, WINDOW, slope};
 use paced::Paced;
+use rinch::testing::TestApp;
 
 /// Sampling every 20 ms, sensors included: quick, so the test runs many
 /// rounds.
@@ -84,8 +85,13 @@ const MAX_NODE_GROWTH: f64 = 0.05;
 /// What Memory's tree is filtered on.
 const FILTER: &str = "e";
 
-/// Every app's name in either tree, where a click opens it.
-const NAMES: &str = ".rinchmon-apptree-row[data-depth=\"0\"] .rinchmon-apptree-name";
+/// The scroll each step through a tree takes: a few rows, less than the
+/// rows a tree shows, so that no app is scrolled past unseen.
+const SCROLL_STEP: f64 = 72.0;
+
+/// The most steps through one tree before the test gives up: far more than
+/// the fixture's apps need.
+const MAX_STEPS: usize = 200;
 
 #[test]
 #[ignore = "soak: run by the Soak CI job, in release"]
@@ -107,12 +113,8 @@ fn trees_hold_steady_under_process_churn() {
     }
     // Every app open to its processes, the pointer then off the trees so
     // that they re-sort.
-    let names = paced.app.query_all(NAMES);
-    assert!(names.len() > 4, "only {} apps to open", names.len());
-    for name in names {
-        paced.app.click_on(&name);
-        paced.app.settle();
-    }
+    let apps = open_every_app(&mut paced.app, "load") + open_every_app(&mut paced.app, "mem");
+    assert!(apps > 4, "only {apps} apps opened");
     // Memory's tree filtered on a letter most command lines hold.
     paced.app.click_on("[data-area=mem] .rinchmon-panel-title");
     paced.app.type_text(FILTER);
@@ -127,6 +129,7 @@ fn trees_hold_steady_under_process_churn() {
         .app
         .query_all(".rinchmon-apptree-row[data-depth=\"1\"]")
         .len();
+    eprintln!("{apps} apps opened, {opened} process rows shown");
     assert!(opened > 10, "only {opened} process rows shown");
     for _ in 0..WARM_UP {
         round(&mut paced);
@@ -155,12 +158,7 @@ fn trees_hold_steady_under_process_churn() {
          did not keep up with the samples, so this measured nothing",
         paced.changes()
     );
-    eprintln!("a dial caught easing in {} rounds", paced.eased());
-    assert!(
-        paced.eased() > 0,
-        "no dial was ever caught easing to a new sample: the easing frames ran no \
-         transition, so this measured a window that doesn't ease"
-    );
+    paced.eased().check("rounds");
     let growth = slope(&floors);
     let shown = |values: &[usize]| {
         values
@@ -188,4 +186,56 @@ fn trees_hold_steady_under_process_churn() {
          process churn: {nodes:?}",
         WINDOW * WINDOWS
     );
+}
+
+/// Opens every app in the tree of `area` (`load` or `mem`) and returns how
+/// many it opened, leaving the tree scrolled back to its top.
+///
+/// The tree is a virtual list: only the rows in or near its view are
+/// mounted, and an app opened pushes those below it away, unmounting them.
+/// So the closed apps are looked for again after every click, never clicked
+/// from a list read beforehand, and only those whose chevron is inside the
+/// list's box: a mounted row just outside it is clipped, and a click there
+/// would land on something else. The tree is scrolled a few rows at a time
+/// to reach the apps below; it has reached its end when a step leaves the
+/// list's spacer, whose box moves up as the list scrolls, where it was.
+fn open_every_app(app: &mut TestApp, area: &str) -> usize {
+    let chevrons =
+        format!("[data-area={area}] .rinchmon-apptree-row[data-depth=\"0\"] .rinchmon-chevron");
+    let list = format!("[data-area={area}] .rinch-vlist");
+    let spacer = format!("[data-area={area}] .rinch-vlist__spacer");
+    let scrolled = |app: &TestApp| app.bounds(spacer.as_str()).y;
+    let mut opened = 0;
+    for _ in 0..MAX_STEPS {
+        loop {
+            let view = app.bounds(list.as_str());
+            let Some(closed) = app.query_all(&chevrons).into_iter().find(|chevron| {
+                let centre = {
+                    let b = app.bounds(chevron);
+                    b.y + b.height / 2.0
+                };
+                app.text(chevron) == "▸" && centre > view.y && centre < view.y + view.height
+            }) else {
+                break;
+            };
+            app.click_on(&closed);
+            app.settle();
+            assert_ne!(
+                app.text(&closed),
+                "▸",
+                "a click on a closed app in {area}'s tree did not open it"
+            );
+            opened += 1;
+        }
+        let before = scrolled(app);
+        app.wheel_on(list.as_str(), 0.0, SCROLL_STEP);
+        app.settle();
+        // Under half a pixel: the list did not move.
+        if (scrolled(app) - before).abs() < 0.5 {
+            app.wheel_on(list.as_str(), 0.0, -1e6);
+            app.settle();
+            return opened;
+        }
+    }
+    panic!("{area}'s tree did not reach its end in {MAX_STEPS} steps");
 }

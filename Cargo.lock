@@ -95,6 +95,137 @@ dependencies = [
 ]
 
 [[package]]
+name = "async-broadcast"
+version = "0.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "435a87a52755b8f27fcf321ac4f04b2802e337c8c4872923137471ec39c37532"
+dependencies = [
+ "event-listener",
+ "event-listener-strategy",
+ "futures-core",
+ "pin-project-lite",
+]
+
+[[package]]
+name = "async-channel"
+version = "2.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "924ed96dd52d1b75e9c1a3e6275715fd320f5f9439fb5a4a11fa51f4221158d2"
+dependencies = [
+ "concurrent-queue",
+ "event-listener-strategy",
+ "futures-core",
+ "pin-project-lite",
+]
+
+[[package]]
+name = "async-executor"
+version = "1.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f426a31126c735126297bc5ea7a521263c9faff4f63ca415267ee625651c4f37"
+dependencies = [
+ "async-task",
+ "concurrent-queue",
+ "fastrand",
+ "futures-lite",
+ "pin-project-lite",
+ "slab",
+]
+
+[[package]]
+name = "async-io"
+version = "2.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "456b8a8feb6f42d237746d4b3e9a178494627745c3c56c6ea55d92ba50d026fc"
+dependencies = [
+ "autocfg",
+ "cfg-if",
+ "concurrent-queue",
+ "futures-io",
+ "futures-lite",
+ "parking",
+ "polling",
+ "rustix",
+ "slab",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "async-lock"
+version = "3.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0876700b0d007ad25d5508865a4259c3af9af6d296bf663a0d586d0bc3369f6f"
+dependencies = [
+ "event-listener",
+ "event-listener-strategy",
+ "pin-project-lite",
+]
+
+[[package]]
+name = "async-process"
+version = "2.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d70bec07044e0c42fcd4189783da1f378c3664e63145570fe43599b76a7dfba"
+dependencies = [
+ "async-channel",
+ "async-io",
+ "async-lock",
+ "async-signal",
+ "async-task",
+ "blocking",
+ "cfg-if",
+ "event-listener",
+ "futures-lite",
+ "rustix",
+]
+
+[[package]]
+name = "async-recursion"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4f8abc12baad266b1c8cec146854c195b5864b4221d4b2ca7296a7ae82d9e451"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "async-signal"
+version = "0.2.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "779776577c3b472c39320a898d999b19e3d31f416bfb5818df71c2f50dc5b17b"
+dependencies = [
+ "async-io",
+ "async-lock",
+ "atomic-waker",
+ "cfg-if",
+ "futures-core",
+ "futures-io",
+ "rustix",
+ "signal-hook-registry",
+ "slab",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "async-task"
+version = "4.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ba73fde82d895a41b0f864a3657264424d9804474e343edc5ca2a4a804218736"
+
+[[package]]
+name = "async-trait"
+version = "0.1.92"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "82f6aeea286b8eb4dd3431a1be1b59d290ace00f5bfd8e2a159bc2a05e2c1667"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -184,6 +315,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cdeb9d870516001442e364c5220d3574d2da8dc765554b4a617230d33fa58ef5"
 dependencies = [
  "objc2",
+]
+
+[[package]]
+name = "blocking"
+version = "1.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a70e4329df6cb94385eed412ec92375c3cdd8a6e502493d1229b6414e4036dfa"
+dependencies = [
+ "async-channel",
+ "async-task",
+ "futures-io",
+ "futures-lite",
+ "piper",
 ]
 
 [[package]]
@@ -616,6 +760,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "endi"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
+
+[[package]]
+name = "enumflags2"
+version = "0.7.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1027f7680c853e056ebcec683615fb6fbbc07dbaa13b4d5d9442b146ded4ecef"
+dependencies = [
+ "enumflags2_derive",
+ "serde",
+]
+
+[[package]]
+name = "enumflags2_derive"
+version = "0.7.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "67c78a4d8fdf9953a5c9d458f9efe940fd97a0cab0941c075a813ac594733827"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -639,6 +810,26 @@ checksum = "f1a05365e3b1c6d1650318537c7460c6923f1abdd272ad6842baa2b509957a06"
 dependencies = [
  "num-traits",
  "serde",
+]
+
+[[package]]
+name = "event-listener"
+version = "5.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a23add41df1562121a9393cb065eab5146a1242410f23a644851e90cfd669d2"
+dependencies = [
+ "parking",
+ "pin-project-lite",
+]
+
+[[package]]
+name = "event-listener-strategy"
+version = "0.5.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8be9f3dfaaffdae2972880079a491a1a8bb7cbed0b8dd7a347f668b4150a3b93"
+dependencies = [
+ "event-listener",
+ "pin-project-lite",
 ]
 
 [[package]]
@@ -703,7 +894,7 @@ dependencies = [
 [[package]]
 name = "fontique"
 version = "0.12.0"
-source = "git+https://github.com/joeleaver/parley-fork?rev=0ee57a320af18ba018616871a8653186688c98dd#0ee57a320af18ba018616871a8653186688c98dd"
+source = "git+https://github.com/joeleaver/parley-fork?rev=d7aa78bbb1387b5c2e425ad2f37108e2247f7d06#d7aa78bbb1387b5c2e425ad2f37108e2247f7d06"
 dependencies = [
  "hashbrown 0.17.2",
  "libc",
@@ -752,6 +943,25 @@ dependencies = [
  "futures-core",
  "lock_api",
  "parking_lot",
+]
+
+[[package]]
+name = "futures-io"
+version = "0.3.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "53c0fa8157de1303bfffdaa1cc2a673bfffb60102f76b0ef4441659124373fed"
+
+[[package]]
+name = "futures-lite"
+version = "2.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "28aadd44bf60a243dd4f49b467a5ff30fee9e4dbaed326795d433ffa8a561730"
+dependencies = [
+ "fastrand",
+ "futures-core",
+ "futures-io",
+ "parking",
+ "pin-project-lite",
 ]
 
 [[package]]
@@ -952,6 +1162,12 @@ name = "hermit-abi"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
+
+[[package]]
+name = "hex"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "http"
@@ -1477,6 +1693,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "memoffset"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
+dependencies = [
+ "autocfg",
+]
+
+[[package]]
 name = "mime"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1848,6 +2073,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "ordered-stream"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9aa2b01e1d916879f73a53d01d1d6cee68adbb31d6d9177a8cfce093cced1d50"
+dependencies = [
+ "futures-core",
+ "pin-project-lite",
+]
+
+[[package]]
+name = "parking"
+version = "2.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f38d5652c16fde515bb1ecef450ab0f6a219d619a7274976324d5e377f7dceba"
+
+[[package]]
 name = "parking_lot"
 version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1873,7 +2114,7 @@ dependencies = [
 [[package]]
 name = "parlance"
 version = "0.1.1"
-source = "git+https://github.com/joeleaver/parley-fork?rev=0ee57a320af18ba018616871a8653186688c98dd#0ee57a320af18ba018616871a8653186688c98dd"
+source = "git+https://github.com/joeleaver/parley-fork?rev=d7aa78bbb1387b5c2e425ad2f37108e2247f7d06#d7aa78bbb1387b5c2e425ad2f37108e2247f7d06"
 dependencies = [
  "bytemuck",
 ]
@@ -1881,7 +2122,7 @@ dependencies = [
 [[package]]
 name = "parley"
 version = "0.12.0"
-source = "git+https://github.com/joeleaver/parley-fork?rev=0ee57a320af18ba018616871a8653186688c98dd#0ee57a320af18ba018616871a8653186688c98dd"
+source = "git+https://github.com/joeleaver/parley-fork?rev=d7aa78bbb1387b5c2e425ad2f37108e2247f7d06#d7aa78bbb1387b5c2e425ad2f37108e2247f7d06"
 dependencies = [
  "fontique",
  "hashbrown 0.17.2",
@@ -1894,7 +2135,7 @@ dependencies = [
 [[package]]
 name = "parley_data"
 version = "0.12.0"
-source = "git+https://github.com/joeleaver/parley-fork?rev=0ee57a320af18ba018616871a8653186688c98dd#0ee57a320af18ba018616871a8653186688c98dd"
+source = "git+https://github.com/joeleaver/parley-fork?rev=d7aa78bbb1387b5c2e425ad2f37108e2247f7d06#d7aa78bbb1387b5c2e425ad2f37108e2247f7d06"
 dependencies = [
  "icu_collections",
  "icu_properties",
@@ -1903,12 +2144,12 @@ dependencies = [
 [[package]]
 name = "parley_emoji"
 version = "0.12.0"
-source = "git+https://github.com/joeleaver/parley-fork?rev=0ee57a320af18ba018616871a8653186688c98dd#0ee57a320af18ba018616871a8653186688c98dd"
+source = "git+https://github.com/joeleaver/parley-fork?rev=d7aa78bbb1387b5c2e425ad2f37108e2247f7d06#d7aa78bbb1387b5c2e425ad2f37108e2247f7d06"
 
 [[package]]
 name = "parley_engine"
 version = "0.12.0"
-source = "git+https://github.com/joeleaver/parley-fork?rev=0ee57a320af18ba018616871a8653186688c98dd#0ee57a320af18ba018616871a8653186688c98dd"
+source = "git+https://github.com/joeleaver/parley-fork?rev=d7aa78bbb1387b5c2e425ad2f37108e2247f7d06#d7aa78bbb1387b5c2e425ad2f37108e2247f7d06"
 dependencies = [
  "fontique",
  "harfrust",
@@ -2026,6 +2267,17 @@ name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
+
+[[package]]
+name = "piper"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c835479a4443ded371d6c535cbfd8d31ad92c5d23ae9770a61bc155e4992a3c1"
+dependencies = [
+ "atomic-waker",
+ "fastrand",
+ "futures-io",
+]
 
 [[package]]
 name = "pkg-config"
@@ -2364,11 +2616,12 @@ dependencies = [
 [[package]]
 name = "rinch"
 version = "0.1.0"
-source = "git+https://github.com/joeleaver/rinch?branch=main#0019dd64855fadd3ceb87e88e1e2fb9f85680bb9"
+source = "git+https://github.com/joeleaver/rinch?branch=main#fec2ceb5f2a88a907209d49be9ca481e3a66e1bb"
 dependencies = [
  "base64 0.22.1",
  "bytemuck",
  "calloop-wayland-source",
+ "futures-lite",
  "futures-util",
  "js-sys",
  "keyboard-types 0.7.0",
@@ -2409,12 +2662,13 @@ dependencies = [
  "windows-sys 0.59.0",
  "winit",
  "x11rb 0.13.2",
+ "zbus",
 ]
 
 [[package]]
 name = "rinch-components"
 version = "0.1.0"
-source = "git+https://github.com/joeleaver/rinch?branch=main#0019dd64855fadd3ceb87e88e1e2fb9f85680bb9"
+source = "git+https://github.com/joeleaver/rinch?branch=main#fec2ceb5f2a88a907209d49be9ca481e3a66e1bb"
 dependencies = [
  "rinch-core",
  "rinch-macros",
@@ -2426,7 +2680,7 @@ dependencies = [
 [[package]]
 name = "rinch-core"
 version = "0.1.0"
-source = "git+https://github.com/joeleaver/rinch?branch=main#0019dd64855fadd3ceb87e88e1e2fb9f85680bb9"
+source = "git+https://github.com/joeleaver/rinch?branch=main#fec2ceb5f2a88a907209d49be9ca481e3a66e1bb"
 dependencies = [
  "thiserror 1.0.69",
  "tracing",
@@ -2436,7 +2690,7 @@ dependencies = [
 [[package]]
 name = "rinch-debug"
 version = "0.1.0"
-source = "git+https://github.com/joeleaver/rinch?branch=main#0019dd64855fadd3ceb87e88e1e2fb9f85680bb9"
+source = "git+https://github.com/joeleaver/rinch?branch=main#fec2ceb5f2a88a907209d49be9ca481e3a66e1bb"
 dependencies = [
  "getrandom 0.3.4",
  "libc",
@@ -2448,7 +2702,7 @@ dependencies = [
 [[package]]
 name = "rinch-dom"
 version = "0.1.0"
-source = "git+https://github.com/joeleaver/rinch?branch=main#0019dd64855fadd3ceb87e88e1e2fb9f85680bb9"
+source = "git+https://github.com/joeleaver/rinch?branch=main#fec2ceb5f2a88a907209d49be9ca481e3a66e1bb"
 dependencies = [
  "app_units",
  "atomic_refcell",
@@ -2494,7 +2748,7 @@ dependencies = [
 [[package]]
 name = "rinch-editable"
 version = "0.1.0"
-source = "git+https://github.com/joeleaver/rinch?branch=main#0019dd64855fadd3ceb87e88e1e2fb9f85680bb9"
+source = "git+https://github.com/joeleaver/rinch?branch=main#fec2ceb5f2a88a907209d49be9ca481e3a66e1bb"
 dependencies = [
  "rinch-words",
 ]
@@ -2502,7 +2756,7 @@ dependencies = [
 [[package]]
 name = "rinch-editor-core"
 version = "0.1.0"
-source = "git+https://github.com/joeleaver/rinch?branch=main#0019dd64855fadd3ceb87e88e1e2fb9f85680bb9"
+source = "git+https://github.com/joeleaver/rinch?branch=main#fec2ceb5f2a88a907209d49be9ca481e3a66e1bb"
 dependencies = [
  "regex",
  "rinch-core",
@@ -2513,7 +2767,7 @@ dependencies = [
 [[package]]
 name = "rinch-editor-view"
 version = "0.1.0"
-source = "git+https://github.com/joeleaver/rinch?branch=main#0019dd64855fadd3ceb87e88e1e2fb9f85680bb9"
+source = "git+https://github.com/joeleaver/rinch?branch=main#fec2ceb5f2a88a907209d49be9ca481e3a66e1bb"
 dependencies = [
  "rinch-core",
  "rinch-editor-core",
@@ -2523,7 +2777,7 @@ dependencies = [
 [[package]]
 name = "rinch-macros"
 version = "0.1.0"
-source = "git+https://github.com/joeleaver/rinch?branch=main#0019dd64855fadd3ceb87e88e1e2fb9f85680bb9"
+source = "git+https://github.com/joeleaver/rinch?branch=main#fec2ceb5f2a88a907209d49be9ca481e3a66e1bb"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2533,7 +2787,7 @@ dependencies = [
 [[package]]
 name = "rinch-platform"
 version = "0.1.0"
-source = "git+https://github.com/joeleaver/rinch?branch=main#0019dd64855fadd3ceb87e88e1e2fb9f85680bb9"
+source = "git+https://github.com/joeleaver/rinch?branch=main#fec2ceb5f2a88a907209d49be9ca481e3a66e1bb"
 dependencies = [
  "peniko",
  "vello",
@@ -2543,7 +2797,7 @@ dependencies = [
 [[package]]
 name = "rinch-renderer"
 version = "0.1.0"
-source = "git+https://github.com/joeleaver/rinch?branch=main#0019dd64855fadd3ceb87e88e1e2fb9f85680bb9"
+source = "git+https://github.com/joeleaver/rinch?branch=main#fec2ceb5f2a88a907209d49be9ca481e3a66e1bb"
 dependencies = [
  "rinch-core",
  "thiserror 1.0.69",
@@ -2555,7 +2809,7 @@ dependencies = [
 [[package]]
 name = "rinch-spell"
 version = "0.1.0"
-source = "git+https://github.com/joeleaver/rinch?branch=main#0019dd64855fadd3ceb87e88e1e2fb9f85680bb9"
+source = "git+https://github.com/joeleaver/rinch?branch=main#fec2ceb5f2a88a907209d49be9ca481e3a66e1bb"
 dependencies = [
  "dispatch2",
  "icu_normalizer",
@@ -2571,7 +2825,7 @@ dependencies = [
 [[package]]
 name = "rinch-tabler-icons"
 version = "0.1.0"
-source = "git+https://github.com/joeleaver/rinch?branch=main#0019dd64855fadd3ceb87e88e1e2fb9f85680bb9"
+source = "git+https://github.com/joeleaver/rinch?branch=main#fec2ceb5f2a88a907209d49be9ca481e3a66e1bb"
 dependencies = [
  "heck",
  "rinch-core",
@@ -2583,12 +2837,12 @@ dependencies = [
 [[package]]
 name = "rinch-theme"
 version = "0.1.0"
-source = "git+https://github.com/joeleaver/rinch?branch=main#0019dd64855fadd3ceb87e88e1e2fb9f85680bb9"
+source = "git+https://github.com/joeleaver/rinch?branch=main#fec2ceb5f2a88a907209d49be9ca481e3a66e1bb"
 
 [[package]]
 name = "rinch-words"
 version = "0.1.0"
-source = "git+https://github.com/joeleaver/rinch?branch=main#0019dd64855fadd3ceb87e88e1e2fb9f85680bb9"
+source = "git+https://github.com/joeleaver/rinch?branch=main#fec2ceb5f2a88a907209d49be9ca481e3a66e1bb"
 dependencies = [
  "icu_segmenter",
  "regex",
@@ -2755,8 +3009,7 @@ dependencies = [
 [[package]]
 name = "selectors"
 version = "0.41.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8322aebea94a6cc288ff884e8a49bdbceef60206c400c6c46d22e62fc4fd91a6"
+source = "git+https://github.com/joeleaver/stylo-fork?rev=34d25f741765a0bdb894f8271852e633299352d8#34d25f741765a0bdb894f8271852e633299352d8"
 dependencies = [
  "bitflags 2.13.2",
  "cssparser",
@@ -2821,6 +3074,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_repr"
+version = "0.1.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d3b1629de253c70a0508c3899572da79ca359fdab27c7920ff00406df418906"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "serde_spanned"
 version = "1.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2832,8 +3096,7 @@ dependencies = [
 [[package]]
 name = "servo_arc"
 version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b4eceb519ec34d8290aaf6e46f435102f2bfa63f22b05a144fb16ab266d3b198"
+source = "git+https://github.com/joeleaver/stylo-fork?rev=34d25f741765a0bdb894f8271852e633299352d8#34d25f741765a0bdb894f8271852e633299352d8"
 dependencies = [
  "serde",
  "stable_deref_trait",
@@ -2853,6 +3116,16 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "signal-hook-registry"
+version = "1.4.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e8688983a5d291cd2220e0f2823aa7b29a2c221ae7066b5815408ea3a3808a34"
+dependencies = [
+ "errno",
+ "libc",
+]
 
 [[package]]
 name = "simd-adler32"
@@ -3083,8 +3356,7 @@ dependencies = [
 [[package]]
 name = "stylo"
 version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a255e46af2478628c48daab3774090caabd7812b1dd3ca98801c2b9c53491ed"
+source = "git+https://github.com/joeleaver/stylo-fork?rev=34d25f741765a0bdb894f8271852e633299352d8#34d25f741765a0bdb894f8271852e633299352d8"
 dependencies = [
  "app_units",
  "arrayvec",
@@ -3140,8 +3412,7 @@ dependencies = [
 [[package]]
 name = "stylo_atoms"
 version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee1771588fd747ef16f8b1990061b6f37c7d3251a0f9b74f405a44c0c5fb8966"
+source = "git+https://github.com/joeleaver/stylo-fork?rev=34d25f741765a0bdb894f8271852e633299352d8#34d25f741765a0bdb894f8271852e633299352d8"
 dependencies = [
  "string_cache",
  "string_cache_codegen",
@@ -3150,8 +3421,7 @@ dependencies = [
 [[package]]
 name = "stylo_derive"
 version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ee5c550c2e00a0b3c046bef84a9ee217e04e7c014142eeb96f9e48781c5cfd3"
+source = "git+https://github.com/joeleaver/stylo-fork?rev=34d25f741765a0bdb894f8271852e633299352d8#34d25f741765a0bdb894f8271852e633299352d8"
 dependencies = [
  "darling",
  "proc-macro2",
@@ -3163,8 +3433,7 @@ dependencies = [
 [[package]]
 name = "stylo_dom"
 version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9febcb03f2b669ef06b3e8a5209e6280971ed55cecf83fbf3c0562fcf2aa2ec6"
+source = "git+https://github.com/joeleaver/stylo-fork?rev=34d25f741765a0bdb894f8271852e633299352d8#34d25f741765a0bdb894f8271852e633299352d8"
 dependencies = [
  "bitflags 2.13.2",
  "stylo_malloc_size_of",
@@ -3173,8 +3442,7 @@ dependencies = [
 [[package]]
 name = "stylo_malloc_size_of"
 version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "83ed69d55ee907599f093221004a28371925236f09f20961963020abf38bab6a"
+source = "git+https://github.com/joeleaver/stylo-fork?rev=34d25f741765a0bdb894f8271852e633299352d8#34d25f741765a0bdb894f8271852e633299352d8"
 dependencies = [
  "app_units",
  "cssparser",
@@ -3192,8 +3460,7 @@ dependencies = [
 [[package]]
 name = "stylo_static_prefs"
 version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6767c48a1590461db79f8b434ccc5a2d65600a3b716751f7999b35ccead1e024"
+source = "git+https://github.com/joeleaver/stylo-fork?rev=34d25f741765a0bdb894f8271852e633299352d8#34d25f741765a0bdb894f8271852e633299352d8"
 dependencies = [
  "toml",
 ]
@@ -3201,8 +3468,7 @@ dependencies = [
 [[package]]
 name = "stylo_traits"
 version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "645d6bfe40eb6e86ebe9f2d2adadcbced41bfa96175de7cb13d4d178d27bc83d"
+source = "git+https://github.com/joeleaver/stylo-fork?rev=34d25f741765a0bdb894f8271852e633299352d8#34d25f741765a0bdb894f8271852e633299352d8"
 dependencies = [
  "app_units",
  "bitflags 2.13.2",
@@ -3300,7 +3566,7 @@ dependencies = [
 [[package]]
 name = "taffy"
 version = "0.14.0"
-source = "git+https://github.com/joeleaver/taffy-fork?rev=53230e33d42e510105a5b371796f78397802799b#53230e33d42e510105a5b371796f78397802799b"
+source = "git+https://github.com/joeleaver/taffy-fork?rev=c8dc26f6dc998764a05fd9de0a0212ef9263dac6#c8dc26f6dc998764a05fd9de0a0212ef9263dac6"
 dependencies = [
  "arrayvec",
  "serde",
@@ -3462,8 +3728,7 @@ dependencies = [
 [[package]]
 name = "to_shmem"
 version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbf077da8dd01cc18453bd7d9bc3a945c262f5f344562e5f6deb3914b4dd6f14"
+source = "git+https://github.com/joeleaver/stylo-fork?rev=34d25f741765a0bdb894f8271852e633299352d8#34d25f741765a0bdb894f8271852e633299352d8"
 dependencies = [
  "cssparser",
  "servo_arc",
@@ -3476,8 +3741,7 @@ dependencies = [
 [[package]]
 name = "to_shmem_derive"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0f8e91a023810fd2019648410d00eea13a71f21d849e71d6d9ed936fb8061174"
+source = "git+https://github.com/joeleaver/stylo-fork?rev=34d25f741765a0bdb894f8271852e633299352d8#34d25f741765a0bdb894f8271852e633299352d8"
 dependencies = [
  "darling",
  "proc-macro2",
@@ -3621,6 +3885,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "uds_windows"
+version = "1.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e"
+dependencies = [
+ "memoffset",
+ "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "uluru"
 version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3736,6 +4011,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
+name = "uuid"
+version = "1.29.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
+dependencies = [
+ "js-sys",
+ "serde_core",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "valuable"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3744,7 +4030,7 @@ checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 [[package]]
 name = "vello"
 version = "0.11.0"
-source = "git+https://github.com/joeleaver/vello-fork?rev=632339dd12ef1500682e8a9aed613800bb4bd8da#632339dd12ef1500682e8a9aed613800bb4bd8da"
+source = "git+https://github.com/joeleaver/vello-fork?rev=d5a3fd6d722d76117f83bc8fa9b89ccdbffb1787#d5a3fd6d722d76117f83bc8fa9b89ccdbffb1787"
 dependencies = [
  "bytemuck",
  "futures-intrusive",
@@ -3764,7 +4050,7 @@ dependencies = [
 [[package]]
 name = "vello_encoding"
 version = "0.11.0"
-source = "git+https://github.com/joeleaver/vello-fork?rev=632339dd12ef1500682e8a9aed613800bb4bd8da#632339dd12ef1500682e8a9aed613800bb4bd8da"
+source = "git+https://github.com/joeleaver/vello-fork?rev=d5a3fd6d722d76117f83bc8fa9b89ccdbffb1787#d5a3fd6d722d76117f83bc8fa9b89ccdbffb1787"
 dependencies = [
  "bytemuck",
  "guillotiere",
@@ -3776,7 +4062,7 @@ dependencies = [
 [[package]]
 name = "vello_shaders"
 version = "0.11.0"
-source = "git+https://github.com/joeleaver/vello-fork?rev=632339dd12ef1500682e8a9aed613800bb4bd8da#632339dd12ef1500682e8a9aed613800bb4bd8da"
+source = "git+https://github.com/joeleaver/vello-fork?rev=d5a3fd6d722d76117f83bc8fa9b89ccdbffb1787#d5a3fd6d722d76117f83bc8fa9b89ccdbffb1787"
 dependencies = [
  "bytemuck",
  "log",
@@ -4849,6 +5135,76 @@ dependencies = [
 ]
 
 [[package]]
+name = "zbus"
+version = "5.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907"
+dependencies = [
+ "async-broadcast",
+ "async-executor",
+ "async-io",
+ "async-lock",
+ "async-process",
+ "async-recursion",
+ "async-task",
+ "async-trait",
+ "blocking",
+ "enumflags2",
+ "event-listener",
+ "futures-core",
+ "futures-lite",
+ "hex",
+ "libc",
+ "ordered-stream",
+ "rustix",
+ "serde",
+ "serde_repr",
+ "tracing",
+ "uds_windows",
+ "uuid",
+ "windows-sys 0.61.2",
+ "winnow",
+ "zbus_macros",
+ "zbus_names",
+ "zvariant",
+]
+
+[[package]]
+name = "zbus_macros"
+version = "5.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2990635d09ade6df1868f72f8cac69a876a90981e8bd3c40b1be413f8dc88f40"
+dependencies = [
+ "proc-macro-crate",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+ "zbus_names",
+ "zvariant",
+ "zvariant_utils",
+]
+
+[[package]]
+name = "zbus_names"
+version = "4.3.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "812a12be4ead7a59e18ea8f047d08add0066b73bc62fc1467066a2472ae088dd"
+dependencies = [
+ "serde",
+ "winnow",
+ "zvariant",
+]
+
+[[package]]
+name = "zcheapstr"
+version = "1.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2da34e7164b75d803c3197b86e6cf61b874106fbd472c5082575a8bc5fbd0907"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "zeno"
 version = "0.3.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4961,4 +5317,45 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
 dependencies = [
  "zune-core",
+]
+
+[[package]]
+name = "zvariant"
+version = "5.15.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "80bf6d6cd6a4b601acb64cfb8284cdc643fcfa75ef26ae3c46ec8aa4e8a1fbb7"
+dependencies = [
+ "endi",
+ "enumflags2",
+ "serde",
+ "winnow",
+ "zcheapstr",
+ "zvariant_derive",
+ "zvariant_utils",
+]
+
+[[package]]
+name = "zvariant_derive"
+version = "5.15.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef2672456ba1cb54b5eaec136e63135b3c7495fb938e53b28a62e633496d486d"
+dependencies = [
+ "proc-macro-crate",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+ "zvariant_utils",
+]
+
+[[package]]
+name = "zvariant_utils"
+version = "4.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bad0294361a320b694a328460dc73add56c306150f5cb6bfafc44446120008a3"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "serde",
+ "syn 3.0.10",
+ "winnow",
 ]
