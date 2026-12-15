@@ -15,12 +15,31 @@
 //!    thread making it stops, and its child is listed only once it has;
 //!    so a process counts as stopped only once every one of its threads
 //!    has.
-//! 3. **End.** Each kept process is sent the ending signal. A stopped
-//!    process keeps `SIGTERM` pending; `SIGKILL` ends it as it stands.
-//! 4. **Continue.** Each process that was stopped is sent `SIGCONT`, so
-//!    that it acts on its pending `SIGTERM` (by its handler, or by
-//!    ending), and so that one the ending signal did not reach is not
-//!    left frozen.
+//! 3. **End.** Each kept process is sent the ending signal, children
+//!    before their parents (see below). A stopped process keeps `SIGTERM`
+//!    pending; `SIGKILL` ends it as it stands.
+//! 4. **Continue.** Each process that was stopped is sent `SIGCONT`,
+//!    children before their parents too, so that it acts on its pending
+//!    `SIGTERM` (by its handler, or by ending), and so that one the
+//!    ending signal did not reach is not left frozen.
+//!
+//! Why children first: when a process ends, a process group it leaves
+//! with no member whose parent is in another group of the same session
+//! is orphaned, and the kernel sends each member of an orphaned group
+//! that holds a stopped process `SIGHUP`, then `SIGCONT`
+//! (`kill_orphaned_pgrp` in `kernel/exit.c`). A shell's child, stopped
+//! in the shell's group, is orphaned so when the shell ends: sent
+//! `SIGKILL` (or continued, to end on its `SIGTERM`) first, the shell
+//! could end before its child is signalled, and the child would be
+//! continued by the kernel and run, free to fork, or end on `SIGHUP`
+//! instead of the ending signal. A process counts as stopped no longer
+//! from the moment it is sent `SIGKILL` or `SIGCONT`, before it runs, so
+//! signalling children first leaves no stopped descendant of a process
+//! for that process's end to orphan. It does not order processes that
+//! are not each other's descendants: under [`Scope::Group`](super::Scope::Group), two
+//! unrelated members that share a process group (which takes unusual
+//! reparenting) can still orphan each other's stopped members, which are
+//! then continued by the kernel before their ending signal comes.
 //!
 //! Why stop first: a process sent `SIGTERM` or `SIGKILL` straight away
 //! could, until its own signal came, fork a child the listing missed, or
@@ -137,6 +156,9 @@ impl Actor {
             }
         }
         self.settle(plan, ending, &mut held, &mut outcome);
+        // Guarded by `kill_tree_ends_a_parent_that_respawns`, which fails
+        // (under load) without it: see the module's documentation.
+        family::children_first(&self.seen, &mut held, |one| one.process);
         let sig = ending.sig().raw();
         for one in &held {
             match rustix::process::pidfd_send_signal(&one.pidfd, sig) {
