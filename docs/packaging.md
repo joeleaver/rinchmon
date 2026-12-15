@@ -166,10 +166,10 @@ signatures. The `Release` file has no `Valid-Until`: the site is rebuilt
 only when a release is published, and an expiry would lapse in between.
 
 Before it deploys, the workflow serves the site on the runner and, in
-containers of Ubuntu 22.04, Debian 13, Fedora, AlmaLinux 10 and openSUSE
-Tumbleweed on both architectures, adds the repository from the site's own
-files and installs rinchmon from it with every signature checked
-(`test-install.sh` and `check-install.sh`). It deploys only if all pass.
+containers of Ubuntu 22.04, Debian 12 and 13, Fedora, AlmaLinux 10 and
+openSUSE Tumbleweed on both architectures, adds the repository from the
+site's own files and installs rinchmon from it with every signature
+checked (`test-install.sh` and `check-install.sh`). It deploys only if all pass.
 The same test runs locally against a site built with a throwaway key:
 
 ```bash
@@ -188,10 +188,15 @@ Ubuntu names them.
 ### The signing key
 
 An RSA-4096 key with no expiry, "rinchmon package repository", fingerprint
-`8D4DA115B6CDCA92220FEB634A987FB085B8B84B`. Its secret half is only in the
-Actions secrets `REPO_SIGNING_KEY` (armored, with no passphrase) and
-`REPO_SIGNING_KEY_FINGERPRINT`; the workflow imports it into a keyring of
-its own, and fails unless it is the key whose public half is
+`06B5695B06967379A1448D32664CE11A8D3DBD48`. Its secret half is only in the
+secrets `REPO_SIGNING_KEY` (armored, with no passphrase) and
+`REPO_SIGNING_KEY_FINGERPRINT` of the `repo-signing` environment, which
+only `main` and tags `v*` may use. Only the job that signs declares that
+environment, and it compiles nothing: `cargo xtask repo-files` and the
+download of the releases run in a job before it, with no access to the
+key, and reach it as an artifact. It imports the key into a keyring of its
+own, stops `gpg-agent` and deletes the keyring when it ends, failed or not,
+and and fails unless it is the key whose public half is
 [`packaging/repository/key.asc`](../packaging/repository/key.asc) and
 whose fingerprint the README and `index.html` show. Changing the key means
 changing all of these together, and the packages carry the new key only
@@ -199,9 +204,14 @@ from the next release.
 
 ### Deploying
 
-The `github-pages` environment decides which refs may deploy. A run started
-by a published release runs on its tag, so the environment must allow tags
-`v*` as well as `main`.
+The `github-pages` and `repo-signing` environments decide which refs may
+deploy and sign. A run started by a published release runs on its tag, so
+both must allow tags `v*` as well as `main`.
+
+The site changes only when the workflow runs. Deleting a release, or
+turning it back into a draft or a pre-release, does not take its packages
+off the site: run the workflow by hand afterwards, and the next site is
+built without them.
 
 ### Packages that add the repository
 
@@ -231,7 +241,16 @@ README's commands were run takes the files over without a question.
   so lintian's `package-installs-apt-sources` is overridden in the package
   (`/usr/share/lintian/overrides/rinchmon`), with the reason.
 - **An unreachable repository:** dnf skips it (`skip_if_unavailable`), so
-  an outage of the site never stops a system's other updates.
+  an outage of the site never stops a system's other updates. zypper has no
+  such setting: its refresh warns that the repository could not be read
+  (and exits 106), and goes on with the others.
+- **zypper and the key:** zypper does not read `gpgkey` as a trusted key;
+  on the first refresh it shows the key's fingerprint and asks whether to
+  trust it. Answer yes once, or trust it beforehand with `sudo rpm --import
+  /etc/pki/rpm-gpg/RPM-GPG-KEY-rinchmon` (as the README's commands do).
+  `zypper --gpg-auto-import-keys refresh` also accepts it, but accepts any
+  repository's new key without showing it, so the README does not use it.
+  dnf reads `gpgkey`, and asks once before importing it (`-y` answers).
 
 The release workflow's install tests check that an installed package
 fetches the live repository with its own files and key, that the apt source

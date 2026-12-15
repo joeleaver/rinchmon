@@ -95,13 +95,15 @@ sudo dnf install rinchmon
 ```bash
 sudo curl --create-dirs -fsSLo /etc/pki/rpm-gpg/RPM-GPG-KEY-rinchmon https://joeleaver.github.io/rinchmon/key.asc
 sudo curl -fsSLo /etc/zypp/repos.d/rinchmon.repo https://joeleaver.github.io/rinchmon/rinchmon-zypper.repo
+sudo rpm --import /etc/pki/rpm-gpg/RPM-GPG-KEY-rinchmon
 sudo zypper install rinchmon
 ```
 
 The repository and its packages are signed by the key
 [`packaging/repository/key.asc`](packaging/repository/key.asc), fingerprint
-`8D4D A115 B6CD CA92 220F  EB63 4A98 7FB0 85B8 B84B`; apt, dnf and zypper
-check every signature. RHEL 9 and openSUSE Leap 15 are older than glibc
+`06B5 695B 0696 7379 A144  8D32 664C E11A 8D3D BD48`; apt, dnf and zypper
+check every signature. zypper asks once to trust a key it has not
+seen; `rpm --import` above trusts this one, so it does not ask. RHEL 9 and openSUSE Leap 15 are older than glibc
 2.35, which the packages need, and are not supported.
 
 Each release also has its packages attached to its

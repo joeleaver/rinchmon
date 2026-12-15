@@ -34,28 +34,59 @@ env:
 # Third-party actions are pinned to a full commit SHA, with the release in the
 # comment beside it.
 jobs:
-  build:
-    name: Build the site
+  # Everything that compiles or runs third-party code is done here, in a job
+  # with no access to the signing key, and handed to the signing job as an
+  # artifact.
+  inputs:
+    name: Gather the packages and the repository files
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust-toolchain
+      - name: Download every published release's packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: packaging/repository/fetch-releases.sh "$RUNNER_TEMP/inputs/packages"
+      - name: Write the files that add the repository
+        run: cargo xtask repo-files --out "$RUNNER_TEMP/inputs/config"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: inputs
+          path: ${{ runner.temp }}/inputs
+          if-no-files-found: error
+
+  # Signs and builds the site. The key is in the `repo-signing` environment,
+  # which only `main` and tags `v*` may use; this job builds nothing, and
+  # runs only the distribution's tools and the scripts in
+  # packaging/repository.
+  build:
+    name: Build and sign the site
+    needs: inputs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: repo-signing
     outputs:
       key-id: ${{ steps.key.outputs.fingerprint }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/rust-toolchain
+          sparse-checkout: |
+            /packaging/repository/
+            /README.md
+          sparse-checkout-cone-mode: false
       - name: Install the repository's tools
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends apt-utils createrepo-c gnupg rpm
-      - name: Download every published release's packages
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: packaging/repository/fetch-releases.sh "$RUNNER_TEMP/packages"
-      - name: Write the files that add the repository
-        run: cargo xtask repo-files --out "$RUNNER_TEMP/config"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: inputs
+          path: ${{ runner.temp }}/inputs
       # The secret key goes into a keyring of this job's own, and must be the
       # key whose public half the packages carry (packaging/repository/key.asc).
       - name: Import the signing key
@@ -85,10 +116,16 @@ jobs:
           echo "REPO_KEY_ID=$carried" >> "$GITHUB_ENV"
           echo "fingerprint=$carried" >> "$GITHUB_OUTPUT"
       - name: Build and sign the site
-        run: packaging/repository/build-site.sh "$RUNNER_TEMP/packages" "$RUNNER_TEMP/config" site
+        run: packaging/repository/build-site.sh "$RUNNER_TEMP/inputs/packages" "$RUNNER_TEMP/inputs/config" site
+      # Stops the gpg-agent the import and the signing started, which holds
+      # the key in memory, then deletes the keyring; also when a step failed.
       - name: Forget the signing key
         if: always()
-        run: if [ -n "${GNUPGHOME:-}" ]; then rm -rf -- "$GNUPGHOME"; fi
+        run: |
+          if [ -n "${GNUPGHOME:-}" ]; then
+            gpgconf --kill all
+            rm -rf -- "$GNUPGHOME"
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: site
@@ -107,7 +144,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ["ubuntu:22.04", "debian:13", "fedora:latest", "almalinux:10", "opensuse/tumbleweed"]
+        image: ["ubuntu:22.04", "debian:12", "debian:13", "fedora:latest", "almalinux:10", "opensuse/tumbleweed"]
         arch: [x86_64, aarch64]
     runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 20
