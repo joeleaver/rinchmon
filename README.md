@@ -4,7 +4,7 @@
 
 <h1 align="center">rinchmon</h1>
 
-<p align="center">A system monitor for Linux that is cheap to leave open.</p>
+<p align="center">A very sexy system monitor.</p>
 
 ![rinchmon's main window in the dark theme](docs/screenshots/main-dark.png)
 
