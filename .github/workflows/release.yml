@@ -2,7 +2,7 @@ name: Release
 
 # A tag `v<version>` builds the packages, installs each on the distributions
 # it is for, and attaches them to a draft release with their checksums.
-# Nothing is published: the owner reads the draft and publishes it. Run by
+# Nothing is published: the draft is read and published by hand. Run by
 # hand (workflow_dispatch), it does all of that for the branch it is run on
 # but the release: a dry run of the packaging. docs/packaging.md says how the
 # pieces fit.
@@ -312,8 +312,8 @@ jobs:
         run: |
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
-      # A draft the owner made for the tag gets the files; otherwise a draft
-      # is made, for the owner to read and publish. A published release is
+      # A draft already made for the tag gets the files; otherwise a draft
+      # is made, to be read and published by hand. A published release is
       # never changed: what users downloaded stays what it says it is.
       - name: Attach the files to the tag's draft release
         env:

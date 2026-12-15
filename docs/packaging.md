@@ -120,8 +120,10 @@ The workflow first runs `cargo xtask check-release <tag>`, which fails if
 any of those disagree with the tag. When every check passes it uploads the
 `.deb`s, `.rpm`s, tarballs, the PKGBUILDs and their `.SRCINFO` (the `-bin`
 one with the tarballs' checksums filled in, ready for the AUR) and
-`SHA256SUMS` to a **draft** release. Publishing the draft is the owner's
-step; a release already published is never changed by a later run.
+`SHA256SUMS` to a **draft** release. Publishing is a separate step, done
+by hand once the run is green and the draft's files have been checked
+(`gh release edit v<version> --draft=false --latest`); a release already
+published is never changed by a later run.
 
 Running the workflow by hand (`workflow_dispatch`) does all of this for a
 branch except checking the version and drafting the release: a dry run of
@@ -133,7 +135,7 @@ Nothing is published to a repository yet, and the packages are not signed:
 users download them from the release. The plan, when the owner wants it:
 
 - **apt and dnf repositories on GitHub Pages**, built by the release
-  workflow after the owner publishes a draft: the `.deb`s indexed with
+  workflow after a draft is published: the `.deb`s indexed with
   `apt-ftparchive` and `Release`/`InRelease` signed, the `.rpm`s signed with
   `rpmsign` and indexed with `createrepo_c`, and the public key served
   beside them. The owner provides a GPG signing key and its passphrase as
