@@ -1,7 +1,7 @@
 //! The glance strip: one small picture per resource, so the whole machine
 //! reads at a glance. CPU, memory, swap, and each GPU's busy share and VRAM
-//! are dials, pressure is three rings, and disk and network traffic are mirrored sparklines, in
-//! above the midline and out below.
+//! are dials, pressure is three rings, and disk and network traffic are
+//! mirrored sparklines, in above the midline and out below.
 
 mod gpus;
 

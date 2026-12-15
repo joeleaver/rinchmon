@@ -60,9 +60,9 @@ fn of_head<T>(gpus: &[Head], key: &str, default: T, of: impl Fn(&Head, usize) ->
 }
 
 /// One GPU's pair of cells: how busy it is, with its temperature and its
-/// name, and how full its VRAM is. A figure it has not got shows as a dash, as a dial's
-/// missing figure does: a GPU asleep reports no VRAM, so leaving the cell
-/// out would make it come and go.
+/// name, and how full its VRAM is. A figure it has not got shows as a dash,
+/// as a dial's missing figure does: a GPU asleep reports no VRAM, so leaving
+/// the cell out would make it come and go.
 #[component]
 fn pair(latest: Signal<Frame>, gpus: Memo<Vec<Head>>, key: &str) -> NodeHandle {
     let key: Rc<str> = Rc::from(key);
@@ -112,9 +112,10 @@ fn pair(latest: Signal<Frame>, gpus: Memo<Vec<Head>>, key: &str) -> NodeHandle {
     rsx! { div { class: "rinchmon-slot rinchmon-glance-pair", {busy_cell} {vram_cell} } }
 }
 
-/// The GPU cells: a pair for each of `gpus`, as [`heads`](super::super::cards::heads) lists them, in the order they are listed; and,
-/// while the GPUs could not be listed at all, one pair of dashes in their
-/// place. Nothing when there is known to be no GPU.
+/// The GPU cells: a pair for each of `gpus`, as
+/// [`heads`](super::super::cards::heads) lists them, in the order they are
+/// listed; and, while the GPUs could not be listed at all, one pair of dashes
+/// in their place. Nothing when there is known to be no GPU.
 #[component]
 pub(super) fn cells(latest: Signal<Frame>, gpus: Memo<Vec<Head>>) -> NodeHandle {
     let unlisted = Memo::new(move || {
