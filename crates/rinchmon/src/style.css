@@ -120,7 +120,13 @@
   font-weight:var(--rinchmon-figure-weight);line-height:1;letter-spacing:var(--rinchmon-figure-tracking)}
 .rinchmon-unit{font-size:var(--rinch-font-size-md);color:var(--rinch-color-dimmed)}
 .rinchmon-readout-note{color:var(--rinch-color-dimmed);font-size:var(--rinch-font-size-xs);margin-left:6px}
-.rinchmon-vram-users{margin-top:8px;display:flex;flex-direction:column;gap:2px;font-size:var(--rinch-font-size-sm)}
+/* A GPU card: its readout, graph and meters, and beside them what holds its VRAM, so the
+   list costs the app trees no height; a card too narrow for both puts the list below */
+.rinchmon-gpu-columns{flex:1 1 auto;display:flex;flex-wrap:wrap;gap:var(--rinch-spacing-sm) 16px;min-height:0}
+.rinchmon-gpu-main{flex:3 1 240px;min-width:0;display:flex;flex-direction:column;gap:var(--rinch-spacing-sm)}
+.rinchmon-gpu-main>.rinchmon-plot{flex:1 1 auto;display:flex;flex-direction:column;min-height:var(--rinchmon-graph-height)}
+.rinchmon-gpu-main>.rinchmon-plot>.rinchmon-graph{flex:1 1 0;height:auto;min-height:var(--rinchmon-graph-height)}
+.rinchmon-vram-users{flex:2 1 180px;min-width:0;display:flex;flex-direction:column;gap:2px;font-size:var(--rinch-font-size-sm)}
 .rinchmon-vram-users-head{color:var(--rinch-color-dimmed);font-size:var(--rinch-font-size-xs);margin-bottom:1px}
 .rinchmon-vram-user{display:flex;gap:8px;align-items:baseline}
 .rinchmon-vram-user-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

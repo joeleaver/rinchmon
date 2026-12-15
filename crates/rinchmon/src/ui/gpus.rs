@@ -32,8 +32,6 @@ fn card(data: Data, gpu: &Head) -> NodeHandle {
         }
     };
     let busy = read(|gpu| gpu.busy);
-    let vram_used = read(|gpu| gpu.vram.map(|(used, _)| bytes(used)));
-    let vram_size = read(|gpu| gpu.vram.map(|(_, size)| bytes(size)));
     let asleep = read(|gpu| if gpu.asleep { Ok(1.0) } else { Err(None) });
     let of_clients = read(|gpu| {
         if gpu.busy_of_clients {
@@ -42,10 +40,6 @@ fn card(data: Data, gpu: &Head) -> NodeHandle {
             Err(None)
         }
     });
-    let vram_used = Memo::new(move || vram_used.get().ok());
-    let vram_why = Memo::new(move || vram_size.get().err().flatten());
-    let vram_size = Memo::new(move || vram_size.get().ok());
-    let vram_share = Memo::new(move || share(vram_used.get(), vram_size.get()));
     let pace = Memo::new({
         let key = Rc::clone(&key);
         move || {
@@ -75,6 +69,8 @@ fn card(data: Data, gpu: &Head) -> NodeHandle {
                 span { class: "rinchmon-panel-sub", title: {about.clone()}, {sub} }
             }
             div { class: "rinchmon-panel-body",
+                div { class: "rinchmon-gpu-columns",
+                div { class: "rinchmon-gpu-main",
                 div { class: "rinchmon-readout",
                     span {
                         class: "rinchmon-figure rinchmon-num",
@@ -91,26 +87,44 @@ fn card(data: Data, gpu: &Head) -> NodeHandle {
                 }
                 {plot(__scope, &spec, data.store, Memo::new(|| 100.0), Memo::new(|| None))}
                 div { class: "rinchmon-meters",
-                    div { class: "rinchmon-meter", "data-level": {move || level(vram_share.get())},
-                        div { class: "rinchmon-meter-head",
-                            span { class: "rinchmon-meter-label", "VRAM" }
-                            span { class: "rinchmon-meter-value", title: {move || Why(vram_why.get())},
-                                {move || Value(vram_used.get(), Unit::Bytes)} " of " {move || Value(vram_size.get(), Unit::Bytes)}
-                            }
-                        }
-                        div { class: "rinchmon-meter-track",
-                            div { class: "rinchmon-meter-fill", style: {move || Segment(vram_share.get(), Colour::Gpu.css())} }
-                        }
-                    }
+                    {vram_meter(
+                        __scope,
+                        read(|gpu| gpu.vram.map(|(used, _)| bytes(used))),
+                        read(|gpu| gpu.vram.map(|(_, size)| bytes(size))),
+                    )}
                     {clock_line(__scope, read(|gpu| gpu.clock))}
                     {power_meter(__scope, read(|gpu| gpu.power), read(|gpu| gpu.power_limit))}
                 }
+                }
                 {list(__scope, data, &key)}
+                }
                 div { class: "rinchmon-gpu-pace",
                     style: {move || if pace.get().is_shown() { "" } else { "display: none" }},
                     title: {move || PaceAbout(pace.get())},
                     {move || PaceNote(pace.get())}
                 }
+            }
+        }
+    }
+}
+
+/// A GPU's VRAM meter: how much is in use, of how much.
+#[component]
+fn vram_meter(used: Memo<Reading>, size: Memo<Reading>) -> NodeHandle {
+    let used = Memo::new(move || used.get().ok());
+    let why = Memo::new(move || size.get().err().flatten());
+    let size = Memo::new(move || size.get().ok());
+    let vram_share = Memo::new(move || share(used.get(), size.get()));
+    rsx! {
+        div { class: "rinchmon-meter", "data-level": {move || level(vram_share.get())},
+            div { class: "rinchmon-meter-head",
+                span { class: "rinchmon-meter-label", "VRAM" }
+                span { class: "rinchmon-meter-value", title: {move || Why(why.get())},
+                    {move || Value(used.get(), Unit::Bytes)} " of " {move || Value(size.get(), Unit::Bytes)}
+                }
+            }
+            div { class: "rinchmon-meter-track",
+                div { class: "rinchmon-meter-fill", style: {move || Segment(vram_share.get(), Colour::Gpu.css())} }
             }
         }
     }
