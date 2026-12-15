@@ -5,7 +5,7 @@ use std::fmt;
 
 use rinch::prelude::*;
 
-use super::text::{Number, level};
+use super::text::{Number, Room, level};
 
 /// The dial's centre, in its 64 × 64 box (y runs down).
 const CENTRE: (f64, f64) = (32.0, 33.0);
@@ -108,7 +108,12 @@ pub(super) fn dial(
                 }
             }
             div { class: "rinchmon-gauge-figure",
-                span { class: "rinchmon-gauge-value", {move || Number(value.get(), 0)} }
+                // Room for two digits, so the unit stays put from 10 to 99
+                // and a single digit sits where a second one's last does;
+                // only a full 100 is wider.
+                span { class: "rinchmon-gauge-value rinchmon-num", style: {Room::of(Number(Some(10.0), 0)).to_string()},
+                    {move || Number(value.get(), 0)}
+                }
                 span { class: "rinchmon-gauge-unit", {unit} }
             }
             span { class: "rinchmon-gauge-label", {move || label.get()} }

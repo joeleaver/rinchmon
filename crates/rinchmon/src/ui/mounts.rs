@@ -4,7 +4,7 @@
 use rinch::prelude::*;
 
 use super::cards::{Value, heads};
-use super::text::{Segment, Why, level, share};
+use super::text::{Segment, UsedOf, Why, level, share};
 use crate::frame::{Frame, Head, bytes};
 use crate::graph::{Colour, Unit};
 
@@ -40,7 +40,8 @@ fn meter(latest: Signal<Frame>, mount: &Head) -> NodeHandle {
             div { class: "rinchmon-meter-head",
                 span { class: "rinchmon-meter-label", title: {about.clone()}, {point.clone()} }
                 span { class: "rinchmon-meter-note", {move || Value(available.get(), Unit::Bytes)} " available" }
-                span { class: "rinchmon-meter-value", title: {move || Why(why.get())},
+                span { class: "rinchmon-meter-value rinchmon-num", title: {move || Why(why.get())},
+                    style: {move || UsedOf::room(size.get())},
                     {move || Value(used.get(), Unit::Bytes)} " of " {move || Value(size.get(), Unit::Bytes)}
                 }
             }

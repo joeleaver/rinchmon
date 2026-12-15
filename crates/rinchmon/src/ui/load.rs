@@ -10,7 +10,7 @@ use rinchmon_probe::load_figures::Verdict;
 use super::Data;
 use super::apptree::{self, TreeFilter, TreeKind};
 use super::cards::{Legend, legend};
-use super::text::{Left, Number, Segment, Why};
+use super::text::{Left, Number, Room, Segment, Why};
 
 use crate::frame::{Frame, LoadNow, Reading};
 use crate::graph::{BiggestBy, Colour, Graphed, PlotKind, PlotSeries, PlotSpec, Unit, plot};
@@ -54,6 +54,19 @@ fn verdict_class(verdict: Option<Verdict>) -> &'static str {
     }
 }
 
+/// The least load the figures keep room for: two whole digits, so a few
+/// CPUs' worth of overload doesn't move what follows.
+const LEAST_ROOM: f64 = 99.9;
+
+/// The room the Load figures keep: for the thread count written as they are
+/// ("128.0"), and never less than two whole digits. A load is not bounded
+/// by the threads, so it gains a digit on that only past ten times a small
+/// machine's capacity, or far past a large one's.
+fn figure_room(threads: Option<f64>) -> Room {
+    let widest = threads.map_or(LEAST_ROOM, |threads| threads.max(LEAST_ROOM));
+    Room::of(Number(Some(widest), 1))
+}
+
 /// The Load panel.
 #[component]
 pub(super) fn panel(data: Data) -> NodeHandle {
@@ -64,6 +77,7 @@ pub(super) fn panel(data: Data) -> NodeHandle {
     let waiting = part(|load| load.waiting);
     let io = part(|load| load.io);
     let cores = Memo::new(move || now.get().capacity.ok().map(f64::from));
+    let room = Memo::new(move || figure_room(cores.get()));
     let total = Memo::new(move || {
         now.get()
             .figures
@@ -99,9 +113,11 @@ pub(super) fn panel(data: Data) -> NodeHandle {
         biggest: Some(BiggestBy::Using),
     };
     let rows = vec![
-        Legend::new("Using CPU", Colour::LoadUsing, using),
-        Legend::new("Waiting for CPU", Colour::LoadWaiting, waiting).noted(WAITING_NOTE),
-        Legend::new("Waiting for I/O", Colour::LoadIo, io),
+        Legend::new("Using CPU", Colour::LoadUsing, using).room(room),
+        Legend::new("Waiting for CPU", Colour::LoadWaiting, waiting)
+            .noted(WAITING_NOTE)
+            .room(room),
+        Legend::new("Waiting for I/O", Colour::LoadIo, io).room(room),
     ];
 
     let filter = TreeFilter::new(TreeKind::Load);
@@ -119,7 +135,8 @@ pub(super) fn panel(data: Data) -> NodeHandle {
                     div { class: "rinchmon-wide-summary",
                         div { class: "rinchmon-readout",
                             span {
-                                class: "rinchmon-figure",
+                                class: "rinchmon-figure rinchmon-num",
+                                style: {move || room.get()},
                                 title: {move || Why(why.get())},
                                 {move || Number(total.get(), 1)}
                             }
@@ -149,7 +166,17 @@ pub(super) fn panel(data: Data) -> NodeHandle {
 mod tests {
     use rinchmon_probe::load_figures::{LoadFigures, Verdict};
 
-    use super::{Says, verdict_class};
+    use super::super::text::Room;
+    use super::{Says, figure_room, verdict_class};
+
+    #[test]
+    fn the_figures_keep_room_for_two_digits_or_the_threads() {
+        // An 8-thread machine running twice its capacity reads 16.2: room
+        // for "8.0" alone would let it push what follows.
+        assert_eq!(figure_room(Some(8.0)), Room::of("99.9"));
+        assert_eq!(figure_room(None), Room::of("99.9"));
+        assert_eq!(figure_room(Some(128.0)), Room::of("128.0"));
+    }
 
     #[test]
     fn the_verdict_says_over_or_free() {

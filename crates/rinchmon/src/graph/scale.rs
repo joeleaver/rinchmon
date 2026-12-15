@@ -81,6 +81,21 @@ impl Unit {
         }
     }
 
+    /// A value whose written form is as wide as any in this unit, for the
+    /// room a live figure keeps: `100.0%`, `1023.9 MiB`, `1023.9 MiB/s`,
+    /// `100 °C`, `999.9 W`. A value past these (above 100 %, or a
+    /// thousand watts) is written wider. `None` for a plain number, which
+    /// has no widest form.
+    #[must_use]
+    pub fn widest(self) -> Option<f64> {
+        match self {
+            Self::Plain => None,
+            Self::Percent | Self::Celsius => Some(100.0),
+            Self::Bytes | Self::BytesPerSecond => Some(1023.9 * 1024.0 * 1024.0),
+            Self::Watts => Some(999.9),
+        }
+    }
+
     /// `value` written in this unit, as a [`fmt::Display`].
     #[must_use]
     pub fn show(self, value: f64) -> Shown {
@@ -312,5 +327,19 @@ mod tests {
         assert_eq!(Unit::Celsius.show(41.6).to_string(), "42 °C");
         assert_eq!(Unit::Watts.show(11.04).to_string(), "11.0 W");
         assert_eq!(Unit::Percent.show(f64::NAN).to_string(), "–");
+    }
+
+    #[test]
+    fn the_widest_forms_are_the_widest_written() {
+        let widest = |unit: Unit| unit.widest().map(|value| unit.show(value).to_string());
+        assert_eq!(widest(Unit::Plain), None);
+        assert_eq!(widest(Unit::Percent).as_deref(), Some("100.0%"));
+        assert_eq!(widest(Unit::Bytes).as_deref(), Some("1023.9 MiB"));
+        assert_eq!(
+            widest(Unit::BytesPerSecond).as_deref(),
+            Some("1023.9 MiB/s")
+        );
+        assert_eq!(widest(Unit::Celsius).as_deref(), Some("100 °C"));
+        assert_eq!(widest(Unit::Watts).as_deref(), Some("999.9 W"));
     }
 }
