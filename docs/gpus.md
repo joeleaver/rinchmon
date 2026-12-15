@@ -70,10 +70,13 @@ row's name card splits it by GPU. The figure is resident VRAM.
   `local1`…, on kernels whose driver writes them. The memory the firmware
   sets aside from it (xe's `stolen`, i915's `stolen-local0`) is not
   counted, so it falls under not accounted for. Unless rinchmon runs as
-  root, only your own processes' files can be read, so the list leaves out
-  other users' processes and the display server's when it runs as another
-  user, and the card's heading says the list is yours; with every
-  process's files read, it does not. Memory the kernel and driver hold
+  root (with the privilege to trace every process), only your own
+  processes' files can be read, so the list leaves out other users'
+  processes and the display server's when it runs as another user, and
+  the card's heading says the list is yours. It says so whenever the last
+  look through the processes read none of another user's, or failed on
+  one: with `/proc` mounted `hidepid=invisible`, other users' processes
+  are not even listed. Memory the kernel and driver hold
   themselves is in no process's files: with other users' processes, that
   is what the card counts as not accounted for. A client open in several
   processes (handed to a child, or across `fork`) is counted once, under

@@ -24,10 +24,12 @@
 //!   (`gpu/clients.rs`). Another user's process (a display server run as
 //!   root, another user's session) is not listed, so the processes listed
 //!   need not add up to the card's VRAM in use. Which it was is what the
-//!   scan found: [`ProcessVramSource::AllClients`] when it could read
-//!   every process's descriptors, [`ProcessVramSource::YourClients`] when
-//!   some could not be. A process is listed from the scan after it opens
-//!   the GPU.
+//!   scan found: [`ProcessVramSource::AllClients`] when it followed the
+//!   descriptors of another user's process and met none it could not
+//!   read, [`ProcessVramSource::YourClients`] otherwise (another user's
+//!   process could not be read, or none was seen, as with `/proc` mounted
+//!   `hidepid=invisible`). A process is listed from the scan after it
+//!   opens the GPU.
 //! - From NVML, every process the library lists, whoever runs it, by its
 //!   pid as the library gives it: the pid in the initial pid namespace,
 //!   which is not the one a process in a container is known by inside it.
@@ -132,11 +134,11 @@ impl Holding {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProcessVramSource {
     /// Its DRM clients' `fdinfo`, of only the processes this user can
-    /// read: some other user's could not be.
+    /// read: some other user's could not be read, or none was seen.
     YourClients,
-    /// Its DRM clients' `fdinfo`, of every process: rinchmon could read
-    /// them all (it runs as root, or with the privilege to trace every
-    /// process).
+    /// Its DRM clients' `fdinfo`, of every process: rinchmon read another
+    /// user's and none failed it (it runs as root, or with the privilege
+    /// to trace every process).
     AllClients,
     /// Its management library (NVML): every process it lists.
     Library,

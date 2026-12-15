@@ -234,6 +234,13 @@ impl GpuReader {
         &self.process_vram
     }
 
+    /// Takes its clients' readers to run as the user `uid`
+    /// ([`Clients::run_as`]).
+    #[cfg(test)]
+    pub(super) fn run_as(&mut self, uid: u32) {
+        self.clients.run_as(uid);
+    }
+
     /// Whether its library is open.
     #[cfg(test)]
     pub(super) fn library_is_open(&self) -> bool {
