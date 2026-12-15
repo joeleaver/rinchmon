@@ -7,7 +7,7 @@ use rinchmon_probe::apps::Totals;
 use super::menu;
 use super::text::{Apps, Count, Depth, Figure, Label, MemoryAge, More, Tag, tone, young};
 use super::{Tree, TreeKind};
-use crate::apptable::{AppTable, Change, Row, RowId, Twin, Unit};
+use crate::apptable::{AppTable, Change, Row, RowId, Twin, Unit, VramTotal};
 use crate::apptree::{EVERYTHING, Line};
 use crate::biggest::ShortName;
 use crate::graph::Colour;
@@ -33,16 +33,18 @@ pub(super) struct RowNow {
     pub(super) tag: ShortName,
     /// What tells it apart from another app's row of the same label.
     pub(super) twin: Twin,
+    /// Its resident VRAM on all GPUs together.
+    pub(super) vram: VramTotal,
 }
 
 impl RowNow {
     /// What the row `id` of `table` shows, while the table has it.
     pub(super) fn find(table: &AppTable, id: RowId) -> Option<Self> {
-        table.find(id).map(|(_, row)| Self::of(table, row))
+        table.find(id).map(|(at, row)| Self::of(table, at, row))
     }
 
-    /// What `row`, one of `table`'s, shows.
-    pub(super) fn of(table: &AppTable, row: &Row) -> Self {
+    /// What `row`, the row at `at` of `table`, shows.
+    pub(super) fn of(table: &AppTable, at: u32, row: &Row) -> Self {
         let unit = table.unit(row);
         Self {
             children: row.children,
@@ -57,6 +59,7 @@ impl RowNow {
             label: ShortName::new(table.text(row.label)),
             tag: ShortName::new(table.text(row.tag)),
             twin: row.twin,
+            vram: table.vram_total(at),
         }
     }
 }
@@ -148,14 +151,7 @@ pub(super) fn line(tree: Tree, line: Line, scope: &mut RenderScope) -> NodeHandl
             if !simple.get() {
                 div { class: "rinchmon-apptree-procs", {move || Count(get())} }
             }
-            div { class: "rinchmon-apptree-bar",
-                div { class: "rinchmon-seg", style: {move || segment(0)} }
-                div { class: "rinchmon-seg", style: {move || segment(1)} }
-                div { class: "rinchmon-seg", style: {move || segment(2)} }
-                if kind == TreeKind::Memory {
-                    div { class: "rinchmon-seg", style: {move || segment(3)} }
-                }
-            }
+            {bar(__scope, kind, segment)}
             div {
                 class: "rinchmon-apptree-num",
                 title: {move || MemoryAge(get().filter(|_| kind == TreeKind::Memory))},
@@ -171,6 +167,29 @@ pub(super) fn line(tree: Tree, line: Line, scope: &mut RenderScope) -> NodeHandl
                     "data-young": {move || if kind == TreeKind::Memory { young(get().and_then(|row| row.change)) } else { "false" }},
                     {move || figure(2)}
                 }
+            }
+            if !simple.get() && kind == TreeKind::Memory {
+                div { class: "rinchmon-apptree-num", {move || figure(3)} }
+            }
+        }
+    }
+}
+
+/// A line's bar: its segments, each `segment` of them, Memory's four and
+/// Load's three.
+fn bar(
+    scope: &mut RenderScope,
+    kind: TreeKind,
+    segment: impl Fn(usize) -> Segment + Copy + 'static,
+) -> NodeHandle {
+    let __scope = scope;
+    rsx! {
+        div { class: "rinchmon-apptree-bar",
+            div { class: "rinchmon-seg", style: {move || segment(0)} }
+            div { class: "rinchmon-seg", style: {move || segment(1)} }
+            div { class: "rinchmon-seg", style: {move || segment(2)} }
+            if kind == TreeKind::Memory {
+                div { class: "rinchmon-seg", style: {move || segment(3)} }
             }
         }
     }

@@ -23,6 +23,7 @@ mod detail;
 mod dialog;
 mod gauge;
 mod glance;
+mod gpu_vram;
 mod gpus;
 mod load;
 mod memory;

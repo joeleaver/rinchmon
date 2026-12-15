@@ -25,6 +25,18 @@ pub struct VramSample<'a> {
     pub listed: &'a [ProcessVram],
 }
 
+/// What a row holds in VRAM on all GPUs together.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum VramTotal {
+    /// None: its processes hold none, or none that could be read.
+    #[default]
+    None,
+    /// Some, but a GPU does not report a part of it.
+    NotReported,
+    /// This many bytes.
+    Bytes(u64),
+}
+
 /// What a row holds on one GPU.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Held {
@@ -148,14 +160,38 @@ impl AppTable {
         })
     }
 
-    /// What the row at `at` holds in VRAM on all GPUs together: `None`
-    /// when it holds none, `Some(None)` when a part is not reported.
+    /// What the row at `at` holds in VRAM on all GPUs together.
     #[must_use]
-    pub fn vram_total(&self, at: u32) -> Option<Option<u64>> {
+    pub fn vram_total(&self, at: u32) -> VramTotal {
         let held = self.vram.of(at);
-        (!held.is_empty()).then(|| {
-            held.iter()
-                .try_fold(0u64, |sum, held| Some(sum.saturating_add(held.resident?)))
-        })
+        if held.is_empty() {
+            return VramTotal::None;
+        }
+        held.iter()
+            .try_fold(0u64, |sum, held| Some(sum.saturating_add(held.resident?)))
+            .map_or(VramTotal::NotReported, VramTotal::Bytes)
+    }
+}
+
+#[cfg(test)]
+impl AppTable {
+    /// Notes that the row `id` holds `resident` bytes on the GPU whose
+    /// card is `card`: tables for tests of what reads them.
+    pub(crate) fn add_vram(&mut self, id: super::RowId, card: &str, resident: Option<u64>) {
+        let (row, _) = self.find(id).expect("a row of that identity");
+        let known = self.vram.cards.iter().position(|at| self.text(*at) == card);
+        let gpu = known.unwrap_or_else(|| {
+            let text = Text::written(&mut self.text, |text| text.push_str(card));
+            self.vram.cards.push(text);
+            self.vram.cards.len() - 1
+        });
+        self.vram.held.push(Held {
+            row,
+            gpu: u16::try_from(gpu).expect("a few GPUs"),
+            resident,
+        });
+        self.vram
+            .held
+            .sort_unstable_by_key(|held| (held.row, held.gpu));
     }
 }

@@ -16,6 +16,7 @@ mod system;
 #[cfg(test)]
 mod tests;
 mod totals;
+mod vram_users;
 
 use rinchmon_probe::Unavailable;
 
@@ -28,6 +29,7 @@ pub use fill::bytes;
 pub use items::{Head, Item, Items, Labelled, Reading, fill_vec, set, set_joined, set_str};
 pub use system::{HostNow, LoadNow, MountValues};
 pub use totals::MemorySplit;
+pub use vram_users::{SHOWN, VramUser, VramUsers};
 
 /// The CPUs at one sample.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -148,6 +150,8 @@ pub struct GpuValues {
     /// Whether its values are held because another GPU, which reading it
     /// would wake, is asleep.
     pub waiting: bool,
+    /// What holds its VRAM.
+    pub users: VramUsers,
 }
 
 impl Clone for GpuValues {
@@ -172,6 +176,7 @@ impl Clone for GpuValues {
         self.busy_read_every = source.busy_read_every;
         self.age = source.age;
         self.waiting = source.waiting;
+        self.users.clone_from(&source.users);
     }
 }
 
@@ -191,6 +196,7 @@ impl Default for GpuValues {
             busy_read_every: None,
             age: None,
             waiting: false,
+            users: VramUsers::default(),
         }
     }
 }
@@ -338,6 +344,7 @@ impl Frame {
         };
         self.apps
             .fill(processes, vram, sample.taken, self.change_over, boot_time);
+        vram_users::fill(&mut self.gpus, &self.apps);
         self.opened.fill(processes, sample.taken);
         self.chips_read = sample.sensors.is_some();
         if let Some(chips) = sample.sensors {

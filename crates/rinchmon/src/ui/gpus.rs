@@ -7,6 +7,7 @@ use rinch::prelude::*;
 
 use super::Data;
 use super::cards::{Value, heads};
+use super::gpu_vram::list;
 use super::text::{Number, Room, Segment, Why, level, share};
 use crate::frame::{Frame, GpuValues, Head, Reading, bytes};
 use crate::graph::{Colour, Graphed, PlotKind, PlotSeries, PlotSpec, Unit, plot};
@@ -104,6 +105,7 @@ fn card(data: Data, gpu: &Head) -> NodeHandle {
                     {clock_line(__scope, read(|gpu| gpu.clock))}
                     {power_meter(__scope, read(|gpu| gpu.power), read(|gpu| gpu.power_limit))}
                 }
+                {list(__scope, data, &key)}
                 div { class: "rinchmon-gpu-pace",
                     style: {move || if pace.get().is_shown() { "" } else { "display: none" }},
                     title: {move || PaceAbout(pace.get())},

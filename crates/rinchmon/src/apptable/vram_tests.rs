@@ -7,7 +7,7 @@ use rinchmon_probe::gpu::ProcessVram;
 use rinchmon_probe::sampler::Collectors;
 
 use super::tests::{app, collectors, machine};
-use super::{AppTable, VramSample};
+use super::{AppTable, VramSample, VramTotal};
 
 /// The desktop the probe's fixtures were captured on: two GPUs.
 const DESKTOP: &str = concat!(
@@ -74,7 +74,7 @@ fn a_row_holds_its_processes_and_those_under_them_gpu_by_gpu() {
     let (table, [card0, card1]) = table(&listed);
     let child = row_of(&table, 901);
     assert_eq!(vram_of(&table, child), [(card0.clone(), Some(100))]);
-    assert_eq!(table.vram_total(child), Some(Some(100)));
+    assert_eq!(table.vram_total(child), VramTotal::Bytes(100));
     let window = row_of(&table, 900);
     assert_eq!(
         vram_of(&table, window),
@@ -85,10 +85,10 @@ fn a_row_holds_its_processes_and_those_under_them_gpu_by_gpu() {
         vram_of(&table, firefox),
         [(card0, Some(300)), (card1, Some(50))]
     );
-    assert_eq!(table.vram_total(firefox), Some(Some(350)));
+    assert_eq!(table.vram_total(firefox), VramTotal::Bytes(350));
     let init = row_of(&table, 1);
     assert_eq!(vram_of(&table, init), Vec::new());
-    assert_eq!(table.vram_total(init), None, "it holds none");
+    assert_eq!(table.vram_total(init), VramTotal::None, "it holds none");
 }
 
 #[test]
@@ -97,7 +97,7 @@ fn a_sum_with_a_part_not_reported_is_not_known() {
     let (table, [card0, _]) = table(&listed);
     let (firefox, _) = app(&table, "firefox");
     assert_eq!(vram_of(&table, firefox), [(card0.clone(), None)]);
-    assert_eq!(table.vram_total(firefox), Some(None));
+    assert_eq!(table.vram_total(firefox), VramTotal::NotReported);
     let child = row_of(&table, 901);
     assert_eq!(vram_of(&table, child), [(card0, Some(100))]);
 }
@@ -108,7 +108,7 @@ fn a_copy_holds_the_same_and_unread_processes_hold_none() {
     let copy = table.clone();
     assert_eq!(copy, table);
     let (firefox, _) = app(&copy, "firefox");
-    assert_eq!(copy.vram_total(firefox), Some(Some(7)));
+    assert_eq!(copy.vram_total(firefox), VramTotal::Bytes(7));
     table.fill(None, VramSample::default(), Instant::now(), 600, None);
     assert!(table.rows().iter().enumerate().all(|(at, _)| {
         table

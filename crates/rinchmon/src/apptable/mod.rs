@@ -38,7 +38,7 @@ use rinchmon_probe::room::make_room;
 
 pub use text::{CARD_TEXT, Text};
 pub use twins::Twin;
-pub use vram::VramSample;
+pub use vram::{VramSample, VramTotal};
 
 /// How long a row stays, greyed out, after its app or process ended.
 pub const ENDED_FOR: Duration = Duration::from_secs(2);

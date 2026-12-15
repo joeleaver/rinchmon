@@ -120,6 +120,12 @@
   font-weight:var(--rinchmon-figure-weight);line-height:1;letter-spacing:var(--rinchmon-figure-tracking)}
 .rinchmon-unit{font-size:var(--rinch-font-size-md);color:var(--rinch-color-dimmed)}
 .rinchmon-readout-note{color:var(--rinch-color-dimmed);font-size:var(--rinch-font-size-xs);margin-left:6px}
+.rinchmon-vram-users{margin-top:8px;display:flex;flex-direction:column;gap:2px;font-size:var(--rinch-font-size-sm)}
+.rinchmon-vram-users-head{color:var(--rinch-color-dimmed);font-size:var(--rinch-font-size-xs);margin-bottom:1px}
+.rinchmon-vram-user{display:flex;gap:8px;align-items:baseline}
+.rinchmon-vram-user-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rinchmon-vram-user-value{font-family:var(--rinchmon-font-figure);white-space:nowrap}
+.rinchmon-vram-user-more{color:var(--rinch-color-dimmed)}
 .rinchmon-gpu-pace{color:var(--rinch-color-dimmed);font-size:var(--rinch-font-size-xs);margin-top:6px}
 .rinchmon-graph{display:block;width:100%;height:var(--rinchmon-graph-height)}
 .rinchmon-legend{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 14px}
@@ -168,7 +174,7 @@
 .rinchmon-apptree[data-kind=load][data-mode=simple] .rinchmon-apptree-row{grid-template-columns:minmax(0,2fr) minmax(0,1fr) 52px}
 .rinchmon-apptree[data-kind=mem][data-mode=simple] .rinchmon-apptree-row{grid-template-columns:minmax(0,2fr) minmax(0,1fr) 64px 64px}
 .rinchmon-apptree[data-kind=load][data-mode=advanced][data-io=false] .rinchmon-apptree-row{grid-template-columns:minmax(0,2.4fr) 76px minmax(0,1fr) 52px 52px}
-.rinchmon-apptree[data-kind=mem][data-mode=advanced] .rinchmon-apptree-row{grid-template-columns:minmax(0,2.4fr) 76px minmax(0,1fr) 64px 64px 64px}
+.rinchmon-apptree[data-kind=mem][data-mode=advanced] .rinchmon-apptree-row{grid-template-columns:minmax(0,2.4fr) 76px minmax(0,1fr) 64px 64px 64px 64px}
 .rinchmon-apptree-header{color:var(--rinch-color-dimmed);font-size:var(--rinch-font-size-xs);border-top:0;height:var(--rinchmon-tree-header-height)}
 .rinchmon-apptree-row[data-depth="1"] .rinchmon-apptree-name{padding-left:18px}
 .rinchmon-apptree-row[data-depth="2"] .rinchmon-apptree-name{padding-left:36px}
