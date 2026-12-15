@@ -2,6 +2,11 @@
 //! two-thread virtual machine with no systemd, whose services `OpenRC` puts
 //! in cgroups of its own, a handful of processes, and the kernel's delay
 //! accounting off; and a systemd desktop, whose apps are its scopes.
+//!
+//! On the desktop, too, a tree stays inside its panel: what sits above it
+//! in the Load or Memory card takes its height from the tree, which
+//! scrolls, and never pushes the tree's last rows past the panel's body,
+//! where the panel cuts them off and the next row of cards lies over them.
 
 mod fixture;
 mod support;
@@ -220,4 +225,51 @@ fn a_long_group_counts_the_rest_as_processes_come() {
     wait_for(&mut app, "the count to follow", |app| {
         more(app) == Some(before + 3)
     });
+}
+
+/// How much shorter than its opening size the window is made, step by
+/// step: each panel loses height, and its tree with it.
+const SHORTER: [u32; 3] = [0, 60, 120];
+
+/// The tree of `area` (`load` or `mem`) lies inside its panel's body.
+fn fits(app: &TestApp, area: &str, height: u32) {
+    let body = app.bounds(format!("[data-area={area}] .rinchmon-panel-body").as_str());
+    let tree = app.bounds(format!("[data-area={area}] .rinchmon-apptree").as_str());
+    assert!(
+        tree.y >= body.y && tree.y + tree.height <= body.y + body.height + 0.5,
+        "at a window {height} high, {area}'s tree ({} to {}) runs past its panel's \
+         body ({} to {})",
+        tree.y,
+        tree.y + tree.height,
+        body.y,
+        body.y + body.height
+    );
+}
+
+#[test]
+fn a_tree_gives_up_height_and_stays_inside_its_panel() {
+    // The desktop has two swap devices, whose legend entries keep room for
+    // their widest figures and so take a second line in Memory's summary.
+    let mut app = mounted(Path::new(DESKTOP));
+    wait_for(&mut app, "both swap devices", |app| {
+        texts(app, "[data-area=mem] .rinchmon-legend-value")
+            .iter()
+            .filter(|value| value.contains(" of "))
+            .count()
+            == 2
+    });
+    let (width, opening) = app.size();
+    let mut heights = Vec::new();
+    for shorter in SHORTER {
+        let height = opening - shorter;
+        app.resize(width, height);
+        app.settle();
+        fits(&app, "load", height);
+        fits(&app, "mem", height);
+        heights.push(app.bounds("[data-area=mem] .rinchmon-apptree").height);
+    }
+    assert!(
+        heights.windows(2).all(|pair| pair[1] < pair[0]) && heights[SHORTER.len() - 1] > 0.0,
+        "Memory's tree did not give up height as the window grew shorter: {heights:?}"
+    );
 }

@@ -64,7 +64,10 @@
 .rinchmon-gpus[data-count="3"]{grid-template-columns:repeat(3,minmax(0,1fr))}
 .rinchmon-gpus[data-count="4"]{grid-template-columns:repeat(4,minmax(0,1fr))}
 /* The window sets the height: Load and Memory take what is left, the app tree slots below them
-   give up height first, and the window itself never scrolls */
+   give up height first, and the window itself never scrolls. A tree asks for 150px but has no
+   floor: what sits above it (a legend that wraps, a swap device more) takes its height from the
+   tree, which scrolls, never pushing the tree's last rows past its panel, where they would be cut
+   off and lie under the next row of cards */
 .rinchmon{overflow:hidden}
 .rinchmon .rinchmon-overview{grid-template-rows:auto auto minmax(0,1fr) auto minmax(0,1fr) auto;min-height:0}
 /* No GPU: no GPU row, so no gap is left for one */
@@ -74,7 +77,7 @@
 .rinchmon-overview[data-gpus=none] .rinchmon-gpus{display:none}
 .rinchmon .rinchmon-panel{min-height:0;overflow:hidden}
 .rinchmon :is([data-area=load],[data-area=mem]) .rinchmon-panel-body{min-height:0}
-.rinchmon .rinchmon-apptree{flex:1 1 150px;height:150px;min-height:150px}
+.rinchmon .rinchmon-apptree{flex:1 1 150px;height:150px;min-height:0}
 /* The mounts take what room the Disks card has left and scroll past it, so a
    machine with many keeps its disks' row in view. rinch's scrollbar overlays
    the content (6px and a 2px margin): the gutter keeps it off the values */
