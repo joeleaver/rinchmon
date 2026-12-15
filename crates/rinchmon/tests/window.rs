@@ -63,7 +63,9 @@ fn real_values_arrive() {
         app.query_all("[data-area=gpu]").len() == 2
     });
 
-    assert_eq!(app.query_all(".rinchmon-glance-item").len(), 8);
+    // Six cells of their own, a pair for each of the two GPUs, and the pair
+    // kept for GPUs that could not be listed.
+    assert_eq!(app.query_all(".rinchmon-glance-item").len(), 6 + 2 * 2 + 2);
     assert_eq!(
         texts(&app, "[data-area=load] .rinchmon-unit"),
         ["of 32 threads"]

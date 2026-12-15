@@ -84,7 +84,7 @@ const TRACK: &str = "stroke: var(--rinchmon-color-gauge-track)";
 /// `unit` after its figure, and `subdial` set into its lower right.
 #[component]
 pub(super) fn dial(
-    label: Memo<&'static str>,
+    label: Memo<String>,
     value: Memo<Option<f64>>,
     unit: &'static str,
     subdial: Option<NodeHandle>,

@@ -154,3 +154,34 @@ fn a_device_is_as_near_its_limit_as_its_nearest_sensor() {
     assert_eq!(near(&frame, Device::Gpu), Some(85.0 / 90.0));
     assert_eq!(frame.hottest()[Device::Gpu.index()], Some(100.0));
 }
+
+#[test]
+fn each_gpu_reads_its_own_temperature_and_vram() {
+    let mut frame = sampled(DESKTOP);
+    let [igpu, dgpu] = &mut frame.gpus.list[..] else {
+        panic!("the desktop's two GPUs");
+    };
+    // Each GPU has its own, and the whole of the GPUs' is the higher.
+    for (gpu, celsius, limit) in [(&mut *igpu, 50.0, 100.0), (&mut *dgpu, 80.0, 200.0)] {
+        let sensors = &mut gpu.values.temperatures;
+        sensors.truncate(1);
+        (sensors[0].value, sensors[0].limit) = (Ok(celsius), Ok(limit));
+    }
+    (igpu.values.vram, dgpu.values.vram) = (Ok((1, 4)), Err(None));
+    assert_eq!(igpu.values.hottest(), Some(50.0));
+    assert_eq!(dgpu.values.hottest(), Some(80.0));
+    assert_eq!(igpu.values.nearest_limit(), Some(0.5));
+    assert_eq!(dgpu.values.nearest_limit(), Some(0.4));
+    assert_eq!(igpu.values.vram_percent(), Some(25.0));
+    assert_eq!(dgpu.values.vram_percent(), None, "none reported");
+    assert_eq!(frame.hottest()[Device::Gpu.index()], Some(80.0));
+    assert_eq!(frame.nearest_limit()[Device::Gpu.index()], Some(0.5));
+
+    // A size of nothing has no share, and a GPU with no sensor no
+    // temperature.
+    let gpu = &mut frame.gpus.list[0].values;
+    gpu.vram = Ok((0, 0));
+    gpu.temperatures.clear();
+    assert_eq!(gpu.vram_percent(), None);
+    assert_eq!((gpu.hottest(), gpu.nearest_limit()), (None, None));
+}

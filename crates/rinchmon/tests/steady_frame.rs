@@ -136,7 +136,20 @@ fn draw(out: &mut Sink, store: &Store, frame: &Frame, readouts: &[PlotSpec; 2]) 
     let memory_top = Graphed::Memory.stacked_peak(store);
     write_readout(out, memory, store, 1.0, memory_top)?;
     write_readout(out, temperatures, store, 1.0, 100.0)?;
-    write!(out, "{:?} {:?}", frame.busiest_disk(), frame.fullest_vram())
+    write!(out, "{:?}", frame.busiest_disk())?;
+    // What the glance strip reads of each GPU.
+    for gpu in &frame.gpus.list {
+        let values = &gpu.values;
+        write!(
+            out,
+            "{:?} {:?} {:?} {:?}",
+            values.busy.ok(),
+            values.vram_percent(),
+            values.hottest(),
+            values.nearest_limit()
+        )?;
+    }
+    Ok(())
 }
 
 /// What the app trees keep between samples.

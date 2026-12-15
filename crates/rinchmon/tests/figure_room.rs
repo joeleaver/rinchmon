@@ -145,4 +145,19 @@ fn a_figure_that_gains_or_loses_a_digit_moves_nothing_beside_it() {
     .filter(|(_, (before, after))| before != after)
     .collect();
     assert!(moved.is_empty(), "moved, from and to: {moved:?}");
+
+    // With its two GPUs the strip draws its dials smaller: the second
+    // GPU's busy dial still has room for 100 %, its widest figure.
+    let dial = &app.query_all(".rinchmon-glance-pair .rinchmon-gauge")[2];
+    let figure = &app.query_all(".rinchmon-glance-pair .rinchmon-gauge-figure")[2];
+    assert_eq!(app.text(figure), "100%");
+    let (dial, figure) = (app.bounds(dial), app.bounds(figure));
+    assert!(dial.width < 80.0, "the smaller dial: {dial:?}");
+    let digits = &app.query_all(".rinchmon-glance-pair .rinchmon-gauge-value")[2];
+    let unit = &app.query_all(".rinchmon-glance-pair .rinchmon-gauge-unit")[2];
+    let (digits, unit) = (app.bounds(digits), app.bounds(unit));
+    assert!(
+        digits.x >= dial.x && unit.x + unit.width <= dial.x + dial.width,
+        "100 % within its dial: {digits:?} {unit:?} in {dial:?} ({figure:?})"
+    );
 }
