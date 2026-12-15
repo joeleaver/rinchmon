@@ -19,7 +19,7 @@ mod totals;
 
 use rinchmon_probe::Unavailable;
 
-use crate::apptable::AppTable;
+use crate::apptable::{AppTable, VramSample};
 use crate::opened::Opened;
 use rinchmon_probe::sampler::Sample;
 
@@ -332,8 +332,12 @@ impl Frame {
             .as_ref()
             .and_then(|read| read.as_ref().ok());
         let boot_time = sample.cpu.as_ref().ok().and_then(|cpu| cpu.stat.boot_time);
+        let vram = VramSample {
+            gpus: sample.gpus.as_ref().map_or(&[], |gpus| gpus),
+            listed: sample.process_vram,
+        };
         self.apps
-            .fill(processes, sample.taken, self.change_over, boot_time);
+            .fill(processes, vram, sample.taken, self.change_over, boot_time);
         self.opened.fill(processes, sample.taken);
         self.chips_read = sample.sensors.is_some();
         if let Some(chips) = sample.sensors {

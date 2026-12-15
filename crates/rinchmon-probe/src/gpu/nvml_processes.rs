@@ -55,7 +55,10 @@ impl LibraryProcess {
         let instance = |id: c_uint| Some(id).filter(|id| *id != NO_INSTANCE);
         Self {
             pid: info.pid,
-            instance: (instance(info.gpuInstanceId), instance(info.computeInstanceId)),
+            instance: (
+                instance(info.gpuInstanceId),
+                instance(info.computeInstanceId),
+            ),
             used: Some(info.usedGpuMemory).filter(|used| *used != NOT_AVAILABLE),
         }
     }
@@ -143,10 +146,7 @@ pub(crate) fn by_process(list: &mut Vec<LibraryProcess>) {
     list.dedup_by(|later, kept| {
         let same = later.pid == kept.pid;
         if same {
-            kept.used = kept
-                .used
-                .zip(later.used)
-                .map(|(a, b)| a.saturating_add(b));
+            kept.used = kept.used.zip(later.used).map(|(a, b)| a.saturating_add(b));
             kept.instance = (None, None);
         }
         same

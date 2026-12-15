@@ -216,7 +216,16 @@ fn an_amdgpu_clients_memory_is_read_from_its_capture() {
     let names: Vec<&str> = usage.regions.iter().map(|r| r.name.as_str()).collect();
     assert_eq!(
         names,
-        ["cpu", "gtt", "vram", "gds", "gws", "oa", "doorbell", "mmioremap"],
+        [
+            "cpu",
+            "gtt",
+            "vram",
+            "gds",
+            "gws",
+            "oa",
+            "doorbell",
+            "mmioremap"
+        ],
         "`drm-total-cycles-` and the driver's own `amd-` keys are not regions"
     );
     assert_eq!(engine(&usage, "gfx").time, Some(7_807_896_029));
@@ -251,7 +260,10 @@ fn a_memory_value_in_an_undocumented_unit_is_skipped() {
 #[test]
 fn a_region_no_longer_written_is_dropped_and_its_room_kept() {
     let mut usage = Usage::default();
-    parse_fdinfo("drm-resident-vram:\t1 KiB\ndrm-resident-gtt:\t2 KiB\n", &mut usage);
+    parse_fdinfo(
+        "drm-resident-vram:\t1 KiB\ndrm-resident-gtt:\t2 KiB\n",
+        &mut usage,
+    );
     let room = usage.regions.capacity();
     parse_fdinfo("drm-resident-vram:\t5 KiB\n", &mut usage);
     assert_eq!(usage.regions.len(), 1);

@@ -7,10 +7,10 @@ use super::clients::Clients;
 use super::clients::Want::{self, Hold, Read, Skip};
 use super::nvml::tests::{Fake, SLOT, full};
 use super::nvml::{Failure, Library, LibraryCard};
-use crate::error::Unavailable;
 use super::nvml_processes::LibraryProcess;
 use super::vram::{ProcessVram, VramNames, merge};
 use super::*;
+use crate::error::Unavailable;
 use crate::test_support::{copy_fixture, fixture, nvidia_desktop, write};
 
 /// The captured desktop's cards: the iGPU is card 0, the dGPU card 1.
@@ -208,7 +208,12 @@ fn an_amdgpu_keeps_its_own_busy_share_while_its_clients_give_vram() {
     let mut reader = GpuReader::new(&source);
     let gpus = reader.sample(Instant::now()).unwrap();
     for gpu in gpus {
-        assert_eq!(gpu.busy_source(), Some(BusySource::Device), "{}", gpu.card());
+        assert_eq!(
+            gpu.busy_source(),
+            Some(BusySource::Device),
+            "{}",
+            gpu.card()
+        );
         assert_eq!(gpu.process_vram(), Some(ProcessVramSource::Clients));
     }
     let chrome: Vec<(usize, Option<u64>)> = reader

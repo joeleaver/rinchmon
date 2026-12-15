@@ -17,7 +17,8 @@
 //!
 //! What only an app's row has, its unit's charged memory, is kept apart
 //! ([`Unit`], one per app), so the many process rows do not carry room
-//! for it.
+//! for it; so is the VRAM the few rows whose processes hold any hold
+//! ([`AppTable::vram`]).
 
 mod ended;
 mod fill;
@@ -25,6 +26,9 @@ mod fill;
 mod tests;
 mod text;
 mod twins;
+mod vram;
+#[cfg(test)]
+mod vram_tests;
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -34,6 +38,7 @@ use rinchmon_probe::room::make_room;
 
 pub use text::{CARD_TEXT, Text};
 pub use twins::Twin;
+pub use vram::VramSample;
 
 /// How long a row stays, greyed out, after its app or process ended.
 pub const ENDED_FOR: Duration = Duration::from_secs(2);
@@ -167,6 +172,8 @@ pub struct AppTable {
     index: HashMap<RowId, u32>,
     /// The apps' units, each app row holding its index.
     units: Vec<Unit>,
+    /// What rows hold in VRAM, on each GPU.
+    vram: vram::Vram,
     /// Whether the processes could be read at all.
     read: bool,
     /// Whether time blocked on I/O is measured (the kernel's delay
@@ -203,6 +210,7 @@ impl Clone for AppTable {
         self.units.clear();
         make_room(&mut self.units, source.units.len());
         self.units.extend_from_slice(&source.units);
+        self.vram.copy_from(&source.vram);
         self.text.clone_from(&source.text);
         self.read = source.read;
         self.io_measured = source.io_measured;
@@ -212,17 +220,25 @@ impl Clone for AppTable {
 impl PartialEq for AppTable {
     /// Whether they hold the same rows saying the same: where in its
     /// table's text a row's pieces are, and where in its units its unit
-    /// is, is not compared, only what they say.
+    /// is, is not compared, only what they say (and what they hold in
+    /// VRAM).
     fn eq(&self, other: &Self) -> bool {
         self.first_app == other.first_app
             && self.read == other.read
             && self.io_measured == other.io_measured
             && self.rows.len() == other.rows.len()
-            && self.rows.iter().zip(&other.rows).all(|(a, b)| {
-                a.without_text() == b.without_text()
-                    && self.says(a) == other.says(b)
-                    && self.unit(a) == other.unit(b)
-            })
+            && self
+                .rows
+                .iter()
+                .zip(&other.rows)
+                .enumerate()
+                .all(|(at, (a, b))| {
+                    let at = u32::try_from(at).unwrap_or(u32::MAX);
+                    a.without_text() == b.without_text()
+                        && self.says(a) == other.says(b)
+                        && self.unit(a) == other.unit(b)
+                        && self.vram(at).eq(other.vram(at))
+                })
     }
 }
 
