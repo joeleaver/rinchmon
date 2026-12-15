@@ -4,8 +4,6 @@
 use std::fmt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rinchmon_probe::gpu::ProcessVramSource;
-
 use super::TreeKind;
 use super::row::RowNow;
 use crate::apptable::{Change, Twin, VramTotal};
@@ -255,39 +253,11 @@ impl fmt::Display for More {
     }
 }
 
-/// What Memory's VRAM column holds, on its header, when every GPU's
-/// figures cover every process.
-const VRAM_NOTE: &str = "VRAM resident on all GPUs together, its split by GPU on the name card; \
-     ? when a GPU does not report a part of it";
-
-/// What Memory's VRAM column holds, on its header, when a GPU's figures
-/// are of only the processes this user could read.
-const VRAM_NOTE_YOURS: &str = "VRAM resident on all GPUs together, its split by GPU on the name \
-     card; ? when a GPU does not report a part of it. Other users' processes could not be read, \
-     so the VRAM they hold is not counted";
-
-/// What Memory's VRAM column holds, from where each GPU's figures come
-/// (`sources`): whether it leaves out other users' processes is what
-/// could be read, not who runs rinchmon.
-pub(super) fn vram_note(
-    mut sources: impl Iterator<Item = Option<ProcessVramSource>>,
-) -> &'static str {
-    if sources.any(|source| source == Some(ProcessVramSource::YourClients)) {
-        VRAM_NOTE_YOURS
-    } else {
-        VRAM_NOTE
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
-    use rinchmon_probe::gpu::ProcessVramSource::{AllClients, Library, YourClients};
-
-    use super::{
-        Figure, MemoryAge, RowNow, Since, Tag, VRAM_NOTE, VRAM_NOTE_YOURS, vram_note, young,
-    };
+    use super::{Figure, MemoryAge, RowNow, Since, Tag, young};
     use crate::apptable::{AppTable, Change, Row, Twin, VramTotal};
     use crate::biggest::ShortName;
     use crate::ui::apptree::TreeKind;
@@ -391,25 +361,5 @@ mod tests {
         let later = Since(start, when + Duration::from_hours(72)).to_string();
         // 2027-01-15 08:00 UTC: 14 or 15 January in any time zone.
         assert_eq!(later, format!("since {} Jan {time}", local.day()));
-    }
-
-    #[test]
-    fn the_vram_note_says_others_are_left_out_only_when_they_were() {
-        assert_eq!(
-            vram_note([Some(YourClients), None].into_iter()),
-            VRAM_NOTE_YOURS
-        );
-        assert_eq!(
-            vram_note([Some(Library), Some(YourClients)].into_iter()),
-            VRAM_NOTE_YOURS
-        );
-        // Run as root: every process's clients were read.
-        assert_eq!(
-            vram_note([Some(AllClients), Some(Library)].into_iter()),
-            VRAM_NOTE
-        );
-        assert_eq!(vram_note([None].into_iter()), VRAM_NOTE);
-        assert!(VRAM_NOTE_YOURS.contains("Other users"));
-        assert!(!VRAM_NOTE.contains("Other users"));
     }
 }

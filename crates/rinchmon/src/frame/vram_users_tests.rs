@@ -41,7 +41,7 @@ fn apps(held: &[Option<u64>]) -> AppTable {
 
 /// What holds `card0`'s VRAM, `used` of it in use, in a table of `held`.
 fn users(used: Option<u64>, held: &[Option<u64>]) -> VramUsers {
-    let mut gpus = gpu(used, Some(ProcessVramSource::YourClients));
+    let mut gpus = gpu(used, Some(ProcessVramSource::Clients));
     fill(&mut gpus, &apps(held));
     gpus.list.remove(0).values.users
 }

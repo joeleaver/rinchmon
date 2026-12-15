@@ -204,11 +204,8 @@ impl GpuReader {
             &mut self.process_vram,
         );
         for (index, gpu) in self.gpus.iter_mut().enumerate() {
-            let clients = (
-                self.clients.writes_vram(index),
-                self.clients.reads_everyone(),
-            );
-            gpu.list_process_vram(index, clients, &mut self.process_vram);
+            let clients_vram = self.clients.writes_vram(index);
+            gpu.list_process_vram(index, clients_vram, &mut self.process_vram);
         }
         vram::merge(&mut self.process_vram);
     }
@@ -223,8 +220,8 @@ impl GpuReader {
     /// per process and GPU, sorted by pid and then GPU. Only processes
     /// with a figure are listed: a GPU whose
     /// [`process_vram`](Gpu::process_vram) is `None` has none, and one
-    /// whose figures come from its DRM clients has only the processes this
-    /// user can read (see [`ProcessVramSource`](super::ProcessVramSource)).
+    /// whose figures come from its DRM clients has only the processes
+    /// rinchmon can read (see [`ProcessVramSource`](super::ProcessVramSource)).
     /// Its figures are held between reads of a card under runtime PM, as
     /// its own values are: while they are held, an entry can name a
     /// process that has ended since, under a pid the kernel may have given
@@ -232,13 +229,6 @@ impl GpuReader {
     #[must_use]
     pub fn process_vram(&self) -> &[ProcessVram] {
         &self.process_vram
-    }
-
-    /// Takes its clients' readers to run as the user `uid`
-    /// ([`Clients::run_as`]).
-    #[cfg(test)]
-    pub(super) fn run_as(&mut self, uid: u32) {
-        self.clients.run_as(uid);
     }
 
     /// Whether its library is open.

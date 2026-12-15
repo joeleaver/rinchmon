@@ -25,7 +25,6 @@
 //! reads only the `fdinfo` of the clients already found.
 
 use std::fmt::Write as _;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -111,15 +110,6 @@ pub(crate) struct Clients {
     path: String,
     buf: String,
     files: Vec<Client>,
-    /// Whether the last scan met a process whose descriptors it could
-    /// not list or follow (another user's, without the privilege to read
-    /// them), as against one that had ended.
-    unreadable: bool,
-    /// Whether the last scan followed the descriptors of a process owned
-    /// by a user other than [`uid`](Self::uid).
-    read_others: bool,
-    /// The effective user rinchmon runs as.
-    uid: u32,
     next_scan: Option<Instant>,
     /// The clients counted in this sample, by card and id.
     counted: Vec<(usize, u64)>,
@@ -207,9 +197,6 @@ impl Clients {
             path: String::new(),
             buf: String::new(),
             files: Vec::new(),
-            unreadable: false,
-            read_others: false,
-            uid: rustix::process::geteuid().as_raw(),
             next_scan: None,
             counted: Vec::new(),
             counted_vram: Vec::new(),
@@ -406,35 +393,13 @@ impl Clients {
             .is_some_and(|card| card.memory == Memory::Vram)
     }
 
-    /// Whether the last scan read every process's descriptors, so the
-    /// clients include other users': it followed those of a process owned
-    /// by another user, and found none it could not list or follow.
-    /// Otherwise the clients are only the processes this user can read.
-    /// Not having met an error is not enough: with `/proc` mounted
-    /// `hidepid=invisible`, other users' processes are not listed at all.
-    pub(crate) fn reads_everyone(&self) -> bool {
-        self.read_others && !self.unreadable
-    }
-
-    /// Takes the clients' readers to run as the user `uid`, as a machine
-    /// captured by another user's files is read.
-    #[cfg(test)]
-    pub(crate) fn run_as(&mut self, uid: u32) {
-        self.uid = uid;
-    }
-
     /// Looks through every process's descriptors for DRM device nodes.
     /// Processes and descriptors that cannot be read (another user's, or
-    /// gone) are skipped; one whose descriptors could not be listed for any
-    /// reason but having ended, or followed for want of permission, marks
-    /// the scan as not reading everyone. The owner of a process whose
-    /// descriptors were followed is looked up until one is another user's.
+    /// gone) are skipped.
     fn scan(&mut self, card_of: &impl Fn(&str) -> Option<usize>) {
         for client in &mut self.files {
             client.found = false;
         }
-        self.unreadable = false;
-        self.read_others = false;
         if self.lister.numbers(&self.proc_dir, &mut self.pids).is_err() {
             self.files.clear();
             return;
@@ -442,23 +407,18 @@ impl Clients {
         for &pid in &self.pids {
             self.path.clear();
             let _ = write!(self.path, "{}/{pid}/fd", self.proc_dir.display());
-            if let Err(error) = self.lister.numbers(Path::new(&self.path), &mut self.fds) {
-                self.unreadable |= error.kind() != io::ErrorKind::NotFound;
+            if self
+                .lister
+                .numbers(Path::new(&self.path), &mut self.fds)
+                .is_err()
+            {
                 continue;
             }
-            let mut followed = false;
             for &fd in &self.fds {
                 self.path.clear();
                 let _ = write!(self.path, "{}/{pid}/fd/{fd}", self.proc_dir.display());
-                let target = match self.lister.read_link(Path::new(&self.path)) {
-                    Ok(target) => {
-                        followed = true;
-                        target
-                    }
-                    Err(error) => {
-                        self.unreadable |= error.kind() == io::ErrorKind::PermissionDenied;
-                        continue;
-                    }
+                let Ok(target) = self.lister.read_link(Path::new(&self.path)) else {
+                    continue;
                 };
                 let Some(node) = target
                     .strip_prefix(b"/dev/dri/")
@@ -486,12 +446,6 @@ impl Clients {
                         found: true,
                     }),
                 }
-            }
-            if followed && !self.read_others {
-                self.path.clear();
-                let _ = write!(self.path, "{}/{pid}", self.proc_dir.display());
-                self.read_others =
-                    rustix::fs::stat(self.path.as_str()).is_ok_and(|stat| stat.st_uid != self.uid);
             }
         }
         self.files.retain(|client| client.found);

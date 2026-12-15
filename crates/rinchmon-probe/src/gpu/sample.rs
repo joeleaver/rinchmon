@@ -219,12 +219,11 @@ impl Gpu {
     /// Adds to `into` the processes its library listed at its last read,
     /// as card `index` of the reader, and says where its processes' VRAM
     /// came from: its library, or else its DRM clients when one of them
-    /// has written its VRAM (`clients_vram`), every process's when
-    /// `everyone`'s could be read.
+    /// has written its VRAM (`clients_vram`).
     pub(super) fn list_process_vram(
         &mut self,
         index: usize,
-        (clients_vram, everyone): (bool, bool),
+        clients_vram: bool,
         into: &mut Vec<ProcessVram>,
     ) {
         self.process_vram = match &self.library {
@@ -234,11 +233,7 @@ impl Gpu {
                 }));
                 ProcessVramSource::Library
             }),
-            None => (self.is_awake() && clients_vram).then_some(if everyone {
-                ProcessVramSource::AllClients
-            } else {
-                ProcessVramSource::YourClients
-            }),
+            None => (self.is_awake() && clients_vram).then_some(ProcessVramSource::Clients),
         };
     }
 

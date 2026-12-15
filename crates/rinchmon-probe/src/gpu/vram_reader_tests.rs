@@ -3,15 +3,14 @@
 
 use std::time::Instant;
 
+use super::clients::Clients;
 use super::clients::Want::{self, Hold, Read, Skip};
-use super::clients::{Clients, SCAN_EVERY};
 use super::nvml::tests::{Fake, SLOT, full};
 use super::nvml::{Failure, Library, LibraryCard};
 use super::nvml_processes::LibraryProcess;
 use super::vram::{ProcessVram, VramNames, merge};
 use super::*;
 use crate::error::Unavailable;
-use crate::source::Source;
 use crate::test_support::{copy_fixture, fixture, nvidia_desktop, write};
 
 /// The captured desktop's cards: the iGPU is card 0, the dGPU card 1.
@@ -180,9 +179,8 @@ fn an_unsupported_process_list_is_not_asked_again() {
     assert_eq!(card.processes(), None);
 }
 
-/// The captured desktop, with its amdgpu clients' files from the
-/// captured clients.
-fn amd_desktop_with_clients() -> (tempfile::TempDir, Source) {
+#[test]
+fn an_amdgpu_keeps_its_own_busy_share_while_its_clients_give_vram() {
     let (dir, source) = copy_fixture("desktop-32-threads");
     // The captured desktop's render nodes, and its clients.
     for (card, node) in [("card0", "renderD129"), ("card1", "renderD128")] {
@@ -206,13 +204,8 @@ fn amd_desktop_with_clients() -> (tempfile::TempDir, Source) {
             }
         }
     }
-    (dir, source)
-}
 
-#[test]
-fn an_amdgpu_keeps_its_own_busy_share_while_its_clients_give_vram() {
-    let (_dir, source) = amd_desktop_with_clients();
-    let mut reader = reader_as_another_user(&source);
+    let mut reader = GpuReader::new(&source);
     let gpus = reader.sample(Instant::now()).unwrap();
     for gpu in gpus {
         assert_eq!(
@@ -221,9 +214,7 @@ fn an_amdgpu_keeps_its_own_busy_share_while_its_clients_give_vram() {
             "{}",
             gpu.card()
         );
-        // Every process's descriptors could be read, another user's
-        // among them.
-        assert_eq!(gpu.process_vram(), Some(ProcessVramSource::AllClients));
+        assert_eq!(gpu.process_vram(), Some(ProcessVramSource::Clients));
     }
     let chrome: Vec<(usize, Option<u64>)> = reader
         .process_vram()
@@ -232,82 +223,4 @@ fn an_amdgpu_keeps_its_own_busy_share_while_its_clients_give_vram() {
         .map(|entry| (entry.gpu, entry.resident))
         .collect();
     assert_eq!(chrome, [(0, Some(12 << 10)), (1, Some(12_828 << 10))]);
-}
-
-/// A reader of `source` run as a user other than the one whose files
-/// the fixture's processes are, so they read as another user's.
-fn reader_as_another_user(source: &Source) -> GpuReader {
-    let mut reader = GpuReader::new(source);
-    reader.run_as(rustix::process::geteuid().as_raw().wrapping_add(1));
-    reader
-}
-
-/// Where each GPU's process VRAM came from, at a sample at `at`.
-fn sources(reader: &mut GpuReader, at: Instant) -> Vec<Option<ProcessVramSource>> {
-    let gpus = reader.sample(at).expect("the GPUs");
-    gpus.iter().map(Gpu::process_vram).collect()
-}
-
-#[test]
-fn only_your_own_processes_seen_is_not_everyone_read() {
-    // `/proc` mounted `hidepid=invisible`: no other user's process is
-    // listed, and every one listed reads without an error.
-    let (_dir, source) = amd_desktop_with_clients();
-    let mut reader = GpuReader::new(&source);
-    assert_eq!(
-        sources(&mut reader, Instant::now()),
-        [Some(ProcessVramSource::YourClients); 2]
-    );
-}
-
-#[test]
-fn a_process_whose_descriptors_cannot_be_listed_leaves_out_others() {
-    let (dir, source) = amd_desktop_with_clients();
-    // A process whose descriptors cannot be listed, as another user's
-    // cannot without privilege: its `fd` is no directory to list.
-    let other = dir.path().join("proc/4242");
-    std::fs::create_dir_all(&other).expect("a directory");
-    std::fs::write(other.join("fd"), "").expect("a file");
-    // And one that has ended since the processes were listed: that is
-    // not a process that could not be read.
-    std::fs::create_dir_all(dir.path().join("proc/4243")).expect("a directory");
-    let mut reader = reader_as_another_user(&source);
-    let start = Instant::now();
-    assert_eq!(
-        sources(&mut reader, start),
-        [Some(ProcessVramSource::YourClients); 2]
-    );
-    // Gone by the next scan: every process is read again.
-    std::fs::remove_file(other.join("fd")).expect("removed");
-    std::fs::remove_dir(&other).expect("removed");
-    assert_eq!(
-        sources(&mut reader, start + SCAN_EVERY),
-        [Some(ProcessVramSource::AllClients); 2]
-    );
-}
-
-#[test]
-fn a_descriptor_that_cannot_be_followed_leaves_out_others() {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    let (dir, source) = amd_desktop_with_clients();
-    // Chrome's descriptors can be listed but not followed, as another
-    // user's cannot without the privilege to trace it: its `fd` can be
-    // read but not searched.
-    let fd = dir.path().join("proc/4308/fd");
-    let mode = |mode| std::fs::set_permissions(&fd, std::fs::Permissions::from_mode(mode));
-    mode(0o444).expect("read-only");
-    let mut reader = reader_as_another_user(&source);
-    let start = Instant::now();
-    let first = sources(&mut reader, start);
-    mode(0o755).expect("searchable");
-    // card0's only client is Chrome's, so it has none to list (and its
-    // clients are left alone a while, having written nothing); card1's
-    // are the other processes'.
-    assert_eq!(first, [None, Some(ProcessVramSource::YourClients)]);
-    // Followed at the next scan: every process is read again.
-    assert_eq!(
-        sources(&mut reader, start + SCAN_EVERY)[1],
-        Some(ProcessVramSource::AllClients)
-    );
 }
