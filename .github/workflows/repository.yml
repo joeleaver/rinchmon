@@ -73,8 +73,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: repo-signing
-    outputs:
-      key-id: ${{ steps.key.outputs.fingerprint }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -118,7 +116,6 @@ jobs:
             fi
           done
           echo "REPO_KEY_ID=$carried" >> "$GITHUB_ENV"
-          echo "fingerprint=$carried" >> "$GITHUB_OUTPUT"
       - name: Build and sign the site
         run: packaging/repository/build-site.sh "$RUNNER_TEMP/inputs/packages" "$RUNNER_TEMP/inputs/config" site
       # Stops the gpg-agent the import and the signing started, which holds
@@ -161,11 +158,16 @@ jobs:
         with:
           name: site
           path: site
+      # The key the packages must be signed with is the one this commit
+      # carries, which the build job checked the signing key against. It is
+      # not passed on as a job output: the fingerprint is also stored as a
+      # secret, and Actions drops an output that matches a secret's value.
       - name: Install rinchmon from the repository
         env:
           IMAGE: ${{ matrix.image }}
-          KEY_ID: ${{ needs.build.outputs.key-id }}
-        run: packaging/repository/test-install.sh "$IMAGE" site "$KEY_ID"
+        run: |
+          key_id=$(gpg --show-keys --with-colons packaging/repository/key.asc | awk -F: '$1 == "fpr" { print $10; exit }')
+          packaging/repository/test-install.sh "$IMAGE" site "$key_id"
 
   deploy:
     name: Deploy to GitHub Pages

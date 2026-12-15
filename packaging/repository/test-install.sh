@@ -15,6 +15,14 @@ set -euo pipefail
 image=$1
 site=$(cd -- "$2" && pwd)
 key_id=$3
+# An empty or short id would match any signature, or none.
+case $key_id in
+  *[!0-9A-Fa-f]* | '') echo "test-install: KEY_ID must be a fingerprint, not '$key_id'" >&2; exit 2 ;;
+esac
+if [ "${#key_id}" -ne 40 ]; then
+  echo "test-install: KEY_ID must be a 40-digit fingerprint, not '$key_id'" >&2
+  exit 2
+fi
 here=$(cd -- "$(dirname -- "$0")" && pwd)
 docker=${DOCKER:-docker}
 
