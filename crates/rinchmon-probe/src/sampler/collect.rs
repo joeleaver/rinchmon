@@ -185,7 +185,15 @@ impl Collectors {
         };
 
         let processes = self.processes.as_mut().map(|processes| processes.take(at));
-        let gpus = self.gpus.sample(at).map_err(|e| Unavailable::from(&e));
+        let gpus = match self.gpus.sample(at) {
+            Ok(_) => Ok(self.gpus.gpus()),
+            Err(error) => Err(Unavailable::from(&error)),
+        };
+        let process_vram = if gpus.is_ok() {
+            self.gpus.process_vram()
+        } else {
+            &[]
+        };
         // A GPU's chip is read by the GPU reader, at its card's pace.
         let owned = gpus.as_deref().unwrap_or_default();
         let sensors = read_sensors.then(|| {
@@ -210,6 +218,7 @@ impl Collectors {
             disks,
             interfaces,
             gpus,
+            process_vram,
             sensors,
             thermal_zones: read_sensors
                 .then(|| self.thermal.sample().map_err(|e| Unavailable::from(&e))),

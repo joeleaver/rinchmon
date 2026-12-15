@@ -210,6 +210,12 @@ impl GpuReader {
         vram::merge(&mut self.process_vram);
     }
 
+    /// The GPUs, as the last [`sample`](Self::sample) left them.
+    #[must_use]
+    pub fn gpus(&self) -> &[Gpu] {
+        &self.gpus
+    }
+
     /// The VRAM each process held on each GPU at the last sample, one entry
     /// per process and GPU, sorted by pid and then GPU. Only processes
     /// with a figure are listed: a GPU whose
