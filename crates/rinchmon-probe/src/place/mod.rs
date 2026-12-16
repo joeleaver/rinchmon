@@ -155,15 +155,29 @@ impl DeviceTree {
     }
 
     /// The device `link`, an entry's `device` link, leads to: `None` when
-    /// there is no such link, or no place can be built for it.
+    /// there is no such link (a device the kernel makes in software), or
+    /// no place can be built for it. A link that is there but cannot be
+    /// followed (`EACCES`, `EIO`), leads nowhere, or leads outside the
+    /// device tree is an error: the kernel never makes one, so the place
+    /// a device has cannot be told.
     fn locate(&self, link: &Path) -> Option<Result<Located, Unavailable>> {
+        match sysfs::has_device_link(link) {
+            Ok(true) => {}
+            Ok(false) => return None,
+            Err(why) => return Some(Err(why)),
+        }
         let device = match std::fs::canonicalize(link) {
             Ok(device) => device,
-            Err(error) if error.kind() == ErrorKind::NotFound => return None,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return Some(Err(Unavailable::OutsideDeviceTree));
+            }
             Err(error) => return Some(Err(Unavailable::from(&error))),
         };
         let root = match std::fs::canonicalize(&self.root) {
             Ok(root) => root,
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return Some(Err(Unavailable::OutsideDeviceTree));
+            }
             Err(error) => return Some(Err(Unavailable::from(&error))),
         };
         let relative = match device.strip_prefix(&root) {

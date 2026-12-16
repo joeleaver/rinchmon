@@ -257,9 +257,10 @@ pub struct Interface {
     pub link_speed: Option<Result<u32, Unavailable>>,
     /// What tells it apart from every other interface, found when it
     /// appeared: for a physical interface, its permanent address and its
-    /// place in the device tree, unless another interface present has the
-    /// same ([`Identity::shared`]). A virtual one, or loopback, has
-    /// neither, and is told apart by its name.
+    /// place in the device tree, and which of them another interface
+    /// present has too: it is told apart by the strongest one of its own
+    /// ([`Identity::tier`]). A virtual one, or loopback, has neither, and
+    /// is told apart by its name.
     pub identity: Identity,
     /// The index its kind was found under, once one has been read.
     described_as: Option<u32>,
@@ -281,7 +282,7 @@ impl Interface {
         let kind = sysfs::read_value::<u32>(&dir.join("type"), buf).and_then(|hardware_type| {
             if hardware_type == ARPHRD_LOOPBACK {
                 Ok(NetKind::Loopback)
-            } else if sysfs::exists(&dir.join("device"))? {
+            } else if sysfs::has_device_link(&dir.join("device"))? {
                 Ok(NetKind::Physical)
             } else {
                 Ok(NetKind::Virtual)

@@ -79,8 +79,8 @@ pub enum Unavailable {
     #[error("needs the {0} library")]
     NoLibrary(&'static str),
     /// A `device` link, which the kernel makes into its device tree
-    /// (`/sys/devices`), led somewhere else, or to the tree's root: there is
-    /// no device there whose place could be read. The kernel never makes
+    /// (`/sys/devices`), led somewhere else, nowhere, or to the tree's
+    /// root: there is no device there whose place could be read. The kernel never makes
     /// such a link; a copy of sysfs can hold one.
     #[error("does not lead to a device in the device tree")]
     OutsideDeviceTree,

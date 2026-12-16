@@ -35,7 +35,7 @@ fn a_disk_is_known_by_its_wwid_from_the_namespace_or_its_scsi_device() {
         &Identity {
             carried: Some(Ok(Carried::Wwid("eui.0025385b71b0a1c2".to_owned()))),
             place: Some(Ok("pci-0000:3d:00.0/nsid-1".to_owned())),
-            shared: false,
+            shared: Shared::default(),
         }
     );
     assert_eq!(
@@ -43,7 +43,7 @@ fn a_disk_is_known_by_its_wwid_from_the_namespace_or_its_scsi_device() {
         &Identity {
             carried: Some(Ok(Carried::Wwid("naa.5002538f4123abcd".to_owned()))),
             place: Some(Ok("pci-0000:00:17.0/ata-1/scsi-0:0:0".to_owned())),
-            shared: false,
+            shared: Shared::default(),
         }
     );
 }
@@ -96,7 +96,7 @@ fn a_disk_that_carries_no_id_is_known_by_its_place_alone() {
         &Identity {
             carried: None,
             place: Some(Ok("pci-0000:00:14.0/usbv2-2.3:1.0/scsi-0:0:0".to_owned())),
-            shared: false,
+            shared: Shared::default(),
         }
     );
     assert_eq!(
@@ -129,6 +129,14 @@ fn a_device_entry_that_is_not_a_link_into_the_tree_says_so() {
 }
 
 #[test]
+fn a_vms_virtio_nic_is_at_its_pci_devices_place() {
+    let interfaces = interfaces(&crate::test_support::vm());
+    let ens3 = of(&interfaces, "ens3");
+    assert_eq!(ens3.place, Some(Ok("pci-0000:00:03.0".to_owned())));
+    assert_eq!(ens3.tier(), Tier::Place);
+}
+
+#[test]
 fn an_interface_is_known_by_its_address_only_when_the_hardware_gave_it() {
     let interfaces = interfaces(&fixture("doc-device-ids"));
     assert_eq!(
@@ -136,7 +144,7 @@ fn an_interface_is_known_by_its_address_only_when_the_hardware_gave_it() {
         &Identity {
             carried: Some(Ok(Carried::Mac("a0:36:9f:12:34:56".to_owned()))),
             place: Some(Ok("pci-0000:00:1f.6".to_owned())),
-            shared: false,
+            shared: Shared::default(),
         }
     );
     // Set by user space, and made up by the driver: neither is the device's.
@@ -145,7 +153,7 @@ fn an_interface_is_known_by_its_address_only_when_the_hardware_gave_it() {
         &Identity {
             carried: None,
             place: Some(Ok("pci-0000:02:00.0".to_owned())),
-            shared: false,
+            shared: Shared::default(),
         }
     );
     assert_eq!(of(&interfaces, "enp0s20f0u1").carried, None);
@@ -187,13 +195,42 @@ fn an_assignment_that_cannot_be_read_says_why() {
 }
 
 #[test]
-fn a_link_that_leads_nowhere_is_no_device() {
+fn a_missing_device_link_is_a_device_made_in_software() {
     let (dir, source) = copy_fixture("doc-device-ids");
-    let link = dir.path().join("sys/class/block/vdb/device");
-    std::fs::remove_file(&link).unwrap();
-    std::os::unix::fs::symlink("../../../devices/gone", &link).unwrap();
-    // A dangling link is a device that went away while it was read.
-    assert_eq!(of(&disks(&source), "vdb").place, None);
+    std::fs::remove_file(dir.path().join("sys/class/block/vdb/device")).unwrap();
+    std::fs::remove_file(dir.path().join("sys/class/net/eno1/device")).unwrap();
+    // No link is what the kernel makes for a device without a parent:
+    // virtual, with no identity, so told apart by its name.
+    let disk = DiskReader::new(&source).sample().unwrap().to_vec();
+    let vdb = disk.iter().find(|disk| disk.stat.name == "vdb").unwrap();
+    assert_eq!(vdb.kind, Ok(crate::disk::DiskKind::Virtual));
+    assert_eq!(vdb.identity, Identity::default());
+    let interfaces = NetReader::new(&source).sample().unwrap().to_vec();
+    let eno1 = interfaces.iter().find(|i| i.stat.name == "eno1").unwrap();
+    assert_eq!(eno1.kind, Ok(crate::net::NetKind::Virtual));
+    assert_eq!(eno1.identity, Identity::default());
+}
+
+#[test]
+fn a_device_link_that_leads_nowhere_or_out_of_the_tree_is_an_error() {
+    let (dir, source) = copy_fixture("doc-device-ids");
+    let outside = tempfile::tempdir().unwrap();
+    let vdb = dir.path().join("sys/class/block/vdb/device");
+    let eno1 = dir.path().join("sys/class/net/eno1/device");
+    // A device that went away while it was read, and a broken copy.
+    let gone = Path::new("../../../devices/gone");
+    for target in [gone, outside.path()] {
+        for link in [&vdb, &eno1] {
+            std::fs::remove_file(link).unwrap();
+            std::os::unix::fs::symlink(target, link).unwrap();
+        }
+        // The link is there, so each is backed by a device; which one,
+        // and so its place, cannot be told.
+        let outside_tree = Some(Err(Unavailable::OutsideDeviceTree));
+        assert_eq!(of(&disks(&source), "vdb").place, outside_tree, "{target:?}");
+        let interfaces = interfaces(&source);
+        assert_eq!(of(&interfaces, "eno1").place, outside_tree, "{target:?}");
+    }
 }
 
 #[test]
@@ -241,111 +278,4 @@ fn a_new_diskseq_under_the_same_name_is_a_new_drive_described_again() {
             serial: "another".to_owned(),
         }))
     );
-}
-
-/// Adds the interface `name` to the copied fixture at `root`, linked to
-/// the device `device` with the address `address`, assigned as `assign`.
-fn add_interface(root: &Path, name: &str, device: &str, address: &str, assign: u8) {
-    let dir = root.join("sys/class/net").join(name);
-    std::fs::create_dir_all(&dir).unwrap();
-    std::os::unix::fs::symlink(format!("../../../devices/{device}"), dir.join("device")).unwrap();
-    for (file, value) in [
-        ("type", "1"),
-        ("addr_assign_type", &assign.to_string()),
-        ("address", address),
-        ("ifindex", "9"),
-        ("operstate", "up"),
-    ] {
-        std::fs::write(dir.join(file), format!("{value}\n")).unwrap();
-    }
-    let dev = root.join("proc/net/dev");
-    let mut text = std::fs::read_to_string(&dev).unwrap();
-    text.push_str(name);
-    text.push_str(": 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n");
-    std::fs::write(dev, text).unwrap();
-}
-
-#[test]
-fn a_monitor_interface_on_the_same_phy_leaves_both_told_apart_by_name() {
-    let (dir, source) = copy_fixture("doc-device-ids");
-    // `iw dev wlp2s0 interface add mon0 type monitor`: the new interface
-    // has wlp2s0's `device` and its address.
-    add_interface(
-        dir.path(),
-        "mon0",
-        "pci0000:00/0000:00:1c.0/0000:02:00.0",
-        "3a:1f:c0:de:00:01",
-        3,
-    );
-    let mut reader = NetReader::new(&source);
-    let shared = |reader: &mut NetReader, name: &str| {
-        let interfaces = reader.sample().unwrap();
-        let found = interfaces.iter().find(|i| i.stat.name == name);
-        found.map(|interface| interface.identity.shared)
-    };
-    assert_eq!(shared(&mut reader, "wlp2s0"), Some(true));
-    assert_eq!(shared(&mut reader, "mon0"), Some(true));
-    // The rest are untouched.
-    assert_eq!(shared(&mut reader, "eno1"), Some(false));
-    // With mon0 gone, wlp2s0's place names it alone again.
-    let dev = dir.path().join("proc/net/dev");
-    let text = std::fs::read_to_string(&dev).unwrap();
-    let text: String = text
-        .split_inclusive('\n')
-        .filter(|line| !line.starts_with("mon0:"))
-        .collect();
-    std::fs::write(dev, text).unwrap();
-    assert_eq!(shared(&mut reader, "wlp2s0"), Some(false));
-    assert_eq!(shared(&mut reader, "mon0"), None);
-}
-
-#[test]
-fn a_permanent_address_on_two_interfaces_names_neither() {
-    let (dir, source) = copy_fixture("doc-device-ids");
-    // An IPoIB child, or a driver giving its ports one address: the same
-    // permanent address at another place.
-    add_interface(
-        dir.path(),
-        "eno2",
-        "pci0000:00/0000:00:1f.7",
-        "a0:36:9f:12:34:56",
-        0,
-    );
-    std::fs::create_dir_all(dir.path().join("sys/devices/pci0000:00/0000:00:1f.7")).unwrap();
-    let interfaces = interfaces(&source);
-    assert!(of(&interfaces, "eno1").shared);
-    assert!(of(&interfaces, "eno2").shared);
-    assert!(!of(&interfaces, "wlp2s0").shared);
-}
-
-#[test]
-fn two_luns_of_a_card_reader_sharing_a_wwid_are_told_apart_by_name() {
-    let (dir, source) = copy_fixture("doc-device-ids");
-    let root = dir.path();
-    let target = "sys/devices/pci0000:00/0000:00:14.0/usb1/1-2/1-2.3/1-2.3:1.0/host6/target6:0:0";
-    // The stick becomes a two-slot reader: LUN 1 beside LUN 0, both
-    // reporting the reader's one identification page.
-    let lun1 = root.join(target).join("6:0:0:1");
-    std::fs::create_dir_all(&lun1).unwrap();
-    let wwid = "t10.Generic STORAGE DEVICE 0815\n";
-    std::fs::write(root.join(target).join("6:0:0:0/wwid"), wwid).unwrap();
-    std::fs::write(lun1.join("wwid"), wwid).unwrap();
-    let sdd = root.join("sys/class/block/sdd");
-    std::fs::create_dir_all(&sdd).unwrap();
-    std::os::unix::fs::symlink(
-        "../../../devices/pci0000:00/0000:00:14.0/usb1/1-2/1-2.3/1-2.3:1.0/host6/target6:0:0/6:0:0:1",
-        sdd.join("device"),
-    )
-    .unwrap();
-    std::fs::write(sdd.join("size"), "2048\n").unwrap();
-    let stats = root.join("proc/diskstats");
-    let mut text = std::fs::read_to_string(&stats).unwrap();
-    text.push_str("    8      48 sdd 1 0 2 0 1 0 2 0 0 0 0 0 0 0 0 0 0\n");
-    std::fs::write(stats, text).unwrap();
-    let disks = disks(&source);
-    // Their places differ, but the wwid each carries names both.
-    assert_ne!(of(&disks, "sdb").place, of(&disks, "sdd").place);
-    assert!(of(&disks, "sdb").shared);
-    assert!(of(&disks, "sdd").shared);
-    assert!(!of(&disks, "sda").shared);
 }

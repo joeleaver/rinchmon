@@ -6,14 +6,19 @@
 //! never on a sample. A device with neither (a loop device, a VPN's
 //! interface) is told apart only by the name the kernel gives it.
 //!
-//! An identity must name one device. When two present devices carry the
-//! same id or are at the same place, it tells neither apart, so neither
-//! uses it: both are [`shared`](Identity::shared) and told apart by their
-//! names. That happens: a monitor interface made with `iw dev wlp2s0
-//! interface add mon0 type monitor` and an `IPoIB` child (`ib0.8001`) have
-//! their parent's `device` link, `dev_port` and permanent address; two
-//! identical cheap USB sticks can report the same serial and model; and a
-//! multi-LUN card reader can give each of its slots the same `wwid`.
+//! An identity must name one device, so a device is told apart by the
+//! strongest of its keys that no other present device has
+//! ([`Identity::tier`]): the id it carries, else its place, else its
+//! name, which the kernel never gives two devices of a class. Two keys
+//! can be shared. Two identical cheap USB sticks can report the same
+//! serial and model, and a multi-LUN card reader can give each of its
+//! slots the same `wwid`, but each is at its own port or LUN: they are
+//! told apart by place. A monitor interface made with `iw dev wlp2s0
+//! interface add mon0 type monitor` and an `IPoIB` child (`ib0.8001`)
+//! have their parent's `device` link, `dev_port` and permanent address:
+//! they and their parent are told apart by name. Which keys are shared
+//! is worked out again whenever the devices present change, never on a
+//! sample.
 
 use std::io::ErrorKind;
 use std::path::Path;
@@ -31,13 +36,13 @@ pub enum Carried {
     /// `wwid`, from its device identification VPD page (`0x83`). For
     /// example `eui.0025385b71b0a1c2` or `naa.5002538f4123abcd`. A
     /// multi-LUN card reader may report its one page for every slot: those
-    /// disks are then [`shared`](Identity::shared).
+    /// disks are then told apart by their places ([`Identity::tier`]).
     Wwid(String),
     /// A disk's serial number, with its model when it reports one: for a
     /// drive whose kernel gives no `wwid`, such as a virtio disk with a
     /// serial set or an SD card. Cheap identical USB sticks can report
-    /// the same serial and model: those are then
-    /// [`shared`](Identity::shared).
+    /// the same serial and model: those are then told apart by their
+    /// places ([`Identity::tier`]).
     Serial {
         /// The model, as the hardware reports it.
         model: Option<String>,
@@ -63,13 +68,36 @@ pub struct Identity {
     /// survives reboots, renames and the order devices are found in,
     /// though not a move to another port. `None` for a device the kernel
     /// makes in software, which has no `device` link, and for one on a bus
-    /// a place can't be built for: either is told apart by its name.
+    /// a place can't be built for: either is told apart by its name. A
+    /// `device` link that is there but leads to no device in the device
+    /// tree is an error, not `None`.
     pub place: Option<Result<String, Unavailable>>,
-    /// Whether another present device carries the same id or is at the
-    /// same place: then neither its id nor its place tells it apart, and
-    /// it is told apart by its name. Worked out again whenever the devices
-    /// present change, never on a sample.
-    pub shared: bool,
+    /// Which of its keys another present device has too.
+    pub shared: Shared,
+}
+
+/// Which of a device's keys another present device has too: such a key
+/// tells neither apart. Worked out again whenever the devices present
+/// change, never on a sample.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Shared {
+    /// Whether another present device carries the same id.
+    pub carried: bool,
+    /// Whether another present device is at the same place.
+    pub place: bool,
+}
+
+/// Which of its keys tells a device apart from the others present: the
+/// strongest one that was read and that no other present device has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tier {
+    /// The id it carries.
+    Carried,
+    /// Its place.
+    Place,
+    /// The name the kernel gives it: it has neither of the others, or
+    /// shares each it has with another device, or could not read them.
+    Name,
 }
 
 impl Identity {
@@ -108,7 +136,7 @@ impl Identity {
         Self {
             carried,
             place: tree.disk_place(block),
-            shared: false,
+            shared: Shared::default(),
         }
     }
 
@@ -128,14 +156,17 @@ impl Identity {
         Self {
             carried,
             place: tree.interface_place(dir, buf),
-            shared: false,
+            shared: Shared::default(),
         }
     }
 }
 
-/// Marks each of `devices` whose identity's id or place another of them
-/// has as [`shared`](Identity::shared), and clears the mark on the rest.
-/// Compares every pair, and allocates nothing.
+/// Marks which keys of each of `devices` another of them has too
+/// ([`Identity::shared`]), so each falls to the strongest key of its own
+/// ([`Identity::tier`]). A key is compared with the same key of every
+/// other device, whichever key tells that one apart: a place another
+/// device has names neither, even when that one is told apart by the id
+/// it carries. Compares every pair, and allocates nothing.
 pub(crate) fn mark_shared<T>(
     devices: &mut [T],
     identity: impl Fn(&T) -> &Identity,
@@ -143,20 +174,48 @@ pub(crate) fn mark_shared<T>(
 ) {
     for at in 0..devices.len() {
         let own = identity(&devices[at]);
-        let shared = devices
-            .iter()
-            .enumerate()
-            .any(|(other, device)| other != at && own.collides(identity(device)));
+        let mut shared = Shared::default();
+        for (other, device) in devices.iter().enumerate() {
+            if other != at {
+                let theirs = identity(device);
+                shared.carried |= same(own.carried.as_ref(), theirs.carried.as_ref());
+                shared.place |= same(own.place.as_ref(), theirs.place.as_ref());
+            }
+        }
         identity_mut(&mut devices[at]).shared = shared;
     }
 }
 
 impl Identity {
-    /// Whether `other` carries the same id as this, or is at the same
-    /// place. What could not be read is never the same as anything.
-    fn collides(&self, other: &Identity) -> bool {
-        same(self.carried.as_ref(), other.carried.as_ref())
-            || same(self.place.as_ref(), other.place.as_ref())
+    /// The id it carries, when it was read and no other present device
+    /// carries it.
+    #[must_use]
+    pub fn unique_carried(&self) -> Option<&Carried> {
+        let carried = self.carried.as_ref()?.as_ref().ok()?;
+        (!self.shared.carried).then_some(carried)
+    }
+
+    /// Its place, when it was read and no other present device is there.
+    #[must_use]
+    pub fn unique_place(&self) -> Option<&str> {
+        let place = self.place.as_ref()?.as_deref().ok()?;
+        (!self.shared.place).then_some(place)
+    }
+
+    /// Which of its keys tells it apart: the id it carries, else its
+    /// place, else its name, each only when it was read and no other
+    /// present device has it. Two identical USB sticks in two ports are
+    /// told apart by place; `mon0` and `wlp2s0`, which share both, by
+    /// name.
+    #[must_use]
+    pub fn tier(&self) -> Tier {
+        if self.unique_carried().is_some() {
+            Tier::Carried
+        } else if self.unique_place().is_some() {
+            Tier::Place
+        } else {
+            Tier::Name
+        }
     }
 }
 
@@ -197,3 +256,6 @@ fn is_zero(address: &str) -> bool {
 #[cfg(test)]
 #[path = "identity_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "identity_tier_tests.rs"]
+mod tier_tests;

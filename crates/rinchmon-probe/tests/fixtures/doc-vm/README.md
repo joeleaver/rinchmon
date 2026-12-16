@@ -9,6 +9,14 @@ capture machine (`desktop-32-threads`) can't show. A virtual machine:
 - `sys/class/net/ens3`: a `virtio_net` interface that is up but whose
   `speed` is -1: the host gave it no speed
   (`Documentation/ABI/testing/sysfs-class-net`: -1 is an unknown speed).
+  Its `device` is a symbolic link to its virtio device,
+  `sys/devices/pci0000:00/0000:00:03.0/virtio0`, as on a real VM, where
+  the kernel links a class device to its parent
+  (`device_add_class_symlinks` in `drivers/base/core.c`). An earlier
+  version of this fixture had a plain `device` directory there instead,
+  which no kernel makes: the interface then had no place to be told
+  apart by. `card0`'s `device` is still a plain directory; nothing here
+  reads its place.
 - No `sys/class/hwmon` and no PCI ID database.
 
 `lo` has no `speed` file here. On a real system the file is there and the

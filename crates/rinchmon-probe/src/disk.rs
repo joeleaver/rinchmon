@@ -234,9 +234,9 @@ pub struct Disk {
     pub size_bytes: Result<u64, Unavailable>,
     /// What tells it apart from every other disk, found when it appeared:
     /// for a [`DiskKind::Disk`], the id it carries and its place in the
-    /// device tree, unless another disk present has the same
-    /// ([`Identity::shared`]). Others have neither, and are told apart by
-    /// their name.
+    /// device tree, and which of them another disk present has too: it is
+    /// told apart by the strongest one of its own ([`Identity::tier`]).
+    /// Others have neither, and are told apart by their name.
     pub identity: Identity,
 }
 
@@ -258,7 +258,7 @@ impl Disk {
             Ok(true) => Ok(DiskKind::Partition),
             Ok(false) => match hidden() {
                 Ok(true) => Ok(DiskKind::Hidden),
-                Ok(false) => match sysfs::exists(&block.join("device")) {
+                Ok(false) => match sysfs::has_device_link(&block.join("device")) {
                     Ok(true) => Ok(DiskKind::Disk),
                     Ok(false) => Ok(DiskKind::Virtual),
                     Err(error) => Err(error),
