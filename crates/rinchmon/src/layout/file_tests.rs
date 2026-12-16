@@ -247,3 +247,26 @@ fn names(folder: &Path) -> Vec<String> {
     names.sort();
     names
 }
+
+#[test]
+fn a_later_builds_file_saved_here_loses_nothing() {
+    // What a later rinchmon might write: cards, fields and values of
+    // every kind this build has no use for.
+    let later = "version = 1\ncolumns = 12\ntheme = { accent = \"teal\", glow = 0.25 }\n\
+        \n[[place]]\nstock = \"load\"\nat = [0, 0, 8, 9]\nfuture = [1, 2.5, \"three\"]\n\
+        \n[[place]]\ncard = \"each-fan\"\nat = [8, 0, 4, 6]\n\
+        options = { since = 1979-05-27T07:32:00Z, \"a key\" = \"tab\\there\", deep = { list = [[1], []] } }\n\
+        \n[[place]]\nstock = \"sensors-2\"\nat = [8, 6, 4, 3]\nsparkline = false\n\
+        \n[[card]]\nid = \"each-fan\"\ntitle = \"Fans\"\n\
+        \n[[card.widgets]]\nkind = \"graph\"\nseries = [\"hwmon:fan/rpm\"]\n";
+    let original: Table = later.parse().unwrap();
+    let written = parse(later).to_text();
+    // Saved again, it is the same to the byte.
+    assert_eq!(parse(&written).to_text(), written);
+    // And everything the later build wrote is there, as it wrote it.
+    let saved: Table = written.parse().unwrap();
+    for key in ["version", "columns", "theme", "place", "card"] {
+        assert_eq!(saved[key], original[key], "{key}\n{written}");
+    }
+    assert_eq!(saved.len(), original.len(), "{written}");
+}
