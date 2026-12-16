@@ -20,7 +20,7 @@ use super::layout::{
     Began, Entry, Follows, Kept, Layout, MAX_KEPT, OverCap, RingOf, Slot, Span, next_number,
 };
 use super::want::What;
-use super::{Keep, SeenAs, Want, Wanted};
+use super::{Collision, Keep, SeenAs, SharedKey, Want, Wanted};
 
 /// The place of each class in per-class arrays.
 pub(super) fn class_index(class: Class) -> usize {
@@ -122,6 +122,7 @@ pub(super) fn resolve(
         sensors: Vec::new(),
         keys: Vec::new(),
         seen: Vec::new(),
+        collisions: Vec::new(),
     };
     for want in wanted.wants() {
         let start = build.sensors.len();
@@ -138,11 +139,15 @@ pub(super) fn resolve(
                     build.push(want, slot, Follows::Want, key, None);
                 }
                 (Device::One(key), Ok(listed)) => {
-                    let (slot, seen) = match key.find(listed.present.iter().copied()) {
+                    let found = key.find(listed.present.iter().copied());
+                    let (slot, seen) = match found {
                         Some(index) => (Slot::Item { index, quantity }, seen(sample, class, index)),
                         None => (Slot::Absent(quantity), None),
                     };
                     build.push(want, slot, Follows::Want, Some(key.clone()), seen);
+                    if found.is_none() {
+                        build.note_collision(key, class, listed);
+                    }
                 }
                 (Device::Each, Err(_)) => {
                     build.push(
@@ -195,6 +200,7 @@ struct Build<'s, 'a> {
     sensors: Vec<Entry>,
     keys: Vec<Option<DeviceKey>>,
     seen: Vec<Option<SeenAs>>,
+    collisions: Vec<Option<Collision>>,
 }
 
 impl Build<'_, '_> {
@@ -256,6 +262,31 @@ impl Build<'_, '_> {
         });
         self.keys.push(key);
         self.seen.push(seen);
+        self.collisions.push(None);
+    }
+
+    /// Says why the sensor just pushed, of a name by `key` that finds none
+    /// of `listed`, of `class`, finds none, when one of them has the key
+    /// but shares it with another ([`DeviceKey::shares`]). The devices
+    /// named are those other than the one the name was last seen as.
+    fn note_collision(&mut self, key: &DeviceKey, class: Class, listed: &Listed<'_>) {
+        let Some(shared) = SharedKey::of(key) else {
+            return;
+        };
+        let mut with: Vec<String> = (0..listed.present.len())
+            .filter(|&at| key.shares(&listed.present[at]))
+            .filter_map(|at| seen(self.sample, class, at).map(|seen| seen.name))
+            .collect();
+        let last = self.seen.last().and_then(Option::as_ref);
+        if let Some(at) = last.and_then(|last| with.iter().position(|name| *name == last.name)) {
+            with.remove(at);
+        }
+        if let (false, Some(slot)) = (with.is_empty(), self.collisions.last_mut()) {
+            *slot = Some(Collision {
+                key: shared,
+                with: with.into_boxed_slice(),
+            });
+        }
     }
 
     /// The old layout's sensor of a want equal to `want` that follows
@@ -303,6 +334,7 @@ impl Build<'_, '_> {
             sensors: self.sensors.into_boxed_slice(),
             keys: self.keys.into_boxed_slice(),
             seen: self.seen.into_boxed_slice(),
+            collisions: self.collisions.into_boxed_slice(),
             rings: rings.into_boxed_slice(),
             over_cap: (asked > MAX_KEPT).then_some(OverCap {
                 asked,

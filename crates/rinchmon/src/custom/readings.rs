@@ -12,7 +12,7 @@ use crate::frame::{GpuValues, Items};
 use super::layout::{Began, Entry, Kept, Layout, OverCap, Slot};
 use super::read::read;
 use super::resolve::{class_index, resolve};
-use super::{SeenAs, WantId, Wanted};
+use super::{Collision, SeenAs, WantId, Wanted};
 
 /// The latest value of every sensor the wanted set names, and what each
 /// is: where its device is, or that it is not present.
@@ -180,11 +180,17 @@ pub enum State<'a> {
     Present,
     /// It is its class's total.
     Total,
-    /// No present device has its key. How the device was last seen, when
-    /// it was in this run or the layout says.
+    /// No present device has its key, or none has it alone. How the
+    /// device was last seen, when it was in this run or the layout says,
+    /// and why a device that has the key is not taken for it.
     NotPresent {
         /// How it was last seen.
         last_seen: Option<&'a SeenAs>,
+        /// When a present device has its key but shares it with another,
+        /// so neither is told apart by it: which key, and with which
+        /// devices ("shares its place with mon0"). `None` when no present
+        /// device has the key.
+        collision: Option<&'a Collision>,
     },
     /// The devices of its class could not be listed, so it is not known
     /// whether it is present.
@@ -239,6 +245,7 @@ impl<'a> Sensor<'a> {
             Slot::Total(_) => State::Total,
             Slot::Absent(_) => State::NotPresent {
                 last_seen: self.seen(),
+                collision: self.readings.layout.collisions[self.at].as_ref(),
             },
             Slot::Unlisted(_) => State::Unlisted,
         }

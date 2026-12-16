@@ -31,6 +31,7 @@ mod key_keyless_tests;
 mod key_partition_tests;
 #[cfg(test)]
 mod key_tests;
+mod present;
 mod quantity;
 mod selector;
 #[cfg(test)]
@@ -41,7 +42,8 @@ mod tests;
 use std::fmt;
 use std::str::FromStr;
 
-pub use key::{DeviceKey, Kind, MacAddress, Present};
+pub use key::{DeviceKey, MacAddress};
+pub use present::{Kind, Present};
 pub use quantity::{Class, Quantity};
 pub use selector::{Filter, Selector};
 

@@ -5,7 +5,9 @@
 //! the selector's sensor of it keeps its ring, unbroken, while the key it
 //! shows moves from its place to its name and back. A saved name by its
 //! place finds neither while both share it, and is shown as not present,
-//! with how it was last seen; its ring goes on through the gap.
+//! with how it was last seen and why: it shares its place with `mon0`.
+//! When `mon0` goes, the name finds `wlp2s0` again, under the same handle,
+//! so its ring goes on through the gap, unbroken.
 
 mod fixture;
 
@@ -13,7 +15,9 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
-use rinchmon::custom::{Keep, Readings, Series, State, Want, WantId, Wanted};
+use rinchmon::custom::{
+    Began, Collision, Keep, Readings, Sensor, Series, SharedKey, State, Want, WantId, Wanted,
+};
 use rinchmon::frame::Frame;
 use rinchmon::mailbox::{Handoff, Reader};
 use rinchmon::store::Store;
@@ -84,7 +88,7 @@ fn net_dev(base: &str, monitor: bool, round: u64) -> String {
 }
 
 /// The sensor of `want` whose device is seen as `name`.
-fn by_name<'a>(readings: &'a Readings, want: WantId, name: &str) -> rinchmon::custom::Sensor<'a> {
+fn by_name<'a>(readings: &'a Readings, want: WantId, name: &str) -> Sensor<'a> {
     readings
         .of(want)
         .find(|sensor| sensor.seen().is_some_and(|seen| seen.name == name))
@@ -92,7 +96,7 @@ fn by_name<'a>(readings: &'a Readings, want: WantId, name: &str) -> rinchmon::cu
 }
 
 /// How many samples `sensor`'s ring has had pushed.
-fn pushed(store: &Store, sensor: rinchmon::custom::Sensor<'_>) -> u64 {
+fn pushed(store: &Store, sensor: Sensor<'_>) -> u64 {
     match store.custom.series(sensor) {
         Series::Kept(ring) => ring.pushed(),
         other => panic!("a kept series, not {other:?}"),
@@ -187,19 +191,45 @@ fn a_key_that_moves_tier_keeps_its_devices_ring() {
         }
 
         let sensor = readings.of(named).next().expect("the name's sensor");
-        match (monitor, sensor.state()) {
-            (false, State::Present) => {}
-            (true, State::NotPresent { last_seen }) => assert_eq!(
+        check_named(&store, sensor, round, monitor);
+    }
+}
+
+/// Checks the saved name's `sensor` in `round`: present while `wlp2s0` is
+/// alone, and while `mon0` is there too (`monitor`) not present, with how
+/// it was last seen and why; its ring the one it had from the start.
+fn check_named(store: &Store, sensor: Sensor<'_>, round: u64, monitor: bool) {
+    match (monitor, sensor.state()) {
+        (false, State::Present) => {}
+        (
+            true,
+            State::NotPresent {
+                last_seen,
+                collision,
+            },
+        ) => {
+            assert_eq!(
                 last_seen.map(|seen| seen.name.as_str()),
                 Some("wlp2s0"),
                 "round {round}: a place two share finds neither, and says what it last found"
-            ),
-            (_, state) => panic!("round {round}: the name's sensor is {state:?}"),
+            );
+            let shares = Collision {
+                key: SharedKey::Place,
+                with: Box::new(["mon0".to_owned()]),
+            };
+            assert_eq!(collision, Some(&shares), "round {round}: and why");
+            assert_eq!(shares.to_string(), "shares its place with mon0");
         }
-        assert_eq!(
-            pushed(&store, sensor),
-            round + 1,
-            "round {round}: the name's ring goes on through the gap"
-        );
+        (_, state) => panic!("round {round}: the name's sensor is {state:?}"),
     }
+    assert_eq!(
+        pushed(store, sensor),
+        round + 1,
+        "round {round}: the name's ring goes on through the gap"
+    );
+    assert_eq!(
+        sensor.began(),
+        Began::Fresh,
+        "round {round}: wlp2s0 came back under its own handle: no break"
+    );
 }

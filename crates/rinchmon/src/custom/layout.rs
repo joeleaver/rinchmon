@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rinchmon_probe::handle::Handle;
 use rinchmon_probe::names::{DeviceKey, Quantity};
 
-use super::SeenAs;
+use super::{Collision, SeenAs};
 
 /// The most series of the wanted set that keep a history, beyond the
 /// stock cards' own. Each is a ring of the run's capacity, kept on the
@@ -171,6 +171,9 @@ pub(super) struct Layout {
     /// How each sensor's device was seen: now, for a present one; last,
     /// for one that is not present, when it was seen at all.
     pub(super) seen: Box<[Option<SeenAs>]>,
+    /// For each sensor of a name that finds no device, why, when a
+    /// present device has its key but shares it with another.
+    pub(super) collisions: Box<[Option<Collision>]>,
     /// The rings kept, in order.
     pub(super) rings: Box<[RingOf]>,
     /// Whether, and by how much, the history-keeping series passed

@@ -290,7 +290,10 @@ fn check_gone(
     let gone: Vec<_> = readings.of(absent).collect();
     assert_eq!(gone.len(), 1);
     let expected = if sample.disks.is_ok() {
-        State::NotPresent { last_seen: None }
+        State::NotPresent {
+            last_seen: None,
+            collision: None,
+        }
     } else {
         State::Unlisted
     };
@@ -300,6 +303,7 @@ fn check_gone(
     let expected = if sample.interfaces.is_ok() {
         State::NotPresent {
             last_seen: Some(hint),
+            collision: None,
         }
     } else {
         State::Unlisted

@@ -162,7 +162,8 @@ fn a_list_the_set_names_resolves_again_when_it_changes_and_others_do_not() {
     assert_eq!(
         sampled.states(by_key),
         [State::NotPresent {
-            last_seen: seen.as_ref()
+            last_seen: seen.as_ref(),
+            collision: None,
         }],
         "shown as it was last seen"
     );
@@ -237,7 +238,7 @@ fn a_class_that_cannot_be_listed_keeps_its_layout_and_a_new_set_waits_for_it() {
     );
     assert!(matches!(
         sampled.states(named)[..],
-        [State::NotPresent { last_seen: Some(seen) }] if seen.name == "sdz"
+        [State::NotPresent { last_seen: Some(seen), .. }] if seen.name == "sdz"
     ));
 }
 

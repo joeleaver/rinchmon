@@ -30,6 +30,7 @@
 //! ([`Readings::of`]) and their pasts by sensor ([`Rings::series`]), never
 //! by name.
 
+mod collision;
 mod layout;
 mod read;
 mod readings;
@@ -44,6 +45,7 @@ mod rings_tests;
 mod shared;
 mod want;
 
+pub use collision::{Collision, SharedKey};
 pub use layout::{Began, MAX_KEPT, OverCap};
 pub use readings::{Readings, Sensor, State};
 pub use rings::{Rings, Series};
