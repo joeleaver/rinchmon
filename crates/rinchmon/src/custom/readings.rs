@@ -36,6 +36,8 @@ pub struct Readings {
     /// The generation of each class's list it was resolved against;
     /// `None` when the list could not be read then.
     lists: [Option<u64>; 3],
+    /// Whether each class's list could be read at the last sample.
+    listed: [bool; 3],
     /// Where each sensor's number is.
     layout: Layout,
     /// Each sensor's latest value, `NaN` when it could not be read.
@@ -61,6 +63,7 @@ impl Clone for Readings {
         self.version = source.version;
         self.uses = source.uses;
         self.lists = source.lists;
+        self.listed = source.listed;
         self.values.clone_from(&source.values);
     }
 }
@@ -100,6 +103,7 @@ impl Readings {
         if relaid {
             self.lists = lists;
         }
+        self.listed = lists.map(|list| list.is_some());
         for (entry, value) in self.layout.sensors.iter().zip(self.values.iter_mut()) {
             *value = read(entry.slot, sample, gpus);
         }
@@ -192,8 +196,12 @@ pub enum State<'a> {
         /// device has the key.
         collision: Option<&'a Collision>,
     },
-    /// The devices of its class could not be listed, so it is not known
-    /// whether it is present.
+    /// The devices of its class could not be listed at the last sample,
+    /// so it is not known whether its device is present, and its value is
+    /// `NaN`. A sensor resolved while the list read keeps its device, its
+    /// [key](Sensor::key), how it was [seen](Sensor::seen) and its history
+    /// meanwhile, and is told again where its device is once the list
+    /// reads; one wanted only since has no key or device yet.
     Unlisted,
 }
 
@@ -237,10 +245,16 @@ impl<'a> Sensor<'a> {
         }
     }
 
-    /// Where its device is.
+    /// Where its device is: [`State::Unlisted`] for any sensor but a
+    /// total while its class could not be listed at the last sample.
     #[must_use]
     pub fn state(self) -> State<'a> {
-        match self.entry().slot {
+        let slot = self.entry().slot;
+        let total = matches!(slot, Slot::Total(_));
+        if !total && !self.readings.listed[class_index(self.quantity().class())] {
+            return State::Unlisted;
+        }
+        match slot {
             Slot::Item { .. } => State::Present,
             Slot::Total(_) => State::Total,
             Slot::Absent(_) => State::NotPresent {
@@ -252,8 +266,8 @@ impl<'a> Sensor<'a> {
     }
 
     /// The key of its device: what a selector's device is unticked by.
-    /// `None` for a total, and for a selector whose class could not be
-    /// listed.
+    /// `None` for a total, and for a selector resolved while its class
+    /// could not be listed and with no device kept from before.
     #[must_use]
     pub fn key(self) -> Option<&'a DeviceKey> {
         self.readings.layout.keys[self.at].as_ref()

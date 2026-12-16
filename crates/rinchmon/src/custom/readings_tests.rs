@@ -46,6 +46,15 @@ impl Sampled {
     fn states(&self, want: WantId) -> Vec<State<'_>> {
         self.frame.custom.of(want).map(Sensor::state).collect()
     }
+
+    /// Whether every sensor of `want` is a gap not known to be present,
+    /// as while its class cannot be listed.
+    fn unlisted_gaps(&self, want: WantId) -> bool {
+        self.frame
+            .custom
+            .of(want)
+            .all(|sensor| sensor.state() == State::Unlisted && sensor.value().is_nan())
+    }
 }
 
 /// Rewrites the file `relative` under `root` without the lines holding
@@ -209,6 +218,15 @@ fn a_class_that_cannot_be_listed_keeps_its_devices_through_a_new_set() {
     let ids =
         |sampled: &Sampled| -> Vec<u64> { sampled.frame.custom.of(each).map(Sensor::id).collect() };
     let devices = ids(&sampled);
+    let keys = |sampled: &Sampled| -> Vec<Option<rinchmon_probe::names::DeviceKey>> {
+        sampled
+            .frame
+            .custom
+            .of(each)
+            .map(|sensor| sensor.key().cloned())
+            .collect()
+    };
+    let device_keys = keys(&sampled);
     assert!(!devices.is_empty(), "the fixture has disks");
     let path = dir.path().join("proc/diskstats");
     let stats = std::fs::read_to_string(&path).unwrap();
@@ -221,12 +239,8 @@ fn a_class_that_cannot_be_listed_keeps_its_devices_through_a_new_set() {
     );
     assert_eq!(ids(&sampled), devices);
     assert!(
-        sampled
-            .frame
-            .custom
-            .of(each)
-            .all(|sensor| sensor.value().is_nan()),
-        "gaps"
+        sampled.unlisted_gaps(each),
+        "gaps, not known to be present while the disks cannot be listed"
     );
 
     // A new set while the disks cannot be listed: each want the old set
@@ -236,23 +250,11 @@ fn a_class_that_cannot_be_listed_keeps_its_devices_through_a_new_set() {
     sampled.want(&more, 2);
     assert_ne!(sampled.frame.custom.generation(), generation, "resolved");
     assert_eq!(ids(&sampled), devices, "one failed read erases no history");
-    assert!(
-        sampled
-            .states(each)
-            .iter()
-            .all(|state| *state == State::Present)
-    );
-    assert!(matches!(
-        sampled.states(named)[..],
-        [State::NotPresent { last_seen: Some(seen), .. }] if seen.name == "sdz"
-    ));
-    assert!(
-        sampled
-            .frame
-            .custom
-            .of(each)
-            .all(|sensor| sensor.value().is_nan())
-    );
+    assert!(sampled.unlisted_gaps(each));
+    assert_eq!(keys(&sampled), device_keys, "kept with their keys");
+    let gone = sampled.frame.custom.of(named).next().unwrap();
+    assert_eq!(gone.state(), State::Unlisted);
+    assert_eq!(gone.seen().map(|seen| seen.name.as_str()), Some("sdz"));
     assert_eq!(
         sampled.states(new),
         [State::Unlisted],
@@ -270,6 +272,13 @@ fn a_class_that_cannot_be_listed_keeps_its_devices_through_a_new_set() {
         sampled.frame.custom.of(new).len(),
         devices.len(),
         "and the new want finds them"
+    );
+    assert!(
+        sampled
+            .states(each)
+            .iter()
+            .all(|state| *state == State::Present),
+        "present again once listed"
     );
     assert!(matches!(
         sampled.states(named)[..],
