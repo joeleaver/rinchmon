@@ -94,12 +94,17 @@
 /* The mounts share what room the Disks card has left with its graph, up to all of them, and scroll
    past it, so a machine with many keeps its disks' row in view. Their floor is one mount (a line
    of text, the gap, the meter): their basis, and, with no height of their own, what they count for
-   in the card's smallest height, as a tree does. rinch's scrollbar overlays the content (6px and
-   a 2px margin): the gutter keeps it off the values */
+   in the card's smallest height, as a tree does. They grow no taller than all of them, which the
+   list gives as `--rinchmon-mounts`, its count: a mount's height and the gap between two for each,
+   less one gap. (`max-height:max-content` would say this, but rinch lays it out as `auto`:
+   joeleaver/rinch#1275.) A mount point long enough to wrap makes its mount taller than that, so the
+   list scrolls by its extra line rather than leave a blank below it. rinch's scrollbar overlays
+   the content (6px and a 2px margin): the gutter keeps it off the values */
 .rinchmon [data-area=disk] .rinchmon-panel-body{min-height:0}
-.rinchmon [data-area=disk] .rinchmon-meters{--rinchmon-mounts-floor:calc(var(--rinch-font-size-sm) * var(--rinchmon-line-height)
-  + var(--rinchmon-meter-gap) + var(--rinchmon-meter-height));flex:1 1 var(--rinchmon-mounts-floor);height:0;
-  min-height:var(--rinchmon-mounts-floor);max-height:max-content;overflow-y:auto;padding-right:10px}
+.rinchmon [data-area=disk] .rinchmon-meters{--rinchmon-mount-height:calc(var(--rinch-font-size-sm) * var(--rinchmon-line-height)
+  + var(--rinchmon-meter-gap) + var(--rinchmon-meter-height));flex:1 1 var(--rinchmon-mount-height);height:0;
+  min-height:var(--rinchmon-mount-height);max-height:calc(var(--rinchmon-mounts) * (var(--rinchmon-mount-height)
+  + var(--rinch-spacing-xs)) - var(--rinch-spacing-xs));overflow-y:auto;padding-right:10px}
 .rinchmon [data-area=disk] .rinchmon-facts{flex-shrink:0}
 .rinchmon-panel-head{display:flex;align-items:baseline;gap:var(--rinch-spacing-sm)}
 .rinchmon-panel-title{margin:0;font-size:var(--rinchmon-title-size);font-weight:var(--rinchmon-weight-strong);

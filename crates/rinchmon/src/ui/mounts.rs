@@ -52,12 +52,13 @@ fn meter(latest: Signal<Frame>, mount: &Head) -> NodeHandle {
     }
 }
 
-/// A meter per mount, remade only when the mounts change.
+/// A meter per mount, remade only when the mounts change. The list gives
+/// its count as `--rinchmon-mounts`, which caps its height at all of them.
 #[component]
 pub(super) fn meters(latest: Signal<Frame>) -> NodeHandle {
     let mounts = heads(latest, |frame| &frame.mounts);
     rsx! {
-        div { class: "rinchmon-meters",
+        div { class: "rinchmon-meters", style: {move || format!("--rinchmon-mounts:{}", mounts.get().len())},
             // Keyed by all the meter shows of its head, so a mount point
             // remounted from another source or as another type is remade.
             for mount in mounts.get() {

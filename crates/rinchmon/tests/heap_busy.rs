@@ -81,11 +81,22 @@ const FEW: usize = 200;
 /// 6,000 samples of 8 bytes each at this test's 100 ms, ten times what the
 /// default 1 s interval keeps.
 ///
-/// The overview scrolls when the window is too short for its cards' floors
-/// (rinchmon#44). rinch's scroll container costs about 1.3 MiB of live
-/// heap even when nothing scrolls (27.93 to 29.23 MiB here, the same at
-/// 200 and 2,000 processes), so the budget went from 29 to 30.5 MiB. That
-/// 1.5 MiB comes back out when joeleaver/rinch#3660 is fixed.
+/// Raised from 29 to 30.5 MiB on 2026-12-15, when the overview became a
+/// scroll container so that a window shorter than its cards' floors
+/// scrolls (rinchmon#44). rinch keeps about 1.3 MiB for an overflow
+/// container over a subtree that size, even when nothing scrolls, and the
+/// same with `overflow:hidden` or `overflow-y:clip` as with `auto`
+/// (joeleaver/rinch#3660). Measured that day at 2,000 processes in a debug
+/// build, each run in turn with the others on one machine: the commit
+/// before, 27.79 to 27.93 MiB over seven runs; with the change, 29.14 to
+/// 29.43 over seventeen; with it but the overview's `overflow-y` taken
+/// out, 27.99 to 28.04 over three (the rest of the change costs 0.1 MiB).
+/// The step is the same at 200 processes, about 21.1 to 22.6 MiB, so the
+/// slope is unchanged.
+/// `main` measured 27.94 to 28.02 and 2026-12-14's last green commit 27.62
+/// to 27.73, so the earlier budget still held there. 30.5 MiB leaves
+/// about 1 MiB (3.6%) over the highest run; the 1.5 MiB comes back out when
+/// rinch#3660 is fixed.
 const BUSY_BUDGET: usize = 61 << 19;
 
 /// The most heap each process may add, in bytes: the slope of the peak

@@ -430,3 +430,44 @@ fn a_window_shorter_than_the_cards_scrolls_the_overview_under_the_bar() {
         "scrolled to its end, the GPU row ({last:?}) is in view ({view:?})"
     );
 }
+
+/// The Disks card's mounts grow with the window up to all of them and no
+/// further: the room past them goes to the graph, never to a blank between
+/// the last mount and the disks' facts. At 1,100 high on the desktop the
+/// mounts still share the room with the graph and scroll; at 1,360 and
+/// taller every mount shows.
+#[test]
+fn the_mounts_grow_up_to_all_of_them_and_leave_no_blank_below() {
+    let mut app = desktop();
+    let (width, _) = app.size();
+    for (height, all) in [(1_100, false), (1_360, true), (1_800, true)] {
+        app.resize(width, height);
+        app.settle();
+        let scroller = app.query_all("[data-area=disk] .rinchmon-meters").remove(0);
+        let mounts = app.bounds(&scroller);
+        let shown = app.query_all("[data-area=disk] .rinchmon-meter");
+        let last = app.bounds(shown.last().expect("the desktop has mounts"));
+        let bottom = mounts.y + mounts.height;
+        if all {
+            assert!(
+                scroller.scroll_height() <= scroller.client_height() + 0.5,
+                "at a window {height} high, the mounts show {} of {}",
+                scroller.client_height(),
+                scroller.scroll_height()
+            );
+        }
+        let blank = bottom - (last.y + last.height);
+        assert!(
+            blank <= 0.5,
+            "at a window {height} high, the mounts ({mounts:?}) leave {blank} px blank below the last ({last:?})"
+        );
+        let legend = app.bounds("[data-area=disk] .rinchmon-legend");
+        let facts = app.bounds("[data-area=disk] .rinchmon-facts");
+        let gap = mounts.y - (legend.y + legend.height);
+        assert!(
+            (facts.y - bottom - gap).abs() <= 0.5,
+            "at a window {height} high, the disks' facts sit {} px below the mounts, not one gap ({gap})",
+            facts.y - bottom
+        );
+    }
+}
