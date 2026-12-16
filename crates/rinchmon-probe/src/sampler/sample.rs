@@ -6,7 +6,7 @@ use std::time::Instant;
 use crate::cpu::{CoreTimes, CpuUsage, KernelStat};
 use crate::disk::{Disk, DiskRates};
 use crate::error::Unavailable;
-use crate::gpu::Gpu;
+use crate::gpu::{Gpu, ProcessVram};
 use crate::load::{LoadAvg, Uptime};
 use crate::memory::MemInfo;
 use crate::mounts::Mount;
@@ -63,6 +63,11 @@ pub struct Sample<'a> {
     pub interfaces: Result<WithRates<'a, Interface, NetRates>, Unavailable>,
     /// Every GPU.
     pub gpus: Result<&'a [Gpu], Unavailable>,
+    /// The VRAM each process holds on each GPU, as
+    /// [`GpuReader::process_vram`](crate::gpu::GpuReader::process_vram)
+    /// lists it, each entry's GPU by its place in `gpus`. Empty when the
+    /// GPUs could not be read.
+    pub process_vram: &'a [ProcessVram],
     /// Every hwmon chip's sensors, on the samples that read them: they are
     /// slow to read, so they have a cadence of their own. `None` on the
     /// samples in between.

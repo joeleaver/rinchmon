@@ -10,13 +10,13 @@ use rinchmon_probe::room::make_room;
 use rinchmon_probe::sampler::Processes;
 
 use super::text::Shown;
-use super::{AppTable, Change, Row, RowId, Text, Twin, Unit};
+use super::{AppTable, Change, Row, RowId, Text, Twin, Unit, VramSample};
 
 /// What filling keeps between samples so as not to allocate.
 #[derive(Debug, Default)]
 pub(super) struct Scratch {
     /// Each process's row, in the order of the sample's processes.
-    rows_of: Vec<u32>,
+    pub(super) rows_of: Vec<u32>,
     /// Processes waiting to be put in rows, parents before children.
     stack: Vec<usize>,
     /// The identity of each app's row, in the sample's order of apps,
@@ -74,10 +74,12 @@ impl AppTable {
     /// change is taken over its last `change_over` samples (ten minutes'
     /// worth), and an app's start is a time of day from `boot_time`, when
     /// the system booted in seconds since the epoch. `None` (the processes
-    /// could not be read) leaves only the rows that ended lately.
+    /// could not be read) leaves only the rows that ended lately. What the
+    /// processes hold in VRAM is from `vram`.
     pub fn fill(
         &mut self,
         processes: Option<&Processes<'_>>,
+        vram: VramSample<'_>,
         at: Instant,
         change_over: usize,
         boot_time: Option<u64>,
@@ -107,6 +109,9 @@ impl AppTable {
                     .map(|read| at.saturating_duration_since(read));
             }
             self.mark_twins(boot_time);
+            self.fill_vram(processes, vram.gpus, vram.listed);
+        } else {
+            self.clear_vram();
         }
         self.add_ended();
     }

@@ -228,6 +228,7 @@ pub(super) fn gpus(into: &mut Items<GpuValues>, gpus: Result<&[Gpu], Unavailable
             values.busy_read_every = gpu.busy_read_at().and(gpu.busy_read_every()).map(seconds);
             values.age = read_at.map(|at| seconds(taken.saturating_duration_since(at)));
             values.waiting = gpu.waits_for_another_gpu();
+            values.users.source = gpu.process_vram();
             values.power_limit = optional(gpu.power_limit());
             let mut changed = match gpu.sensors() {
                 Ok(sensors) => {

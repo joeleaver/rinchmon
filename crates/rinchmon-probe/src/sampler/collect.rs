@@ -6,7 +6,7 @@ use crate::cpu::{CpuTimes, CpuUsage, StatReader};
 use crate::cpu_online::OnlineCpusReader;
 use crate::disk::{DiskCounters, DiskRates, DiskReader};
 use crate::error::Unavailable;
-use crate::gpu::GpuReader;
+use crate::gpu::{Gpu, GpuReader, ProcessVram};
 use crate::host::HostnameReader;
 use crate::load::{LoadAvgReader, UptimeReader};
 use crate::memory::MemInfoReader;
@@ -185,7 +185,7 @@ impl Collectors {
         };
 
         let processes = self.processes.as_mut().map(|processes| processes.take(at));
-        let gpus = self.gpus.sample(at).map_err(|e| Unavailable::from(&e));
+        let (gpus, process_vram) = gpus(&mut self.gpus, at);
         // A GPU's chip is read by the GPU reader, at its card's pace.
         let owned = gpus.as_deref().unwrap_or_default();
         let sensors = read_sensors.then(|| {
@@ -210,10 +210,20 @@ impl Collectors {
             disks,
             interfaces,
             gpus,
+            process_vram,
             sensors,
             thermal_zones: read_sensors
                 .then(|| self.thermal.sample().map_err(|e| Unavailable::from(&e))),
         }
+    }
+}
+
+/// The GPUs, read now, and what their processes hold in VRAM: none when
+/// they could not be listed.
+fn gpus(reader: &mut GpuReader, at: Instant) -> (Result<&[Gpu], Unavailable>, &[ProcessVram]) {
+    match reader.sample(at) {
+        Ok(_) => (Ok(reader.gpus()), reader.process_vram()),
+        Err(error) => (Err(Unavailable::from(&error)), &[]),
     }
 }
 

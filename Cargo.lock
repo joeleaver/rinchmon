@@ -2868,6 +2868,7 @@ name = "rinchmon-probe"
 version = "0.1.0"
 dependencies = [
  "nvml-wrapper",
+ "nvml-wrapper-sys",
  "rustix",
  "tempfile",
  "thiserror 2.0.21",

@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::TreeKind;
 use super::row::RowNow;
-use crate::apptable::{Change, Twin};
+use crate::apptable::{Change, Twin, VramTotal};
 use crate::biggest::ShortName;
 use crate::graph::Unit;
 
@@ -65,7 +65,7 @@ impl fmt::Display for Tag {
 /// `since 13:21`: when something started, `since` seconds after the
 /// epoch, in the local time zone, with its day when that is not `now`'s
 /// (`since 10 Dec 13:21`).
-pub(super) struct Since(pub(super) u64, pub(super) SystemTime);
+pub(in crate::ui) struct Since(pub(in crate::ui) u64, pub(in crate::ui) SystemTime);
 
 impl fmt::Display for Since {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -133,7 +133,12 @@ impl fmt::Display for Figure {
             (TreeKind::Memory, 0) => size(figures.ram).fmt(f),
             (TreeKind::Memory, 1) if figures.swap == 0 => f.write_str("–"),
             (TreeKind::Memory, 1) => size(figures.swap).fmt(f),
-            (TreeKind::Memory, _) => Changed(row.change.map(|change| change.bytes)).fmt(f),
+            (TreeKind::Memory, 2) => Changed(row.change.map(|change| change.bytes)).fmt(f),
+            (TreeKind::Memory, _) => match row.vram {
+                VramTotal::None => f.write_str("–"),
+                VramTotal::NotReported => f.write_str("?"),
+                VramTotal::Bytes(bytes) => size(bytes).fmt(f),
+            },
         }
     }
 }
@@ -252,12 +257,13 @@ impl fmt::Display for More {
 mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
-    use super::{MemoryAge, RowNow, Since, Tag, young};
-    use crate::apptable::{AppTable, Change, Row, Twin};
+    use super::{Figure, MemoryAge, RowNow, Since, Tag, young};
+    use crate::apptable::{AppTable, Change, Row, Twin, VramTotal};
     use crate::biggest::ShortName;
+    use crate::ui::apptree::TreeKind;
 
     fn row(processes: u32, resident_only: u32, age: Option<u64>) -> RowNow {
-        let mut row = RowNow::of(&AppTable::default(), &Row::default());
+        let mut row = RowNow::of(&AppTable::default(), 0, &Row::default());
         row.figures.processes = processes;
         row.figures.resident_only = resident_only;
         row.memory_age = age;
@@ -287,6 +293,18 @@ mod tests {
              read up to 9 s ago"
         );
         assert_eq!(MemoryAge(None).to_string(), "");
+    }
+
+    #[test]
+    fn the_vram_column_is_a_dash_for_none_and_a_question_mark_when_not_reported() {
+        let vram = |vram| {
+            let mut now = row(1, 0, None);
+            now.vram = vram;
+            Figure(Some(now), TreeKind::Memory, 3).to_string()
+        };
+        assert_eq!(vram(VramTotal::None), "–");
+        assert_eq!(vram(VramTotal::NotReported), "?");
+        assert_eq!(vram(VramTotal::Bytes(136 << 20)), "136.0 MiB");
     }
 
     #[test]

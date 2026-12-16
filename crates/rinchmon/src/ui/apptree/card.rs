@@ -1,7 +1,7 @@
 //! A row's name card, open while the pointer is on its name: where it
 //! runs, what it runs, since when, and how the kernel treats it.
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::time::{Duration, SystemTime};
 
 use rinch::prelude::*;
@@ -22,8 +22,8 @@ pub(super) enum Place {
 }
 
 impl Place {
-    /// The room a card needs: its rows, at most seven, and its padding.
-    const ROOM: f64 = 150.0;
+    /// The room a card needs: its rows, at most eight, and its padding.
+    const ROOM: f64 = 170.0;
 
     /// The place for a row whose top is `row_top` from the top of a body
     /// `height` high, rows being `row_height` high: below when the card
@@ -91,6 +91,15 @@ pub(super) fn card(
     let unknown = Memo::new(move || {
         tree.kind == TreeKind::Load && now.get().is_some_and(|row| row.figures.waits_unknown > 0)
     });
+    // What it holds in VRAM, GPU by GPU, following the samples.
+    let vram = Memo::new(move || {
+        latest.with(|frame| {
+            frame.apps.find(id).and_then(|(at, _)| {
+                let text = split(frame.apps.vram(at));
+                (!text.is_empty()).then_some(text)
+            })
+        })
+    });
     let charged = unit
         .charged
         .map(|charged| Charged(charged, unit.cache, unit.kernel).to_string());
@@ -118,6 +127,12 @@ pub(super) fn card(
                     span { class: "rinchmon-name-card-value", {move || Unknown(now.get())} }
                 }
             }
+            if vram.get().is_some() {
+                div { class: "rinchmon-name-card-row",
+                    span { class: "rinchmon-name-card-key", "VRAM" }
+                    span { class: "rinchmon-name-card-value", {move || vram.get().unwrap_or_default()} }
+                }
+            }
             if let Some(charged) = charged.clone() {
                 div { class: "rinchmon-name-card-row",
                     span { class: "rinchmon-name-card-key", "Charged" }
@@ -126,6 +141,28 @@ pub(super) fn card(
             }
         }
     }
+}
+
+/// What a row holds in VRAM, GPU by GPU, each by its card's name:
+/// `card0 12.0 KiB, card1 136.0 MiB`; a GPU that does not report a part of
+/// it, `card0 not reported`.
+fn split<'a>(held: impl Iterator<Item = (&'a str, Option<u64>)>) -> String {
+    let mut text = String::new();
+    for (place, (card, bytes)) in held.enumerate() {
+        if place > 0 {
+            text.push_str(", ");
+        }
+        // Writing into a `String` does not fail.
+        let _ = match bytes {
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "bytes beyond 2^53 are past any GPU's memory"
+            )]
+            Some(bytes) => write!(text, "{card} {}", Unit::Bytes.show(bytes as f64)),
+            None => write!(text, "{card} not reported"),
+        };
+    }
+    text
 }
 
 /// `folder` with the home folder written `~`.
@@ -257,14 +294,14 @@ impl fmt::Display for Charged {
 mod tests {
     use std::time::{Duration, SystemTime};
 
-    use super::{Charged, Place, Priority, Started, Unknown};
+    use super::{Charged, Place, Priority, Started, Unknown, split};
     use crate::apptable::{AppTable, Row};
     use crate::ui::apptree::row::RowNow;
 
     #[test]
     fn unknown_waiting_says_which_processes() {
         let row = |unknown: u32, new: u32| {
-            let mut row = RowNow::of(&AppTable::default(), &Row::default());
+            let mut row = RowNow::of(&AppTable::default(), 0, &Row::default());
             row.figures.waits_unknown = unknown;
             row.figures.waits_new = new;
             Unknown(Some(row)).to_string()
@@ -303,6 +340,16 @@ mod tests {
         assert_eq!(Place::of(24.0, 24.0, 140.0), Place::Above(116.0));
         assert_eq!(Place::Below(24.0).to_string(), "top:24px");
         assert_eq!(Place::Above(100.0).to_string(), "bottom:100px");
+    }
+
+    #[test]
+    fn vram_is_split_by_gpu_and_a_part_not_reported_says_so() {
+        let held = [("card0", Some(12 << 10)), ("card1", None)];
+        assert_eq!(
+            split(held.into_iter()),
+            "card0 12.0 KiB, card1 not reported"
+        );
+        assert_eq!(split(std::iter::empty()), "");
     }
 
     #[test]

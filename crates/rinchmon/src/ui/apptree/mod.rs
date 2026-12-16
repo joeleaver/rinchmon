@@ -26,6 +26,7 @@ use rinch::reactive::{Effect, untracked};
 use rinchmon_probe::sampler::SharedDemand;
 
 pub(super) use filter::{TreeFilter, filter_field};
+pub(super) use text::Since;
 
 use super::act::Acting;
 use super::detail::Open;
@@ -103,13 +104,22 @@ impl TreeKind {
     ) {
         match self {
             Self::Load => ("Working on", &["Threads"], &["Using", "Waiting", IO]),
-            Self::Memory => ("Held by", &["RAM", "Swap"], &["RAM", "Swap", CHANGE]),
+            Self::Memory => ("Held by", &["RAM", "Swap"], &["RAM", "Swap", CHANGE, VRAM]),
         }
     }
 }
 
 /// Memory's column of change over ten minutes.
 const CHANGE: &str = "10 min";
+
+/// Memory's column of VRAM.
+const VRAM: &str = "VRAM";
+
+/// What Memory's VRAM column holds, on its header.
+const VRAM_NOTE: &str = "VRAM resident on all GPUs together, its split by GPU on the name card; \
+     ? when a GPU does not report a part of it. Of the processes rinchmon can read: without root, \
+     other users' processes (the display server, other sessions) usually cannot be read, and the \
+     VRAM they hold is not counted";
 
 /// Load's column of time blocked on I/O, shown when it is measured.
 const IO: &str = "I/O";
@@ -241,6 +251,7 @@ pub(super) fn tree(data: Data, kind: TreeKind, filter: TreeFilter) -> NodeHandle
     let note = move |header: &str| match header {
         "Waiting" if !io.get() => IO_UNMEASURED,
         CHANGE => CHANGE_NOTE,
+        VRAM => VRAM_NOTE,
         _ => "",
     };
     rsx! {

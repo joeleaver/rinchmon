@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use rinchmon_probe::Source;
 use rinchmon_probe::sampler::{Collectors, ProcessPlan, SharedDemand};
 
-use super::{AppTable, CARD_TEXT, ENDED_FOR, Row, Unit};
+use super::{AppTable, CARD_TEXT, ENDED_FOR, Row, Unit, VramSample};
 
 /// Writes a process under `root`'s `proc/`, in the cgroup `cgroup`, as the
 /// kernel writes its files.
@@ -31,7 +31,7 @@ pub(super) fn process(root: &Path, pid: u32, parent: u32, comm: &str, cgroup: &s
 const FIREFOX: &str = "/user.slice/user-1000.slice/user@1000.service/app.slice";
 
 /// Two Firefox windows, each its own scope, and a shell outside any.
-fn machine() -> tempfile::TempDir {
+pub(super) fn machine() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("a scratch directory");
     std::fs::create_dir_all(dir.path().join("proc")).expect("proc");
     process(dir.path(), 1, 0, "init", "/init.scope");
@@ -48,7 +48,13 @@ pub(super) fn fill(table: &mut AppTable, collectors: &mut Collectors, at: Instan
     let sample = collectors.take(at, false);
     let boot_time = sample.cpu.as_ref().ok().and_then(|cpu| cpu.stat.boot_time);
     let processes = sample.processes.and_then(Result::ok);
-    table.fill(processes.as_ref(), at, 600, boot_time);
+    table.fill(
+        processes.as_ref(),
+        VramSample::default(),
+        at,
+        600,
+        boot_time,
+    );
 }
 
 pub(super) fn collectors(root: &Path) -> Collectors {
@@ -233,7 +239,7 @@ fn command_of(table: &AppTable, pid: u32) -> &str {
 #[test]
 fn processes_that_cannot_be_read_leave_no_rows() {
     let mut table = AppTable::default();
-    table.fill(None, Instant::now(), 600, None);
+    table.fill(None, VramSample::default(), Instant::now(), 600, None);
     assert!(!table.is_read());
     assert_eq!(table.rows().len(), 0);
 }

@@ -188,3 +188,85 @@ fn there_is_no_share_without_a_span_to_take_it_over() {
     let alone = share(&cycles(1, None), then, &cycles(2, None), at);
     assert_eq!(alone, None, "cycles with no total and no time");
 }
+
+fn region<'a>(usage: &'a Usage, name: &str) -> &'a Region {
+    usage
+        .regions
+        .iter()
+        .find(|r| r.name == name)
+        .unwrap_or_else(|| panic!("no {name} region"))
+}
+
+#[test]
+fn an_amdgpu_clients_memory_is_read_from_its_capture() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/amd-desktop-drm-clients/proc/1112010/fdinfo/22"
+    ))
+    .expect("the capture");
+    let mut usage = Usage::default();
+    parse_fdinfo(&text, &mut usage);
+
+    assert_eq!(usage.client_id, Some(737));
+    let vram = region(&usage, "vram");
+    assert_eq!(
+        (vram.resident, vram.total, vram.shared),
+        (Some(138_560 << 10), Some(138_560 << 10), Some(8_576 << 10))
+    );
+    let names: Vec<&str> = usage.regions.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "cpu",
+            "gtt",
+            "vram",
+            "gds",
+            "gws",
+            "oa",
+            "doorbell",
+            "mmioremap"
+        ],
+        "`drm-total-cycles-` and the driver's own `amd-` keys are not regions"
+    );
+    assert_eq!(engine(&usage, "gfx").time, Some(7_807_896_029));
+}
+
+#[test]
+fn the_new_resident_key_wins_over_its_old_alias_in_either_order() {
+    for text in [
+        "drm-resident-vram:\t2 MiB\ndrm-memory-vram:\t1 MiB\n",
+        "drm-memory-vram:\t1 MiB\ndrm-resident-vram:\t2 MiB\n",
+    ] {
+        let mut usage = Usage::default();
+        parse_fdinfo(text, &mut usage);
+        assert_eq!(region(&usage, "vram").resident, Some(2 << 20), "{text}");
+    }
+}
+
+#[test]
+fn a_memory_value_in_an_undocumented_unit_is_skipped() {
+    let text = "drm-resident-vram:\t3 GiB\ndrm-total-vram:\t4096\n\
+                drm-shared-vram:\t7 KiB extra\n";
+    let mut usage = Usage::default();
+    parse_fdinfo(text, &mut usage);
+    let vram = region(&usage, "vram");
+    assert_eq!(
+        (vram.resident, vram.total, vram.shared),
+        (None, Some(4096), None),
+        "bytes when no unit; nothing guessed of the rest"
+    );
+}
+
+#[test]
+fn a_region_no_longer_written_is_dropped_and_its_room_kept() {
+    let mut usage = Usage::default();
+    parse_fdinfo(
+        "drm-resident-vram:\t1 KiB\ndrm-resident-gtt:\t2 KiB\n",
+        &mut usage,
+    );
+    let room = usage.regions.capacity();
+    parse_fdinfo("drm-resident-vram:\t5 KiB\n", &mut usage);
+    assert_eq!(usage.regions.len(), 1);
+    assert_eq!(region(&usage, "vram").resident, Some(5 << 10));
+    assert_eq!(usage.regions.capacity(), room);
+}

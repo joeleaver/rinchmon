@@ -59,8 +59,9 @@ Also:
   asks for root.
 - A card for each GPU: how busy, video memory, clock, power and
   temperatures, from amdgpu, i915, xe, nouveau, NVIDIA's driver, and
-  whatever other drivers report. A card that is asleep is left asleep.
-  See [docs/gpus.md](docs/gpus.md).
+  whatever other drivers report, and the apps holding the most of its
+  VRAM. A card that is asleep is left asleep. See
+  [docs/gpus.md](docs/gpus.md).
 - Any Linux system: any architecture, kernel 3.14 or later, no root.
   Something a machine lacks is shown as unavailable or left out, never
   guessed. See [docs/requirements.md](docs/requirements.md).

@@ -12,12 +12,14 @@
 //!
 //! [`Source`]: crate::Source
 
+use std::cell::RefCell;
 use std::fmt;
 use std::time::{Duration, Instant};
 
 use nvml_wrapper::enum_wrappers::device::{Clock, TemperatureSensor, TemperatureThreshold};
 use nvml_wrapper::error::NvmlError;
 
+use super::nvml_processes::{self, LibraryProcess, by_process};
 use crate::error::Unavailable;
 use crate::gpu::MemoryUse;
 use crate::gpu::readings::Readings;
@@ -81,6 +83,11 @@ pub(crate) trait Library: Send + fmt::Debug {
     /// The value of `query` for the GPU of `index`, in the unit the query
     /// names.
     fn query(&self, index: u32, query: Query) -> Result<u64, Failure>;
+
+    /// The processes running compute or graphics work on the GPU of
+    /// `index`, in place of what `into` held, as the library lists them:
+    /// a process may be in it more than once (`gpu/nvml_processes.rs`).
+    fn processes(&self, index: u32, into: &mut Vec<LibraryProcess>) -> Result<(), Failure>;
 }
 
 /// Opens a [`Library`]: [`open_nvml`] on the live system.
@@ -97,11 +104,14 @@ pub(crate) fn open_nvml() -> Result<Box<dyn Library>, Unavailable> {
             | NvmlError::LibraryNotFound => Unavailable::NoLibrary(NVML),
             other => unavailable(&other),
         })?;
-    Ok(Box::new(Nvml(nvml)))
+    Ok(Box::new(Nvml {
+        nvml,
+        scratch: RefCell::default(),
+    }))
 }
 
 /// What a call's failure means for a reading.
-fn failure(error: &NvmlError) -> Failure {
+pub(crate) fn failure(error: &NvmlError) -> Failure {
     match error {
         NvmlError::NotSupported
         | NvmlError::FunctionNotFound
@@ -122,8 +132,11 @@ fn unavailable(error: &NvmlError) -> Unavailable {
     })
 }
 
-/// NVML, loaded.
-struct Nvml(nvml_wrapper::Nvml);
+/// NVML, loaded, and the buffer its process lists are read into.
+struct Nvml {
+    nvml: nvml_wrapper::Nvml,
+    scratch: RefCell<Vec<nvml_wrapper_sys::bindings::nvmlProcessInfo_t>>,
+}
 
 impl fmt::Debug for Nvml {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -134,7 +147,7 @@ impl fmt::Debug for Nvml {
 impl Library for Nvml {
     fn index_of(&self, pci_slot: &str) -> Result<u32, Unavailable> {
         let device = self
-            .0
+            .nvml
             .device_by_pci_bus_id(pci_slot)
             .map_err(|error| unavailable(&error))?;
         device.index().map_err(|error| unavailable(&error))
@@ -143,7 +156,7 @@ impl Library for Nvml {
     fn query(&self, index: u32, query: Query) -> Result<u64, Failure> {
         // A handle by index is a lookup in the library's table: no call to
         // the driver, and nothing allocated.
-        let device = self.0.device_by_index(index).map_err(|e| failure(&e))?;
+        let device = self.nvml.device_by_index(index).map_err(|e| failure(&e))?;
         let value = match query {
             Query::Busy => device.utilization_rates().map(|u| u.gpu.into()),
             Query::VramUsed => device.memory_info().map(|m| m.used),
@@ -160,6 +173,27 @@ impl Library for Nvml {
                 .map(u64::from),
         };
         value.map_err(|error| failure(&error))
+    }
+
+    fn processes(&self, index: u32, into: &mut Vec<LibraryProcess>) -> Result<(), Failure> {
+        into.clear();
+        let device = self.nvml.device_by_index(index).map_err(|e| failure(&e))?;
+        // SAFETY: the handle is only passed back to the library that gave
+        // it, while it is open (`self.nvml` outlives this call).
+        #[expect(unsafe_code, reason = "a raw handle for the raw process lists")]
+        let handle = unsafe { device.handle() };
+        let lib = self.nvml.lib();
+        let mut scratch = self.scratch.borrow_mut();
+        for list in [
+            &lib.nvmlDeviceGetComputeRunningProcesses_v3,
+            &lib.nvmlDeviceGetGraphicsRunningProcesses_v3,
+        ] {
+            // A library older than the `_v3` functions (before driver
+            // 510) does not list processes.
+            let list = *list.as_ref().map_err(|_| Failure::NotSupported)?;
+            nvml_processes::append(list, handle, &mut scratch, into)?;
+        }
+        Ok(())
     }
 }
 
@@ -245,6 +279,14 @@ pub(crate) struct LibraryCard {
     unsupported: u16,
     /// Its temperature, as a sensor like a hwmon chip's.
     temperature: Sensor,
+    /// The processes the library listed on it at the last read, one each,
+    /// by pid, when [`listed`](Self::listed).
+    processes: Vec<LibraryProcess>,
+    /// Whether the last read listed its processes: not when the library
+    /// does not support it, or the read failed.
+    listed: bool,
+    /// Whether the library does not list its processes.
+    processes_unsupported: bool,
 }
 
 impl LibraryCard {
@@ -261,7 +303,16 @@ impl LibraryCard {
                 raw: None,
                 limit: None,
             },
+            processes: Vec::new(),
+            listed: false,
+            processes_unsupported: false,
         }
+    }
+
+    /// The processes the library listed on it at the last read, each once,
+    /// by pid, with the GPU memory it uses. `None` when it lists none.
+    pub(crate) fn processes(&self) -> Option<&[LibraryProcess]> {
+        self.listed.then_some(self.processes.as_slice())
     }
 
     /// Its sensors: the die's temperature, once the library has said it
@@ -277,6 +328,8 @@ impl LibraryCard {
     /// Forgets what was read: the card is asleep, or there is no library.
     pub(crate) fn clear(&mut self) {
         self.temperature.raw = None;
+        self.processes.clear();
+        self.listed = false;
     }
 
     /// Forgets the library's index of it: the library was closed, and the
@@ -321,6 +374,7 @@ impl LibraryCard {
             _ => ask(Query::TemperatureSlowdown),
         };
         self.temperature.raw = temperature.map(|celsius| celsius.map(millidegrees));
+        self.list_processes(library, index);
         if let Some(slowdown) = slowdown {
             self.temperature.limit = Some(SensorLimit {
                 kind: LimitKind::Critical,
@@ -336,6 +390,28 @@ impl LibraryCard {
             power,
             clock,
         })
+    }
+}
+
+impl LibraryCard {
+    /// Lists the processes on the card, the GPU of `index` to `library`,
+    /// unless the library has said it does not.
+    fn list_processes(&mut self, library: &dyn Library, index: u32) {
+        self.listed = false;
+        if self.processes_unsupported {
+            return;
+        }
+        match library.processes(index, &mut self.processes) {
+            Ok(()) => {
+                by_process(&mut self.processes);
+                self.listed = true;
+            }
+            Err(Failure::NotSupported) => self.processes_unsupported = true,
+            Err(Failure::Failed(_)) => {}
+        }
+        if !self.listed {
+            self.processes.clear();
+        }
     }
 }
 
