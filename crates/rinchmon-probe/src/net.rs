@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::error::{ParseError, ProbeError, Unavailable};
+use crate::identity::{DeviceTree, Identity};
 use crate::rate::per_second;
 use crate::source::Source;
 use crate::sysfs;
@@ -253,6 +254,11 @@ pub struct Interface {
     /// speed: veth says 10 000, and a bridge its fastest port's speed, or
     /// -1 with no ports.
     pub link_speed: Option<Result<u32, Unavailable>>,
+    /// What tells it apart from every other interface, found when it
+    /// appeared: for a physical interface, its permanent address and its
+    /// place in the device tree. A virtual one, or loopback, has neither,
+    /// and is told apart by its name.
+    pub identity: Identity,
     /// The index its kind was found under, once one has been read.
     described_as: Option<u32>,
 }
@@ -268,8 +274,8 @@ impl Interface {
 
     /// What an interface is, from its `/sys/class/net` entry: loopback by
     /// its hardware type, physical when it links to the hardware as
-    /// `device`, virtual otherwise.
-    fn describe(dir: &Path, stat: NetStat, buf: &mut String) -> Self {
+    /// `device`, virtual otherwise; and, when physical, its identity.
+    fn describe(dir: &Path, stat: NetStat, tree: &DeviceTree, buf: &mut String) -> Self {
         let kind = sysfs::read_value::<u32>(&dir.join("type"), buf).and_then(|hardware_type| {
             if hardware_type == ARPHRD_LOOPBACK {
                 Ok(NetKind::Loopback)
@@ -279,9 +285,15 @@ impl Interface {
                 Ok(NetKind::Virtual)
             }
         });
+        let identity = if kind == Ok(NetKind::Physical) {
+            Identity::of_interface(dir, tree, buf)
+        } else {
+            Identity::default()
+        };
         Self {
             stat,
             kind,
+            identity,
             ifindex: Err(NOT_READ),
             state: Err(NOT_READ),
             link_speed: None,
@@ -314,7 +326,7 @@ impl Interface {
     /// Reads the interface's index and state now, and while it is up, its
     /// link speed. An interface whose index changed was made again under
     /// the same name: it is described again.
-    fn sample(&mut self, paths: &NetPaths, buf: &mut String) {
+    fn sample(&mut self, paths: &NetPaths, tree: &DeviceTree, buf: &mut String) {
         let ifindex = sysfs::read_value::<u32>(&paths.ifindex, buf);
         if let Ok(index) = ifindex {
             if self
@@ -322,7 +334,7 @@ impl Interface {
                 .is_some_and(|described| described != index)
             {
                 let stat = std::mem::take(&mut self.stat);
-                *self = Interface::describe(&paths.dir, stat, buf);
+                *self = Interface::describe(&paths.dir, stat, tree, buf);
             }
             self.described_as = Some(index);
         }
@@ -371,6 +383,7 @@ fn link_speed(read: Result<&str, Unavailable>) -> Option<Result<u32, Unavailable
 pub struct NetReader {
     path: PathBuf,
     class_dir: PathBuf,
+    tree: DeviceTree,
     buf: String,
     stats: Vec<NetStat>,
     interfaces: Vec<Interface>,
@@ -385,6 +398,7 @@ impl NetReader {
         Self {
             path: source.proc_path("net/dev"),
             class_dir: source.sys_path("class/net"),
+            tree: DeviceTree::new(source.sys_path("devices")),
             buf: String::new(),
             stats: Vec::new(),
             interfaces: Vec::new(),
@@ -420,7 +434,7 @@ impl NetReader {
             self.rebuild();
         }
         for (interface, paths) in self.interfaces.iter_mut().zip(&self.paths) {
-            interface.sample(paths, &mut self.buf);
+            interface.sample(paths, &self.tree, &mut self.buf);
         }
         Ok(&self.interfaces)
     }
@@ -438,8 +452,12 @@ impl NetReader {
                 self.paths.push(known_paths.swap_remove(at));
             } else {
                 let dir = self.class_dir.join(&stat.name);
-                self.interfaces
-                    .push(Interface::describe(&dir, stat.clone(), &mut self.buf));
+                self.interfaces.push(Interface::describe(
+                    &dir,
+                    stat.clone(),
+                    &self.tree,
+                    &mut self.buf,
+                ));
                 self.paths.push(NetPaths::new(dir));
             }
         }

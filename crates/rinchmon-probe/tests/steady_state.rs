@@ -82,6 +82,11 @@ fn steady_samples_allocate_nothing() {
         );
     }
     assert_eq!(
+        allocations_in_second(drives_and_interfaces_with_identities()),
+        0,
+        "a steady sample of drives and interfaces that carry ids allocated"
+    );
+    assert_eq!(
         allocations_in_second(gpus_of_every_driver()),
         0,
         "a steady sample of the GPUs of each driver allocated"
@@ -167,6 +172,32 @@ fn gpus_of_every_driver() -> impl FnMut() {
         assert_eq!(igpu.busy_source(), Some(gpu::BusySource::Clients));
         assert!(desktop.sample(at).unwrap()[0].core_clock().is_some());
         assert!(matches!(nvidia.sample(at).unwrap()[0].busy(), Some(Err(_))));
+    }
+}
+
+/// Samples the disks and interfaces of `doc-device-ids`, which carry ids
+/// and have places in the device tree: those are read once, when each
+/// device is found, never on a sample.
+#[cfg(test)]
+fn drives_and_interfaces_with_identities() -> impl FnMut() {
+    let source = machine("doc-device-ids");
+    let mut disks = disk::DiskReader::new(&source);
+    let mut interfaces = net::NetReader::new(&source);
+    move || {
+        assert!(
+            disks
+                .sample()
+                .unwrap()
+                .iter()
+                .any(|disk| disk.identity.carried.is_some())
+        );
+        assert!(
+            interfaces
+                .sample()
+                .unwrap()
+                .iter()
+                .any(|i| i.identity.carried.is_some())
+        );
     }
 }
 

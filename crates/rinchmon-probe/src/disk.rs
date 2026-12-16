@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::error::{ParseError, ProbeError, Unavailable};
+use crate::identity::{DeviceTree, Identity};
 use crate::rate::{per_second, share_of};
 use crate::source::Source;
 use crate::sysfs;
@@ -223,6 +224,10 @@ pub struct Disk {
     pub model: Option<Result<String, Unavailable>>,
     /// Its size in bytes at the last sample (an empty loop device is 0).
     pub size_bytes: Result<u64, Unavailable>,
+    /// What tells it apart from every other disk, found when it appeared:
+    /// for a [`DiskKind::Disk`], the id it carries and its place in the
+    /// device tree. Others have neither, and are told apart by their name.
+    pub identity: Identity,
 }
 
 impl Disk {
@@ -231,7 +236,7 @@ impl Disk {
     /// A partition has a `partition` attribute. A whole device backed by
     /// hardware links to that hardware as `device`; one the kernel makes in
     /// software has no such link.
-    fn describe(block: &Path, stat: DiskStat) -> Self {
+    fn describe(block: &Path, stat: DiskStat, tree: &DeviceTree) -> Self {
         let kind = match sysfs::exists(&block.join("partition")) {
             Ok(true) => Ok(DiskKind::Partition),
             Ok(false) => match sysfs::exists(&block.join("device")) {
@@ -247,10 +252,17 @@ impl Disk {
         } else {
             None
         };
+        let identity = if kind == Ok(DiskKind::Disk) {
+            let model = model.as_ref().and_then(|model| model.as_deref().ok());
+            Identity::of_disk(block, model, tree)
+        } else {
+            Identity::default()
+        };
         Self {
             stat,
             kind,
             model,
+            identity,
             size_bytes: Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound)),
         }
     }
@@ -267,6 +279,7 @@ impl Disk {
 pub struct DiskReader {
     path: PathBuf,
     block_dir: PathBuf,
+    tree: DeviceTree,
     buf: String,
     stats: Vec<DiskStat>,
     disks: Vec<Disk>,
@@ -281,6 +294,7 @@ impl DiskReader {
         Self {
             path: source.proc_path("diskstats"),
             block_dir: source.sys_path("class/block"),
+            tree: DeviceTree::new(source.sys_path("devices")),
             buf: String::new(),
             stats: Vec::new(),
             disks: Vec::new(),
@@ -337,7 +351,8 @@ impl DiskReader {
                 // A name with `/` (`cciss/c0d0`) has `!` in its place in sysfs.
                 let block = self.block_dir.join(stat.name.replace('/', "!"));
                 self.size_paths.push(block.join("size"));
-                self.disks.push(Disk::describe(&block, stat.clone()));
+                self.disks
+                    .push(Disk::describe(&block, stat.clone(), &self.tree));
             }
         }
     }

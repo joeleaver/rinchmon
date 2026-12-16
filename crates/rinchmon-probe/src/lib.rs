@@ -33,6 +33,7 @@ pub mod gpu;
 pub mod host;
 mod hwmon;
 mod hwmon_limit;
+pub mod identity;
 pub mod load;
 pub mod load_figures;
 pub mod memory;
