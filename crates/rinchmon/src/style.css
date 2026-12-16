@@ -354,7 +354,7 @@
 .rinchmon-overview{min-height:0}
 .rinchmon-failure{color:var(--rinchmon-color-gauge-hot)}
 /* a one-line notice under the bar: a layout file that could not be shown */
-.rinchmon-notice{padding:6px var(--rinchmon-gap);font-size:var(--rinch-font-size-xs);color:var(--rinch-color-dimmed);
+.rinchmon-layout-notice{padding:6px var(--rinchmon-gap);font-size:var(--rinch-font-size-xs);color:var(--rinch-color-dimmed);
   border-bottom:var(--rinchmon-bar-border)}
 .rinchmon-unknown{color:var(--rinch-color-dimmed)}
 /* the hover readout's layer over a graph; only the card takes the pointer's place */

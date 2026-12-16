@@ -159,7 +159,7 @@ pub fn window(
         |settings| LayoutFile::read(&layout::file::beside_settings(settings)).shown(),
     );
     let layout = Arranged(Rc::new(layout));
-    let notice = notice.map(|notice| rsx! { div { class: "rinchmon-notice", {notice} } });
+    let notice = notice.map(|notice| rsx! { div { class: "rinchmon-layout-notice", {notice} } });
     let choices = Choices {
         settings: Signal::new(initial),
         file: Signal::new(file),
@@ -306,7 +306,6 @@ pub fn Overview(
     rsx! {
         main {
             class: "rinchmon-overview",
-            "data-gpus": {move || if gpus.get() { "some" } else { "none" }},
             {failure}
             {grid::grid(__scope, data, &run.layout.0, gpus)}
             if open.is_open() {

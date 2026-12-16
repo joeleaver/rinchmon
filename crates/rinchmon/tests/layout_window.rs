@@ -1,6 +1,7 @@
 //! The overview drawn from the layout file beside the settings: each card
 //! in its place, a card of a later rinchmon kept in its own, and a file
-//! this build can't show replaced by the default with a notice.
+//! this build can't show replaced by the default with a notice under the
+//! bar.
 
 #[expect(
     dead_code,
@@ -77,7 +78,7 @@ fn with_no_file_the_default_layout_is_drawn() {
         shown[2].1.as_deref(),
         Some("grid-area: 3 / 9 / span 4 / span 4")
     );
-    assert_eq!(texts(&app, ".rinchmon-notice"), Vec::<String>::new());
+    assert_eq!(texts(&app, ".rinchmon-layout-notice"), Vec::<String>::new());
     assert!(
         !folder.path().join("layout.toml").exists(),
         "nothing is written until the user changes something"
@@ -138,8 +139,79 @@ fn a_newer_file_shows_the_default_with_a_notice_and_is_left_alone() {
     let mut app = mount_beside(folder.path());
     wait_for(&mut app, "rates", has_rates);
     assert_eq!(places(&app).len(), 8);
-    let notice = texts(&app, ".rinchmon-notice");
+    let notice = texts(&app, ".rinchmon-layout-notice");
     assert_eq!(notice.len(), 1);
     assert!(notice[0].contains("from a newer rinchmon"), "{notice:?}");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "version = 2\n");
+}
+
+#[test]
+fn the_layout_notice_sits_under_the_bar_above_the_cards() {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("layout.toml"), "version = 2\n").unwrap();
+    let mut app = mount_beside(folder.path());
+    wait_for(&mut app, "rates", has_rates);
+    app.settle();
+    let bar = app.bounds(".rinchmon-bar");
+    let notice = app.bounds(".rinchmon-layout-notice");
+    let grid = app.bounds(".rinchmon-grid");
+    assert!(notice.height > 0.0, "the notice is drawn: {notice:?}");
+    assert!(
+        notice.y >= bar.y + bar.height - 0.5,
+        "the notice {notice:?} is below the bar {bar:?}"
+    );
+    assert!(
+        notice.y + notice.height <= grid.y + 0.5,
+        "the notice {notice:?} is above the grid {grid:?}"
+    );
+    // In the flow, not floating over a card as the action toast does.
+    for place in app.query_all(".rinchmon-place") {
+        let card = app.bounds(&place);
+        let apart = card.height == 0.0
+            || card.y >= notice.y + notice.height - 0.5
+            || card.y + card.height <= notice.y + 0.5;
+        assert!(apart, "the notice {notice:?} overlaps a card at {card:?}");
+    }
+    assert!(
+        app.query_all(".rinchmon-notice").is_empty(),
+        "no action toast"
+    );
+}
+
+#[test]
+fn an_unreadable_file_is_moved_aside_and_the_default_drawn() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("layout.toml");
+    let text = "version = 1\n[[place]\nstock = \"load\"\n";
+    std::fs::write(&path, text).unwrap();
+    let mut app = mount_beside(folder.path());
+    wait_for(&mut app, "rates", has_rates);
+    assert_eq!(places(&app).len(), 8, "the default's cards");
+    let notice = texts(&app, ".rinchmon-layout-notice");
+    assert_eq!(notice.len(), 1);
+    assert!(notice[0].contains("could not be read"), "{notice:?}");
+    assert!(notice[0].contains("layout.toml.unreadable"), "{notice:?}");
+    let aside = folder.path().join("layout.toml.unreadable");
+    assert_eq!(
+        std::fs::read_to_string(aside).unwrap(),
+        text,
+        "moved as it was"
+    );
+    assert!(!path.exists(), "nothing is written in its place");
+}
+
+#[test]
+fn a_file_of_another_width_shows_the_default_and_is_left_alone() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("layout.toml");
+    let text = "# sixteen wide\nversion = 1\ncolumns = 16\n\n[[place]]\nstock = \"load\"\nat = [0, 0, 16, 9]\n";
+    std::fs::write(&path, text).unwrap();
+    let mut app = mount_beside(folder.path());
+    wait_for(&mut app, "rates", has_rates);
+    assert_eq!(places(&app).len(), 8, "the default's cards");
+    let notice = texts(&app, ".rinchmon-layout-notice");
+    assert_eq!(notice.len(), 1);
+    assert!(notice[0].contains("16 columns wide"), "{notice:?}");
+    assert_eq!(std::fs::read(&path).unwrap(), text.as_bytes());
+    assert!(!folder.path().join("layout.toml.unreadable").exists());
 }
