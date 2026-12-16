@@ -65,6 +65,15 @@ fn a_gpu_has_its_name_and_its_power_limit_when_known() {
 }
 
 #[test]
+fn a_gpu_carries_its_pci_slot_for_the_names_of_its_sensors() {
+    let frame = sampled(DESKTOP);
+    assert_eq!(item(&frame.gpus.list, "card0").head.slot, "0000:0d:00.0");
+    assert_eq!(item(&frame.gpus.list, "card1").head.slot, "0000:03:00.0");
+    let intel = sampled(INTEL_DESKTOP);
+    assert_eq!(item(&intel.gpus.list, "card0").head.slot, "0000:03:00.0");
+}
+
+#[test]
 fn a_sensor_has_its_own_limit_and_no_other() {
     let frame = sampled(DESKTOP);
     let limits = |key| -> Vec<_> {

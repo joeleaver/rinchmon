@@ -154,9 +154,12 @@ fn usb(revision: u8, name: &str) -> Emit {
 /// USB 3 ports (`usb_create_shared_hcd`, `xhci_pci_common_probe` in
 /// `drivers/usb/host/xhci-pci.c`), each counting its ports from 1, so a
 /// root hub is told from the others under its controller by the USB
-/// revision its `speed` says it runs. When that is not documented, or
-/// another root hub there runs the same one, which it is shows only in
-/// its bus number, and there is no place.
+/// revision its `speed` says it runs. When that is not a speed the
+/// kernel documents ([`usb_revision`]: `Unknown`, a rate added since, a
+/// file that is missing), its devices' revision is not known, and there
+/// is no place, even for a root hub alone under its controller. When
+/// another root hub there runs the same revision, which it is shows only
+/// in its bus number, and there is no place either.
 fn root_hub(name: &str, parent: &Path) -> Result<Option<(Step, Emit)>, Unavailable> {
     let mut buf = String::new();
     let Some(revision) = hub_revision(&parent.join(name), &mut buf)? else {
@@ -218,7 +221,7 @@ fn ata_port(name: &str, parent: &Path) -> Result<Option<(Step, Emit)>, Unavailab
 /// are numbered as they are found, and are steps of kinds a place is not
 /// built from.
 fn platform(name: &str, parent: &Path) -> Result<Option<(Step, Emit)>, Unavailable> {
-    if !on_platform_bus(&parent.join(name))? {
+    if !on_bus(&parent.join(name), "platform")? {
         return Ok(None);
     }
     match auto_numbered(name) {
@@ -233,14 +236,15 @@ fn platform(name: &str, parent: &Path) -> Result<Option<(Step, Emit)>, Unavailab
     }
 }
 
-/// Whether the device at `dir` is on the platform bus: the last element
-/// of its `subsystem` link's target is `platform`, which is how
+/// Whether the device at `dir` is on the bus `bus`: the last element of
+/// its `subsystem` link's target is `bus`, which is how
 /// `Documentation/admin-guide/sysfs-rules.rst` says a device's subsystem
-/// is read (the link leads to `/sys/bus/platform`, or to
-/// `/sys/subsystem/platform` where that exists).
-fn on_platform_bus(dir: &Path) -> Result<bool, Unavailable> {
+/// is read (the link leads to `/sys/bus/<bus>`, or to
+/// `/sys/subsystem/<bus>` where that exists). A device with no such link
+/// is on no bus.
+pub(super) fn on_bus(dir: &Path, bus: &str) -> Result<bool, Unavailable> {
     match std::fs::read_link(dir.join("subsystem")) {
-        Ok(target) => Ok(target.file_name().is_some_and(|last| last == "platform")),
+        Ok(target) => Ok(target.file_name().is_some_and(|last| last == bus)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(Unavailable::from(&error)),
     }

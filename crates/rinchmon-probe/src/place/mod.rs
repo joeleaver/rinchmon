@@ -37,11 +37,16 @@
 //! parent (one SCSI host on an ATA port, one MMC host on a controller);
 //! with others beside it, only the number says which, so there is no
 //! place. So too for two root hubs under one controller that run the same
-//! USB revision, or one whose `speed` is not documented. A step of any
-//! other kind, a device tree rooted anywhere but PCI or the platform bus,
-//! or a path that ends where a disk or interface is not, gives no place
-//! either, and the device is told apart by its kernel name. A place is
-//! never guessed.
+//! USB revision, and for a root hub whose `speed` is not one the kernel
+//! documents (1.5, 12, 480 and 5000 in `Documentation/ABI/stable/
+//! sysfs-bus-usb`, 10000 and 20000 in `Documentation/ABI/testing/
+//! sysfs-bus-usb`), even alone under its controller: its devices are
+//! written with its revision, and that is not known. A step of any other
+//! kind, a device tree rooted anywhere but PCI or the platform bus
+//! (`/sys/devices/virtual`, Xen's, Hyper-V's), or a path that ends where a
+//! disk or interface is not, gives no place either, and the device falls
+//! to its next key ([`names`](crate::names) says which a device without
+//! one has). A place is never guessed.
 
 mod names;
 mod steps;
@@ -214,4 +219,29 @@ impl DeviceTree {
         }
         (!located.positions.is_empty()).then_some(Ok(located))
     }
+}
+
+/// The PCI device the virtio device `device` is carried by: its parent,
+/// when `device` is on the virtio bus and its parent on PCI. virtio-pci
+/// makes the PCI function the parent of the virtio device it registers
+/// (`virtio_pci_probe` in `drivers/virtio/virtio_pci_common.c`), so the
+/// function's position is the virtio device's, as for a place. `None` for
+/// a device on any other bus, and for a virtio device on another
+/// transport (virtio-mmio's platform device, a channel of s390's CCW).
+/// Only that one step is taken: a device's nearest PCI ancestor in general
+/// is not its own position (a USB device's is its USB controller, which
+/// every device on that controller shares).
+///
+/// `device` may be a `device` link: the parent is read through it, as
+/// `device/..`, which the kernel resolves from where the link leads.
+///
+/// # Errors
+///
+/// Why a `subsystem` link could not be read.
+pub(crate) fn virtio_pci_parent(device: &Path) -> Result<Option<PathBuf>, Unavailable> {
+    if !steps::on_bus(device, "virtio")? {
+        return Ok(None);
+    }
+    let parent = device.join("..");
+    Ok(steps::on_bus(&parent, "pci")?.then_some(parent))
 }

@@ -458,3 +458,19 @@ fn a_link_out_of_the_device_tree_says_so() {
     std::os::unix::fs::symlink("../../../devices", entry.join("device")).unwrap();
     assert_eq!(disk(root, "sdz"), Some(Err(Unavailable::OutsideDeviceTree)));
 }
+
+#[test]
+fn a_multipath_nvme_disk_under_its_subsystem_has_no_place() {
+    // With native multipath, the disk's `device` is its subsystem, which
+    // the kernel makes in software (`nvme_mpath_alloc_disk`).
+    let (dir, _) = scratch();
+    let root = dir.path();
+    link(
+        root,
+        "block",
+        "nvme0n1",
+        "virtual/nvme-subsystem/nvme-subsys0",
+    );
+    write(root, "sys/class/block/nvme0n1/nsid", "1\n");
+    assert_eq!(disk(root, "nvme0n1"), None);
+}

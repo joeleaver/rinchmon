@@ -101,6 +101,18 @@ pub enum Tier {
 }
 
 impl Identity {
+    /// No identity: a device told apart only by its name.
+    pub const NONE: Self = Self {
+        carried: None,
+        place: None,
+        shared: Shared {
+            carried: false,
+            place: false,
+        },
+    };
+}
+
+impl Identity {
     /// A whole disk's identity, from its `/sys/class/block` entry `block`.
     ///
     /// Its `wwid` is the namespace's own attribute for NVM Express, and the SCSI
