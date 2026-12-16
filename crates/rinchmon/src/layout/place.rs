@@ -70,9 +70,15 @@ fn swapped_with(places: &[Place], index: usize, to: Rect) -> Option<usize> {
 /// The others are taken from the top down (then left to right), each moved
 /// down just far enough to clear every card already settled, and settled
 /// in turn: so a card moves only when something lands on it, by no more
-/// than it must, and never sideways or up. The places outside `fixed` must
-/// not overlap one another to begin with; a card above another never ends
-/// below it in the same columns, so they never come to overlap.
+/// than it must, and never sideways or up. A card above another never ends
+/// below it in the same columns, so cards apart to begin with never come to
+/// overlap.
+///
+/// Two cards outside `fixed` may also overlap to begin with: when a corner
+/// resize widens a card of a shared-edge run that isn't held into a card
+/// outside the run. Then whichever of the two is lower (the later in the
+/// order above) is moved down to clear the other, and the result is still
+/// a layout where no card overlaps another.
 pub(super) fn push_down(places: &mut [Place], fixed: &[usize]) {
     let mut settled: Vec<Rect> = fixed.iter().map(|&index| places[index].at).collect();
     let mut rest: Vec<usize> = (0..places.len())

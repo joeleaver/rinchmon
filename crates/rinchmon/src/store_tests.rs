@@ -276,3 +276,33 @@ fn a_copy_caught_up_on_every_ring_is_the_store() {
         }
     }
 }
+
+#[test]
+fn a_gpus_copy_moves_with_it_when_the_gpus_change_places() {
+    let mut store = Store::new(4);
+    let mut window = Store::new(4);
+    let mut sample = frame(&["card0", "card1"], 10.0);
+    sample.gpus.generation = 1;
+    store.record(&sample, SystemTime::now());
+    window.catch_up(&store);
+    // The copy of card1's history, known by where its key is kept.
+    let card1 = window.gpus[1].key.as_ptr();
+
+    let mut swapped = frame(&["card1", "card0"], 20.0);
+    swapped.gpus.generation = 2;
+    store.record(&swapped, SystemTime::now());
+    window.catch_up(&store);
+    assert_eq!(
+        window.gpus[0].key.as_ptr(),
+        card1,
+        "card1's copy moved to its new place rather than another copied over"
+    );
+    assert_eq!(format!("{window:?}"), format!("{store:?}"));
+
+    let mut alone = frame(&["card0"], 30.0);
+    alone.gpus.generation = 3;
+    store.record(&alone, SystemTime::now());
+    window.catch_up(&store);
+    assert_eq!(window.gpus.len(), 1);
+    assert_eq!(format!("{window:?}"), format!("{store:?}"));
+}

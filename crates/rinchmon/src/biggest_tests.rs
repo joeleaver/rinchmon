@@ -109,3 +109,20 @@ fn a_long_name_is_cut_at_a_character() {
     assert_eq!(short, format!("{}…", "é".repeat(24)));
     assert_eq!(ShortName::new("rust-analyzer").to_string(), "rust-analyzer");
 }
+
+#[test]
+fn a_copy_made_into_one_of_the_same_size_reuses_its_buffers() {
+    let mut biggest = Biggest::new(3);
+    let mut table = table(&[(1, 100, 1.0), (2, 200, 2.0)]);
+    table.set_label(1, "editor");
+    table.set_label(2, "browser");
+    biggest.record(&table);
+    let mut copy = biggest.clone();
+    let names = copy.names.as_ptr();
+    let first = copy.names[0].text.as_ptr();
+    biggest.record(&table);
+    copy.clone_from(&biggest);
+    assert_eq!(copy, biggest);
+    assert_eq!(copy.names.as_ptr(), names, "the names' table is reused");
+    assert_eq!(copy.names[0].text.as_ptr(), first, "and each name's text");
+}
