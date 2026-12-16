@@ -21,6 +21,7 @@ mod vram_users;
 use rinchmon_probe::Unavailable;
 
 use crate::apptable::{AppTable, VramSample};
+use crate::custom::Readings;
 use crate::opened::Opened;
 use rinchmon_probe::sampler::Sample;
 
@@ -262,6 +263,8 @@ pub struct Frame {
     pub apps: AppTable,
     /// The history of the process whose detail view is open.
     pub opened: Opened,
+    /// The sensors the custom cards' widgets want, at this sample.
+    pub custom: Readings,
     /// How many samples make the ten minutes an app's memory change is
     /// taken over: the store's history.
     pub change_over: usize,
@@ -292,6 +295,7 @@ impl Clone for Frame {
         self.mounts.clone_from(&source.mounts);
         self.apps.clone_from(&source.apps);
         self.opened.clone_from(&source.opened);
+        self.custom.clone_from(&source.custom);
         self.change_over = source.change_over;
     }
 }
@@ -314,6 +318,7 @@ impl Default for Frame {
             mounts: Items::default(),
             apps: AppTable::default(),
             opened: Opened::default(),
+            custom: Readings::default(),
             change_over: 600,
         }
     }
@@ -330,6 +335,7 @@ impl Frame {
         fill::disks(&mut self.disks, sample);
         fill::interfaces(&mut self.interfaces, sample);
         fill::gpus(&mut self.gpus, sample.gpus, sample.taken);
+        self.custom.fill(sample, &self.gpus);
         self.online = system::online(sample);
         system::host(&mut self.host, sample);
         system::mounts(&mut self.mounts, sample);

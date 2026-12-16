@@ -247,6 +247,8 @@ pub fn Overview(
     let posting = Arc::clone(&handoff);
     // What the app trees ask the sampler to read beyond its plan.
     let demand = create_context(SharedDemand::default());
+    // What the custom cards' widgets ask to be copied out of each sample.
+    create_context(handoff.wanted());
     // The process whose detail is open, which the trees' rows open.
     let open = create_context(detail::Open::new());
     open.ask(demand.clone());

@@ -111,3 +111,34 @@ fn a_window_stalled_behind_a_running_sampler_finds_every_sample() {
     );
     assert!(points.iter().all(|point| point.is_finite()), "{points:?}");
 }
+
+#[test]
+fn a_wanted_set_reaches_the_frame_on_the_next_post_and_its_rings_the_store() {
+    use crate::custom::{Keep, Series, Want, Wanted};
+
+    let mut collectors = Collectors::new(&Source::at(DESKTOP));
+    let handoff = Handoff::new(60, 60);
+    let mut reader = Reader::default();
+    let start = Instant::now();
+    let post = |collectors: &mut Collectors, second| {
+        let sample = collectors.take(start + Duration::from_secs(second), false);
+        handoff.post(&sample, SystemTime::now(), |_| {});
+    };
+    post(&mut collectors, 0);
+    let mut wanted = Wanted::new();
+    let busy = wanted.push(Want::name("gpu:*/busy".parse().unwrap(), Keep::History));
+    let version = handoff.wanted().set(wanted.clone());
+    post(&mut collectors, 1);
+    post(&mut collectors, 2);
+    let mailbox = reader.take(&handoff).unwrap();
+    let readings = &mailbox.frame().custom;
+    assert_eq!(readings.version(), version);
+    assert_eq!(readings.wanted(), &wanted);
+    assert_eq!(readings.of(busy).len(), 2, "the desktop's two GPUs");
+    for sensor in readings.of(busy) {
+        let Series::Kept(ring) = mailbox.store().custom.series(sensor) else {
+            panic!("a GPU's busy share keeps its history");
+        };
+        assert_eq!(ring.pushed(), 2, "from the post after it was set");
+    }
+}

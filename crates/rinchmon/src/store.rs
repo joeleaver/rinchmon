@@ -10,6 +10,7 @@
 use std::time::SystemTime;
 
 use crate::biggest::Biggest;
+use crate::custom::Rings;
 use crate::frame::{Device, Frame, bytes};
 use crate::graph::Samples;
 use crate::history::History;
@@ -72,6 +73,8 @@ pub struct Store {
     pub biggest: Biggest,
     /// The history of the process whose detail view is open.
     pub process: ProcessGraphs,
+    /// The histories of the series the custom cards' widgets graph.
+    pub custom: Rings,
 }
 
 impl Clone for GpuHistory {
@@ -121,6 +124,7 @@ impl Clone for Store {
         self.temperatures_had.clone_from(&source.temperatures_had);
         self.biggest.clone_from(&source.biggest);
         self.process.clone_from(&source.process);
+        self.custom.clone_from(&source.custom);
     }
 }
 
@@ -167,6 +171,7 @@ impl Store {
         self.temperatures_had.catch_up(&source.temperatures_had);
         self.biggest.catch_up(&source.biggest);
         self.process.catch_up(&source.process);
+        self.custom.catch_up(&source.custom);
     }
 
     /// Empty histories of `capacity` samples each.
@@ -186,6 +191,7 @@ impl Store {
             temperatures_had: History::new(capacity),
             biggest: Biggest::new(capacity),
             process: ProcessGraphs::for_samples(capacity),
+            custom: Rings::new(capacity),
         }
     }
 
@@ -241,6 +247,7 @@ impl Store {
         self.record_gpus(frame);
         self.biggest.record(&frame.apps);
         self.process.record(&frame.opened, at);
+        self.custom.record(&frame.custom);
     }
 
     /// Adds each GPU's busy share to its ring, first making a ring for a
