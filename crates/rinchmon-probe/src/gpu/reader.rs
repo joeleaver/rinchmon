@@ -5,11 +5,12 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
+use super::Gpu;
 use super::clients::{Clients, Want};
+use super::discover::is_card;
 use super::name::PciIds;
 use super::nvml::{self, LibraryState, Opener};
 use super::vram::{self, ProcessVram};
-use super::{Gpu, is_card};
 use crate::error::{ProbeError, Unavailable};
 use crate::source::Source;
 use crate::sysfs;

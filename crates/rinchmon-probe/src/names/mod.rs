@@ -24,6 +24,8 @@
 
 mod key;
 #[cfg(test)]
+mod key_gpu_tests;
+#[cfg(test)]
 mod key_keyless_tests;
 #[cfg(test)]
 mod key_partition_tests;

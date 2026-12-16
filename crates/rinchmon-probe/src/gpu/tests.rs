@@ -1,6 +1,7 @@
 use std::io::ErrorKind;
 use std::time::Instant;
 
+use super::discover::{is_card, uevent_value};
 use super::*;
 use crate::sensors::{LimitKind, SensorLimit};
 use crate::test_support::{desktop, intel_desktop, scratch, vm, write};

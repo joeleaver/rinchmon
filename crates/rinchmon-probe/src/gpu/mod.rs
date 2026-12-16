@@ -26,6 +26,7 @@
 //! still listed, with its driver's name, and each value it lacks is `None`.
 
 mod clients;
+mod discover;
 mod fdinfo;
 mod name;
 mod nvml;
@@ -36,14 +37,11 @@ mod readings;
 mod sample;
 mod vram;
 
-use std::path::Path;
 use std::time::Instant;
 
 use crate::error::Unavailable;
 use crate::hwmon::HwmonInputs;
 use crate::sensors::{Sensor, SensorKind};
-use crate::sysfs;
-use name::PciIds;
 pub use name::{GpuName, NameSource};
 use nvml::LibraryCard;
 use pace::{Pace, Takes};
@@ -61,14 +59,6 @@ pub struct MemoryUse {
     pub total: u64,
 }
 
-/// The value of `key` in a `uevent` file's `KEY=value` lines.
-fn uevent_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
-    text.lines().find_map(|line| {
-        let (name, value) = line.split_once('=')?;
-        (name == key).then_some(value)
-    })
-}
-
 /// Where a GPU's [`busy`](Gpu::busy) share comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BusySource {
@@ -82,14 +72,16 @@ pub enum BusySource {
 }
 
 /// What a card's `device` link and `device/uevent` say of it.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 struct Identity {
     /// Whether it has a `device` link: a device backs it.
     backed: bool,
     driver: Option<String>,
     pci_id: Option<String>,
     subsystem_id: Option<String>,
-    pci_slot: Option<String>,
+    /// Its own PCI slot, or its virtio device's PCI parent's, which is
+    /// read apart from its `uevent` and can fail on its own.
+    pci_slot: Result<Option<String>, Unavailable>,
 }
 
 /// One GPU, and what the last sample read of it.
@@ -142,9 +134,6 @@ pub struct Gpu {
     /// When its own values were last read.
     read_at: Option<Instant>,
 }
-
-/// The driver whose cards are read through NVML.
-const NVIDIA: &str = "nvidia";
 
 impl Gpu {
     /// The kernel's name for the card (`card1`). Numbers are handed out as
@@ -222,13 +211,31 @@ impl Gpu {
     }
 
     /// Its PCI address (`0000:03:00.0`), which stays the same across boots
-    /// while the card stays in its slot.
+    /// while the card stays in its slot. A card whose device is on PCI
+    /// has its own, the `PCI_SLOT_NAME` its `device/uevent` holds, which
+    /// `pci_uevent` (`drivers/pci/pci-driver.c`) writes for every PCI
+    /// device. A card whose device is a virtio device (virtio-gpu in a
+    /// virtual machine) has the address of the PCI function that carries
+    /// it, its parent, when it is on virtio-pci
+    /// (`drivers/virtio/virtio_pci_common.c`). Any other card has none: a
+    /// USB display adapter (udl, gud), whose nearest PCI ancestor is its
+    /// USB controller and shared by every adapter on it; a system on a
+    /// chip's platform device; and a virtio device on another transport.
     ///
     /// # Errors
     ///
-    /// As for [`driver`](Self::driver).
+    /// As for [`driver`](Self::driver), and why the `subsystem` link of
+    /// its device or of that device's parent, or the parent's `uevent`,
+    /// could not be read.
     pub fn pci_slot(&self) -> Result<Option<&str>, Unavailable> {
-        self.identity(|identity| &identity.pci_slot)
+        match &self.identity {
+            Ok(identity) => identity
+                .pci_slot
+                .as_ref()
+                .map(Option::as_deref)
+                .map_err(|e| *e),
+            Err(error) => Err(*error),
+        }
     }
 
     /// The kernel's name for the card's hwmon chip (`hwmon3`), the same as
@@ -384,109 +391,6 @@ impl Gpu {
             .iter()
             .filter(move |sensor| sensor.kind == kind)
     }
-
-    /// Finds the card in `card_dir`: its driver and ids from
-    /// `device/uevent`, its name, and its hwmon chip.
-    fn discover(card: String, card_dir: &Path, pci_ids: &mut PciIds) -> Self {
-        let device = card_dir.join("device");
-        let backed = sysfs::has_device_link(&device);
-        let identity = match backed.map(|_| sysfs::read_text(&device.join("uevent"))) {
-            Err(error) | Ok(Some(Err(error))) => Err(error),
-            Ok(None) => Ok(Identity {
-                backed: backed == Ok(true),
-                ..Identity::default()
-            }),
-            Ok(Some(Ok(uevent))) => {
-                let field = |key| uevent_value(&uevent, key).map(str::to_owned);
-                Ok(Identity {
-                    backed: true,
-                    driver: field("DRIVER"),
-                    pci_id: field("PCI_ID"),
-                    subsystem_id: field("PCI_SUBSYS_ID"),
-                    pci_slot: field("PCI_SLOT_NAME"),
-                })
-            }
-        };
-        let name = match &identity {
-            Ok(identity) => name::find(
-                &device,
-                identity.pci_id.as_deref(),
-                identity.subsystem_id.as_deref(),
-                pci_ids,
-            ),
-            // Without its ids, only the name the card carries can be found.
-            Err(error) => name::find(&device, None, None, pci_ids).or(Some(Err(*error))),
-        };
-        let hwmon_dir = device.join("hwmon");
-        let (hwmon_chip, hwmon) = match sysfs::list_dir(&hwmon_dir) {
-            Ok(chips) => match chips.into_iter().find(|name| name.starts_with("hwmon")) {
-                Some(chip) => {
-                    let inputs = HwmonInputs::discover(&hwmon_dir.join(&chip));
-                    (Some(chip), inputs)
-                }
-                None => (None, HwmonInputs::empty(Ok(()))),
-            },
-            Err(error) => (None, HwmonInputs::empty(Err(Unavailable::from(&error)))),
-        };
-        let chip_dir = hwmon_chip.as_ref().map(|chip| hwmon_dir.join(chip));
-        // The device's `drm/` lists every node of it: the card and its
-        // render node.
-        let mut nodes: Vec<String> = sysfs::list_dir(&device.join("drm"))
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|node| is_card(node) || node.starts_with("renderD"))
-            .collect();
-        if !nodes.contains(&card) {
-            nodes.push(card.clone());
-        }
-        let library = match &identity {
-            Ok(Identity {
-                driver: Some(driver),
-                pci_slot,
-                ..
-            }) if driver == NVIDIA => {
-                let slot = pci_slot.clone().ok_or(Unavailable::NotProvided);
-                Some((LibraryCard::new(slot), None))
-            }
-            _ => None,
-        };
-        let driver = match &identity {
-            Ok(identity) => identity.driver.as_deref(),
-            Err(_) => None,
-        };
-        let takes = pace::takes(driver);
-        let vram_names = VramNames::of(driver);
-        Self {
-            pace: Pace::new(&device),
-            takes,
-            due: true,
-            library_pace: LibraryPace::default(),
-            clients_read_at: None,
-            device_read: false,
-            device_busy: false,
-            read_at: None,
-            card,
-            identity,
-            name,
-            suspended: Ok(false),
-            readings: Readings::default(),
-            paths: GpuPaths::new(card_dir, &device, chip_dir.as_deref()),
-            hwmon_chip,
-            hwmon,
-            library,
-            nodes,
-            busy_source: None,
-            vram_names,
-            process_vram: None,
-        }
-    }
-}
-
-/// Whether a `/sys/class/drm` entry is a card (`card1`), rather than one of
-/// its connectors (`card1-DP-2`), a render node or the `version` file.
-fn is_card(name: &str) -> bool {
-    name.strip_prefix("card")
-        .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
 }
 
 #[cfg(test)]

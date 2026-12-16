@@ -226,17 +226,19 @@ impl<'a> Present<'a> {
     /// A GPU as names see it: by its PCI slot, or, when no device backs
     /// it, its card's name.
     ///
-    /// A GPU has a slot when its `device/uevent` holds `PCI_SLOT_NAME`,
-    /// which `pci_uevent` (`drivers/pci/pci-driver.c`) writes for every
-    /// PCI device. One with no `device` link
+    /// A GPU has a slot ([`Gpu::pci_slot`]) when its device is on PCI,
+    /// or is a virtio device carried by a PCI function (virtio-gpu in a
+    /// virtual machine), whose slot it then has. One with no `device` link
     /// ([`Gpu::has_device`]) is made by a driver in software (vkms), so
     /// its card's name is its key, as a disk's is for one no device backs.
     /// One backed by a device on another bus (a system on a chip's v3d
-    /// and vc4, a USB display adapter) has no key: its card's number
-    /// follows the order drivers load in, so two such cards can swap. When
-    /// its `device` link or `device/uevent` could not be read, its slot is
-    /// not known and it has no key either: its slot would be its key once
-    /// the read works.
+    /// and vc4, a USB display adapter, virtio-gpu on virtio-mmio) has no
+    /// key: its card's number follows the order drivers load in, so two
+    /// such cards can swap, and a USB adapter's nearest PCI ancestor is
+    /// its USB controller, which every adapter on it shares. When its
+    /// `device` link, `device/uevent` or the links that say its bus could
+    /// not be read, its slot is not known and it has no key either: its
+    /// slot would be its key once the read works.
     #[must_use]
     pub fn gpu(gpu: &'a Gpu) -> Self {
         let (slot, keyless) = match (gpu.pci_slot(), gpu.has_device()) {
