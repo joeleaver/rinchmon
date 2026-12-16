@@ -9,6 +9,9 @@
 pub mod app;
 pub mod apptable;
 pub mod apptree;
+mod atomic_write;
+#[cfg(test)]
+mod atomic_write_tests;
 pub mod biggest;
 pub mod frame;
 pub mod graph;

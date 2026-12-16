@@ -4,15 +4,15 @@
 
 use std::ops::Range;
 
-use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value};
+use toml_edit::{
+    Array, ArrayOfTables, Decor, DocumentMut, InlineTable, Item, RawString, Table, TableLike, Value,
+};
 
 use super::file::{ReadError, VERSION};
 use super::{COLUMNS, CardRef, Layout, Place, Rect, StockCard, Unknown};
 
-/// What each place of a document holds, in the document's order: the
-/// card it places, or `None` for one this build leaves out, as a second
-/// place for the same stock card is.
-pub(super) type Tables = Vec<Option<CardRef>>;
+/// What each place of a document holds, in the document's order.
+pub(super) type Tables = Vec<CardRef>;
 
 /// The key the places are under.
 const PLACE: &str = "place";
@@ -20,6 +20,10 @@ const PLACE: &str = "place";
 /// Reads the places of the document whose root is `root`, parsed from
 /// `text`: the layout they make, mended as [`Layout::repaired`] mends
 /// one, and what each of them holds.
+///
+/// A place for a stock card placed before it in the file is read as a
+/// card this build cannot show ([`CardRef::Unknown`]): a layout has a card
+/// once, but the place is the user's, so it is kept as it was written.
 ///
 /// The places are `[[place]]` tables, or inline tables in a `place`
 /// array as a hand-written file may have them.
@@ -55,18 +59,15 @@ pub(super) fn read(root: &Table, text: &str) -> Result<(Layout, Tables), ReadErr
         let at = cells(table, span, text)?;
         let stock = table.get("stock").and_then(Item::as_str);
         let card = match stock.and_then(StockCard::from_id) {
-            // The same stock card placed again: one place is kept.
-            Some(card) if tables.contains(&Some(CardRef::Stock(card))) => None,
-            Some(card) => Some(CardRef::Stock(card)),
-            None => {
+            Some(card) if !tables.contains(&CardRef::Stock(card)) => CardRef::Stock(card),
+            // Not a stock card, or one placed already.
+            _ => {
                 let card = CardRef::Unknown(Unknown(unknown));
                 unknown = unknown.saturating_add(1);
-                Some(card)
+                card
             }
         };
-        if let Some(card) = card {
-            places.push(Place::new(card, at));
-        }
+        places.push(Place::new(card, at));
         tables.push(card);
     }
     Ok((Layout::repaired(places), tables))
@@ -120,7 +121,7 @@ pub(super) fn sync(document: &mut DocumentMut, tables: &mut Tables, layout: &Lay
         place.map(|place| place.at)
     };
     for index in (0..tables.len()).rev() {
-        if let Some(at) = tables[index].and_then(placed) {
+        if let Some(at) = placed(tables[index]) {
             // `read` took only places with an `at`.
             let item = place_mut(document, index).and_then(|table| table.get_mut("at"));
             if let Some(item) = item {
@@ -133,10 +134,10 @@ pub(super) fn sync(document: &mut DocumentMut, tables: &mut Tables, layout: &Lay
     }
     for place in layout.places() {
         if let CardRef::Stock(card) = place.card
-            && !tables.contains(&Some(place.card))
+            && !tables.contains(&place.card)
         {
             push_place(document, card, place.at);
-            tables.push(Some(place.card));
+            tables.push(place.card);
         }
     }
 }
@@ -155,17 +156,121 @@ fn place_mut(document: &mut DocumentMut, index: usize) -> Option<&mut dyn TableL
     }
 }
 
-/// Removes place `index`, the comments above its table with it.
+/// Removes place `index`.
+///
+/// The comment lines directly above its header go with it. A comment set
+/// off from the header by a blank line may speak of more than this place,
+/// as one above the first place may speak of them all: it is kept, above
+/// the header that now follows, or at the end of the file when none does.
 fn remove_place(document: &mut DocumentMut, index: usize) {
-    match document.get_mut(PLACE) {
+    let kept = match document.get_mut(PLACE) {
         Some(Item::ArrayOfTables(tables)) if index < tables.len() => {
+            let kept = tables
+                .get(index)
+                .and_then(|table| Some((kept_comments(table.decor())?, table.position())));
             tables.remove(index);
+            kept
         }
         Some(Item::Value(Value::Array(array))) if index < array.len() => {
             array.remove(index);
+            None
         }
-        _ => {}
+        _ => None,
+    };
+    let Some((kept, position)) = kept else {
+        return;
+    };
+    let next = position.and_then(|after| {
+        let mut next = None;
+        next_header(document.as_table(), after, &mut next);
+        next
+    });
+    if let Some(table) = next.and_then(|at| header_at(document.as_table_mut(), at)) {
+        let decor = table.decor_mut();
+        let below = prefix_text(decor).unwrap_or(DEFAULT_PREFIX).to_owned();
+        decor.set_prefix(kept + &below);
+    } else {
+        let below = document.trailing().as_str().unwrap_or_default().to_owned();
+        document.set_trailing(kept + &below);
     }
+}
+
+/// What `toml_edit` writes above a header that has no prefix of its own,
+/// after the first.
+const DEFAULT_PREFIX: &str = "\n";
+
+/// What is kept of the lines above a header whose table is removed: all
+/// but the comment lines directly above it, and the blank lines between
+/// them and the rest. `None` when what is left holds no comment.
+fn kept_comments(decor: &Decor) -> Option<String> {
+    let prefix = prefix_text(decor)?;
+    // The header's own indent, after the last line break.
+    let mut lines: Vec<&str> = prefix
+        .trim_end_matches([' ', '\t'])
+        .split_inclusive('\n')
+        .collect();
+    let comment = |line: &&str| line.trim_start().starts_with('#');
+    while lines.last().is_some_and(comment) {
+        lines.pop();
+    }
+    while lines.last().is_some_and(|line| line.trim().is_empty()) {
+        lines.pop();
+    }
+    lines.iter().any(comment).then(|| lines.concat())
+}
+
+/// The text of `decor`'s prefix, when it has one.
+fn prefix_text(decor: &Decor) -> Option<&str> {
+    decor.prefix().and_then(RawString::as_str)
+}
+
+/// The first position after `after` of any header under `table`, into
+/// `next` when it is before what is there.
+fn next_header(table: &Table, after: isize, next: &mut Option<isize>) {
+    let under = table.iter().flat_map(|(_, item)| -> Vec<&Table> {
+        match item {
+            Item::Table(table) => vec![table],
+            Item::ArrayOfTables(tables) => tables.iter().collect(),
+            _ => Vec::new(),
+        }
+    });
+    for table in under {
+        if let Some(at) = header_position(table)
+            && at > after
+            && next.is_none_or(|next| at < next)
+        {
+            *next = Some(at);
+        }
+        next_header(table, after, next);
+    }
+}
+
+/// The table under `table` whose header is at `position`.
+fn header_at(table: &mut Table, position: isize) -> Option<&mut Table> {
+    for (_, item) in table.iter_mut() {
+        let tables: Vec<&mut Table> = match item {
+            Item::Table(table) => vec![table],
+            Item::ArrayOfTables(tables) => tables.iter_mut().collect(),
+            _ => continue,
+        };
+        for table in tables {
+            if header_position(table) == Some(position) {
+                return Some(table);
+            }
+            if let Some(found) = header_at(table, position) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+/// Where `table`'s header is in the document, when it has one written
+/// there: an implicit or dotted table has none.
+fn header_position(table: &Table) -> Option<isize> {
+    (!table.is_implicit() && !table.is_dotted())
+        .then(|| table.position())
+        .flatten()
 }
 
 /// Adds a place for `card` at `at`, after the others.

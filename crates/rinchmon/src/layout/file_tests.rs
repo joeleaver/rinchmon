@@ -3,7 +3,7 @@ use std::path::Path;
 use toml::{Table, Value};
 
 use super::file::{self, LayoutFile, Read, ReadError};
-use super::{CardRef, Layout, Place, Rect, StockCard};
+use super::{CardRef, Layout, Place, Rect, StockCard, Unknown};
 
 /// The design's example file, in version 1.
 const DESIGN: &str = include_str!("../../tests/layouts/v1-design.toml");
@@ -137,8 +137,12 @@ fn a_hand_edited_layout_is_mended() {
         // Past the grid, above it and too short: moved in, down to the top
         // row, grown, then pushed below Memory.
         stock(StockCard::Network, 3, 18, 9, 3),
+        // The second Load is kept, as a card this build cannot show.
+        Place::new(CardRef::Unknown(Unknown(0)), Rect::fitting(0, 30, 6, 6)),
     ]);
-    assert_eq!(file.layout(), &layout, "the second Load is left out");
+    assert_eq!(file.layout(), &layout);
+    assert_eq!(places(&file)[3].0, "stock=load");
+    assert_eq!(file.to_text().matches("stock = \"load\"").count(), 2);
 }
 
 #[test]
@@ -147,10 +151,15 @@ fn a_later_or_unknown_version_is_not_read() {
         LayoutFile::parse("version = 2\n[[place]]\nhologram = true\n"),
         Err(ReadError::Newer { version: 2 })
     );
-    assert!(matches!(
-        LayoutFile::parse("version = 0\n"),
-        Err(ReadError::Unreadable { line: None, .. })
-    ));
+    for version in [0, -1, i64::MIN] {
+        assert!(
+            matches!(
+                LayoutFile::parse(&format!("version = {version}\n")),
+                Err(ReadError::Unreadable { line: None, .. })
+            ),
+            "{version}"
+        );
+    }
     assert!(matches!(
         LayoutFile::parse("[[place]]\nstock = \"load\"\nat = [0, 0, 8, 9]\n"),
         Err(ReadError::Unreadable { .. })
@@ -170,8 +179,8 @@ fn a_file_written_is_read_back_and_leaves_nothing_beside_it() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("rinchmon").join("layout.toml");
     assert_eq!(LayoutFile::read(&path), Read::Missing);
-    let file = parse(DESIGN);
-    file.write(&path).unwrap();
+    let mut file = parse(DESIGN);
+    file.write_anyway(&path).unwrap();
     assert_eq!(LayoutFile::read(&path), Read::Read(file));
     assert_eq!(names(path.parent().unwrap()), ["layout.toml"]);
 }
@@ -237,11 +246,39 @@ fn a_new_layout_keeps_what_was_kept_for_its_cards() {
 
 #[test]
 fn the_layout_file_is_beside_the_settings() {
-    let settings = crate::settings::file();
     assert_eq!(
-        file::file(),
-        settings.map(|settings| settings.with_file_name("layout.toml"))
+        file::beside_settings(Path::new("/home/someone/.config/rinchmon/settings")),
+        Path::new("/home/someone/.config/rinchmon/layout.toml")
     );
+    assert_eq!(
+        file::beside_settings(Path::new("/etc/xdg/rinchmon/settings")),
+        Path::new("/etc/xdg/rinchmon/layout.toml")
+    );
+}
+
+#[test]
+fn a_grid_of_other_than_twelve_columns_is_not_read() {
+    for columns in [16, 6, 0, -12] {
+        let text = format!(
+            "version = 1\ncolumns = {columns}\n[[place]]\nstock = \"load\"\nat = [0, 0, 16, 9]\n"
+        );
+        assert_eq!(
+            LayoutFile::parse(&text),
+            Err(ReadError::Columns { columns }),
+            "{columns}"
+        );
+    }
+    assert_eq!(
+        unreadable_line("version = 1\ncolumns = \"twelve\"\n"),
+        Some(2)
+    );
+    // Twelve however it is written, or not written at all, is read.
+    for twelve in ["columns = 12\n", "columns = 0xC\n", ""] {
+        let file = parse(&format!(
+            "version = 1\n{twelve}[[place]]\nstock = \"load\"\nat = [0, 0, 8, 9]\n"
+        ));
+        assert_eq!(file.layout().places().len(), 1);
+    }
 }
 
 /// The names in `folder`, sorted.

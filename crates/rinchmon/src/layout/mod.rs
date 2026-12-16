@@ -31,6 +31,8 @@ mod file_document;
 #[cfg(test)]
 mod file_edit_tests;
 #[cfg(test)]
+mod file_save_tests;
+#[cfg(test)]
 mod file_tests;
 mod place;
 #[cfg(test)]
@@ -48,7 +50,7 @@ mod stock_tests;
 #[cfg(test)]
 mod test_support;
 
-pub use file::{LayoutFile, Read, ReadError};
+pub use file::{LayoutFile, Read, ReadError, Saved};
 pub use place::Step;
 pub use rect::{COLUMNS, MAX_HEIGHT, MAX_ROW, Rect, Size};
 pub use resize::{Edges, Handle, Side};

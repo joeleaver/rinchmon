@@ -10,6 +10,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::atomic_write::write_atomically;
+
 /// The colour scheme the window is drawn in.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Scheme {
@@ -316,19 +318,6 @@ impl fmt::Display for Settings {
         }
         Ok(())
     }
-}
-
-/// Writes `text` to `path` in one step: to a new file beside it, renamed
-/// over it, so a crash never leaves half a file. Makes the directory first.
-pub(crate) fn write_atomically(path: &Path, text: &str) -> std::io::Result<()> {
-    if let Some(directory) = path.parent() {
-        std::fs::create_dir_all(directory)?;
-    }
-    let mut new = path.as_os_str().to_owned();
-    new.push(".new");
-    let new = PathBuf::from(new);
-    std::fs::write(&new, text)?;
-    std::fs::rename(&new, path)
 }
 
 /// Where this user's settings are kept: `$XDG_CONFIG_HOME/rinchmon/settings`,

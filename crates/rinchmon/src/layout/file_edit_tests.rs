@@ -182,10 +182,129 @@ place = [
 fn a_place_mended_on_reading_is_mended_in_the_file() {
     // Past the grid's right edge: moved in to fit.
     let text =
-        "version = 1\ncolumns = 10\n[[place]]\nstock = \"network\"\nat = [10, 0, 9, 3] # wide\n";
+        "version = 1\ncolumns = 12\n[[place]]\nstock = \"network\"\nat = [10, 0, 9, 3] # wide\n";
     let file = parse(text);
     assert_eq!(
         file.to_text(),
         "version = 1\ncolumns = 12\n[[place]]\nstock = \"network\"\nat = [3, 0, 9, 3] # wide\n"
+    );
+}
+
+#[test]
+fn a_second_place_for_a_stock_card_is_kept_to_the_byte() {
+    let text = "version = 1
+
+[[place]]
+stock = \"load\"
+at = [0, 0, 8, 9]
+options = { detail = \"simple\" }
+
+[[place]]
+stock = \"temperatures\"
+at = [8, 0, 4, 4]
+
+[[place]]
+stock = \"load\"   # the same card, again
+at = [0, 9, 8, 9]
+options = { detail = \"advanced\", keep = [1, 2] }
+";
+    let file = parse(text);
+    assert_eq!(file.to_text(), text);
+    assert!(matches!(
+        file.layout().places()[2].card,
+        CardRef::Unknown(_)
+    ));
+    // Moving Temperatures changes its line and nothing else: both Loads
+    // stay.
+    let down = file.with_layout(moved(&file, 1, rect(8, 1, 4, 4)));
+    assert_eq!(
+        changed_lines(text, &down.to_text()),
+        [("at = [8, 0, 4, 4]", "at = [8, 1, 4, 4]")]
+    );
+    assert_eq!(parse(&down.to_text()), down);
+}
+
+/// `HAND`-like places, with comments above them of each kind.
+const COMMENTED: &str = "version = 1
+
+# Each [[place]] is a card. This speaks of them all.
+
+# the strip along the top
+[[place]]
+stock = \"glance\"
+at = [0, 0, 12, 2]
+
+[[place]]
+stock = \"load\"
+at = [0, 2, 8, 9]
+
+# memory, below
+# in two lines
+[[place]]
+stock = \"memory\"
+at = [0, 11, 8, 9]
+";
+
+/// `file`'s layout without the card at `index`.
+fn without(file: &LayoutFile, index: usize) -> Layout {
+    let mut places: Vec<Place> = file.layout().places().to_vec();
+    places.remove(index);
+    Layout::repaired(places)
+}
+
+#[test]
+fn a_removed_card_takes_only_the_comment_directly_above_it() {
+    let file = parse(COMMENTED);
+    // Glance's own comment goes with it; the one set off by a blank line
+    // stays, above the place that now comes first.
+    let removed = file.with_layout(without(&file, 0));
+    let expected = COMMENTED.replace(
+        "\n# the strip along the top\n[[place]]\nstock = \"glance\"\nat = [0, 0, 12, 2]\n",
+        "",
+    );
+    assert_eq!(removed.to_text(), expected);
+    // Memory's two lines go with it, and nothing else does.
+    let removed = file.with_layout(without(&file, 2));
+    let expected = COMMENTED.replace(
+        "\n# memory, below\n# in two lines\n[[place]]\nstock = \"memory\"\nat = [0, 11, 8, 9]\n",
+        "",
+    );
+    assert_eq!(removed.to_text(), expected);
+}
+
+#[test]
+fn a_comment_kept_from_the_last_place_moves_to_what_follows() {
+    let text = "version = 1
+
+[[place]]
+stock = \"load\"
+at = [0, 0, 8, 9]
+
+# Cards of a later build.
+
+# memory
+[[place]]
+stock = \"memory\"
+at = [0, 9, 8, 9]
+
+[[card]]
+id = \"fans\"
+";
+    let file = parse(text);
+    let removed = file.with_layout(without(&file, 1));
+    assert_eq!(
+        removed.to_text(),
+        text.replace(
+            "\n# memory\n[[place]]\nstock = \"memory\"\nat = [0, 9, 8, 9]\n",
+            ""
+        )
+    );
+    // With nothing after it, the comment ends the file.
+    let text = text.replace("\n[[card]]\nid = \"fans\"\n", "");
+    let file = parse(&text);
+    let removed = file.with_layout(without(&file, 1));
+    assert_eq!(
+        removed.to_text(),
+        "version = 1\n\n[[place]]\nstock = \"load\"\nat = [0, 0, 8, 9]\n\n# Cards of a later build.\n"
     );
 }
