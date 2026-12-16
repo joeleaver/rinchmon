@@ -1,6 +1,6 @@
 use super::StockCard::{Disks, Glance, Gpu, Load, Memory, Network, Pressure, Temperatures};
 use super::test_support::{assert_valid, cells, index, others, place};
-use super::{Edges, Handle, Layout, Step};
+use super::{Edges, Handle, Layout, MAX_ROW, Step};
 
 #[test]
 fn a_card_dropped_exactly_on_one_of_its_size_swaps_with_it() {
@@ -15,7 +15,7 @@ fn a_card_dropped_exactly_on_one_of_its_size_swaps_with_it() {
 }
 
 #[test]
-fn disks_dropped_on_network_trade_places_with_it() {
+fn disks_dropped_on_network_push_it_down_by_their_height() {
     // The owner's first gesture: Network is pushed down by just Disks'
     // height, into the cells Disks left.
     let before = Layout::standard();
@@ -156,4 +156,28 @@ fn no_sequence_of_moves_and_resizes_makes_cards_overlap() {
         .unwrap();
         assert_valid(&layout);
     }
+}
+
+#[test]
+fn a_card_moved_or_stepped_far_down_stops_at_the_last_row() {
+    let before = Layout::standard();
+    let disks = index(&before, Disks);
+    let after = before.moved(disks, 8, u32::MAX).unwrap();
+    assert_eq!(after.places()[disks].at.row(), MAX_ROW);
+    let stepped = after.stepped(disks, Step::Down).unwrap();
+    assert_eq!(stepped.places()[disks].at.row(), MAX_ROW);
+    assert_valid(&stepped);
+}
+
+#[test]
+fn a_card_dropped_on_one_at_the_last_row_pushes_it_past_without_overflow() {
+    let before = Layout::standard();
+    let disks = index(&before, Disks);
+    let network = index(&before, Network);
+    let low = before.moved(disks, 8, MAX_ROW).unwrap();
+    let after = low.moved(network, 8, MAX_ROW).unwrap();
+    let at = after.places()[disks].at;
+    assert_eq!(at.row(), MAX_ROW + 3);
+    assert_eq!(at.bottom(), MAX_ROW + 9);
+    assert_valid(&after);
 }

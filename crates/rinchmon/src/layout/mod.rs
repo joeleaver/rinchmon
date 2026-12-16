@@ -129,8 +129,9 @@ impl Layout {
     }
 
     /// The indices of the cards whose place differs in `before`, a layout
-    /// of the same cards: what a change moved or resized, to slide into
-    /// place and to announce.
+    /// of the same cards in the same order: what a change moved or
+    /// resized, to slide into place and to announce. Cards are compared by
+    /// index, so a card only the longer of the two has is never in it.
     pub fn changed_since<'a>(&'a self, before: &'a Self) -> impl Iterator<Item = usize> + 'a {
         self.places
             .iter()

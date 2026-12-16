@@ -4,9 +4,11 @@
 pub const COLUMNS: u32 = 12;
 
 /// The furthest down a card may start, and the tallest it may be, as a
-/// layout is read. They keep every sum the placement rules make far inside
-/// a `u32`, whatever a hand-edited file says; no layout people make comes
-/// near them.
+/// layout is read or a card is moved. They keep every sum the placement
+/// rules make far inside a `u32`, whatever a hand-edited file or a drag
+/// says; no layout people make comes near them. A card pushed down to make
+/// room may start past `MAX_ROW`, by no more than the heights of the cards
+/// above it.
 pub const MAX_ROW: u32 = 4096;
 /// See [`MAX_ROW`].
 pub const MAX_HEIGHT: u32 = 256;
@@ -118,7 +120,7 @@ impl Rect {
     /// The grid line just below it: its row plus its height.
     #[must_use]
     pub const fn bottom(self) -> u32 {
-        self.row + self.height
+        self.row.saturating_add(self.height)
     }
 
     /// Whether the two share a cell.
@@ -140,12 +142,13 @@ impl Rect {
     }
 
     /// The same size with its top left at `column`, `row`, moved left as
-    /// far as it must be to fit the columns.
+    /// far as it must be to fit the columns and up to [`MAX_ROW`] from
+    /// below it.
     #[must_use]
     pub fn at(self, column: u32, row: u32) -> Self {
         Self {
             column: column.min(COLUMNS - self.width),
-            row,
+            row: row.min(MAX_ROW),
             ..self
         }
     }

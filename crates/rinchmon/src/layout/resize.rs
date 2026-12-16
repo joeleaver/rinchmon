@@ -26,6 +26,10 @@ pub enum Handle {
 }
 
 /// Whether a resized edge takes the edges it shares with it.
+///
+/// It applies to a left or right edge: [`Handle::Left`], [`Handle::Right`]
+/// and the right edge of [`Handle::Corner`]. A bottom edge is never
+/// shared, so [`Handle::Bottom`] ignores it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Edges {
     /// The run of edges it shares moves with it: the mouse's default, and
@@ -51,10 +55,11 @@ impl Layout {
     /// bottom edge); `None` when there is no card `index`.
     ///
     /// The size snaps to whole cells, is never less than the card's
-    /// minimum and never reaches past the grid. A card it grows into moves
-    /// down, as for a move ([`Layout::moved`]). With [`Edges::Shared`], a
+    /// minimum and never reaches past the grid. With [`Edges::Shared`], a
     /// left or right edge moves the edges it shares with it, each card
-    /// kept at least its minimum width.
+    /// kept at least its minimum width. The cards whose edges moved stay
+    /// where they are, and any other card one of them grows into moves
+    /// down, as for a move ([`Layout::moved`]).
     #[must_use]
     pub fn resized(
         &self,
@@ -66,19 +71,35 @@ impl Layout {
     ) -> Option<Self> {
         let at = self.places.get(index)?.at;
         let mut places = self.places.clone();
-        match handle {
-            Handle::Left => move_edge(&mut places, index, at.column(), column, edges),
-            Handle::Right | Handle::Corner => {
-                move_edge(&mut places, index, at.right(), column, edges);
-            }
-            Handle::Bottom => {}
+        let line = match handle {
+            Handle::Left => Some(at.column()),
+            Handle::Right | Handle::Corner => Some(at.right()),
+            Handle::Bottom => None,
+        };
+        let run = line.map(|line| match edges {
+            Edges::Shared => Run::of(&places, index, line),
+            Edges::Alone => Run::alone(&places, index, line),
+        });
+        if let Some(run) = &run {
+            run.move_to(&mut places, column);
         }
         if matches!(handle, Handle::Bottom | Handle::Corner) {
             let shortest = at.row() + places[index].card.minimum().height.clamp(1, MAX_HEIGHT);
             let bottom = row.clamp(shortest, at.row() + MAX_HEIGHT);
             places[index].at = places[index].at.with_bottom(bottom);
         }
-        push_down(&mut places, &[index]);
+        // The run's cards never overlap one another, so they all hold; only
+        // a corner's taller card can reach one of them below it, which
+        // then makes room like any other.
+        let grown = places[index].at;
+        let mut held = vec![index];
+        if let Some(run) = &run {
+            held.extend(
+                run.cards()
+                    .filter(|&card| card != index && !places[card].at.overlaps(grown)),
+            );
+        }
+        push_down(&mut places, &held);
         Some(Self::from_places(places))
     }
 
@@ -106,16 +127,6 @@ impl Layout {
     }
 }
 
-/// Moves card `index`'s edge on the grid line `line` towards `to`, with the
-/// edges it shares or alone.
-fn move_edge(places: &mut [Place], index: usize, line: u32, to: u32, edges: Edges) {
-    let run = match edges {
-        Edges::Shared => Run::of(places, index, line),
-        Edges::Alone => Run::alone(places, index, line),
-    };
-    run.move_to(places, to);
-}
-
 /// A run of left and right edges on one grid line.
 #[derive(Debug)]
 struct Run {
@@ -141,6 +152,11 @@ impl Run {
             run.right.push(index);
         }
         run
+    }
+
+    /// The cards on both sides of the line.
+    fn cards(&self) -> impl Iterator<Item = usize> + '_ {
+        self.left.iter().chain(&self.right).copied()
     }
 
     /// Card `index`'s edge on `line` and every edge that meets it there,
@@ -176,10 +192,12 @@ impl Run {
     /// Moves the run as near `to` as it can go with every card on either
     /// side at least its minimum width, and within the grid.
     ///
-    /// A card left of the line can only meet one right of it where the two
-    /// already touch, so moving the run never makes two of them overlap;
-    /// and a card that covers a cell next to the line, in one of the run's
-    /// rows, is in the run.
+    /// The run's cards never come to overlap one another: a card left of
+    /// the line meets one right of it only where the two already touch, so
+    /// one grows exactly as far as the other shrinks. A card that is not
+    /// in the run can be grown into, by a card of the run that reaches
+    /// rows the run doesn't hold on the other side; making room for it is
+    /// the caller's.
     fn move_to(&self, places: &mut [Place], to: u32) {
         let narrowest = |index: usize| places[index].card.minimum().width.clamp(1, COLUMNS);
         let lowest = self

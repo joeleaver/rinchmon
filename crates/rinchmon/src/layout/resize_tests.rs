@@ -171,3 +171,60 @@ fn there_is_no_card_to_resize_past_the_last() {
         None
     );
 }
+
+#[test]
+fn a_shared_edge_holds_its_whole_run_and_moves_what_a_card_of_it_grows_into() {
+    // Network grows left into Pressure, which is above Temperatures and
+    // not part of the run: Pressure makes room, Network stays on the edge.
+    let before = Layout::repaired([
+        place(Temperatures, 2, 6, 6, 3),
+        place(Network, 8, 4, 4, 5),
+        place(Pressure, 4, 2, 3, 4),
+    ]);
+    let after = before
+        .resized(0, Handle::Right, 6, 0, Edges::Shared)
+        .unwrap();
+    assert_eq!(cells(&after, Temperatures), (2, 6, 4, 3));
+    assert_eq!(cells(&after, Network), (6, 4, 6, 5));
+    assert_eq!(cells(&after, Pressure), (4, 9, 3, 4));
+    assert_valid(&after);
+}
+
+#[test]
+fn a_run_reaches_through_a_card_that_spans_two_on_the_other_side() {
+    // Disks, on the right, meets Temperatures; Network, also on the right,
+    // spans Temperatures and Pressure. Dragging Disks' left edge takes
+    // Temperatures, then Network through it, then Pressure through that.
+    let before = Layout::repaired([
+        place(Disks, 6, 0, 6, 3),
+        place(Temperatures, 0, 0, 6, 4),
+        place(Network, 6, 3, 6, 4),
+        place(Pressure, 0, 4, 6, 4),
+    ]);
+    let after = before
+        .resized(0, Handle::Left, 7, 0, Edges::Shared)
+        .unwrap();
+    assert_eq!(cells(&after, Disks), (7, 0, 5, 3));
+    assert_eq!(cells(&after, Temperatures), (0, 0, 7, 4));
+    assert_eq!(cells(&after, Network), (7, 3, 5, 4));
+    assert_eq!(cells(&after, Pressure), (0, 4, 7, 4));
+    assert_valid(&after);
+}
+
+#[test]
+fn a_corner_grown_down_into_a_card_of_its_run_pushes_that_card_down() {
+    // Pressure is below Temperatures in the run Network makes; the corner
+    // makes Temperatures taller into it, and Pressure makes room.
+    let before = Layout::repaired([
+        place(Temperatures, 0, 0, 6, 3),
+        place(Pressure, 0, 3, 6, 3),
+        place(Network, 6, 0, 6, 6),
+    ]);
+    let after = before
+        .resized(0, Handle::Corner, 7, 5, Edges::Shared)
+        .unwrap();
+    assert_eq!(cells(&after, Temperatures), (0, 0, 7, 5));
+    assert_eq!(cells(&after, Pressure), (0, 5, 7, 3));
+    assert_eq!(cells(&after, Network), (7, 0, 5, 6));
+    assert_valid(&after);
+}
