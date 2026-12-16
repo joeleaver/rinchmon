@@ -29,9 +29,14 @@ use crate::partition::Partition;
 ///   (`wg0`), or sharing both with another (`mon0` made on `wlp2s0`).
 ///   Its name is the admin's or udev's predictable one, not the order
 ///   devices are found in;
-/// - a GPU that is not on PCI, by its card's name (`card0`).
+/// - a GPU no device backs, one with no `device` link (vkms): a driver
+///   makes it in software, and its card's name (`card0`) is the only one
+///   it has.
 ///
-/// A disk backed by hardware with neither a unique carried id nor a
+/// A GPU backed by a device with no PCI slot (a system on a chip's v3d
+/// and vc4, a USB display adapter) has no key: its card's number follows
+/// the order drivers load in, and two such cards can swap from one boot
+/// to the next. A disk backed by hardware with neither a unique carried id nor a
 /// unique place (SAS without a `wwid`, Xen's and Hyper-V's disks, a place
 /// two disks share) has no key at all: its name (`sda`) follows the order
 /// disks are found in, and a key by it could mean another drive on the
@@ -62,7 +67,7 @@ pub enum DeviceKey {
     /// A GPU's PCI slot (`0000:03:00.0`).
     Pci(String),
     /// The kernel's name for the device (`loop0`, `wg0`, `card0`): only
-    /// for a disk no device backs, an interface, or a GPU not on PCI.
+    /// for a disk or GPU no device backs, or an interface.
     Name(String),
     /// A partition: the key of the disk it is on, and its number there
     /// ([`Partition::number`]), such as `wwid=eui.0025385b71b0a1c2,part=1`.
@@ -112,12 +117,12 @@ pub struct Present<'a> {
     /// For a partition, its number on its disk.
     pub partition: Option<u32>,
     /// Whether nothing may name it. Either its strongest key is not
-    /// known: its sort (a disk's or interface's) or a GPU's PCI slot
-    /// could not be read, its carried id could not be, or its place
-    /// could not be and it carries no id of its own. Or it is a disk
-    /// backed by hardware with neither a unique carried id nor a unique
-    /// place, or a partition of such a disk, or one whose disk or number
-    /// is not known. It is then saved by no key and found by none,
+    /// known: its sort (a disk's or interface's) or a GPU's PCI slot or
+    /// `device` link could not be read, its carried id could not be, or
+    /// its place could not be and it carries no id of its own. Or it is a
+    /// disk backed by hardware with neither a unique carried id nor a
+    /// unique place, or a partition of such a disk, or one whose disk or
+    /// number is not known, or a GPU backed by a device with no PCI slot. It is then saved by no key and found by none,
     /// though a selector (`disk:*/busy`) still takes it in.
     pub keyless: bool,
     /// What sort of device it is.
@@ -218,24 +223,29 @@ impl<'a> Present<'a> {
         present
     }
 
-    /// A GPU as names see it: by its PCI slot, or else its card's name.
+    /// A GPU as names see it: by its PCI slot, or, when no device backs
+    /// it, its card's name.
     ///
-    /// A GPU has no slot when its `device/uevent` holds no
-    /// `PCI_SLOT_NAME`, which `pci_uevent` (`drivers/pci/pci-driver.c`)
-    /// writes for every PCI device: a GPU on another bus (a system on a chip's
-    /// platform GPU, a USB display adapter), or a card with no device
-    /// behind it. That one is saved by its card's name. When its
-    /// `device/uevent` could not be read, its slot is not known and it
-    /// has no key: its card's number follows the order cards are found
-    /// in, and its slot would be its key once the read works.
+    /// A GPU has a slot when its `device/uevent` holds `PCI_SLOT_NAME`,
+    /// which `pci_uevent` (`drivers/pci/pci-driver.c`) writes for every
+    /// PCI device. One with no `device` link
+    /// ([`Gpu::has_device`]) is made by a driver in software (vkms), so
+    /// its card's name is its key, as a disk's is for one no device backs.
+    /// One backed by a device on another bus (a system on a chip's v3d
+    /// and vc4, a USB display adapter) has no key: its card's number
+    /// follows the order drivers load in, so two such cards can swap. When
+    /// its `device` link or `device/uevent` could not be read, its slot is
+    /// not known and it has no key either: its slot would be its key once
+    /// the read works.
     #[must_use]
     pub fn gpu(gpu: &'a Gpu) -> Self {
-        let (slot, unread) = match gpu.pci_slot() {
-            Ok(slot) => (slot, false),
-            Err(_) => (None, true),
+        let (slot, keyless) = match (gpu.pci_slot(), gpu.has_device()) {
+            (Ok(Some(slot)), _) => (Some(slot), false),
+            (Ok(None), Ok(false)) => (None, false),
+            (Ok(None), Ok(true)) | (Err(_), _) | (_, Err(_)) => (None, true),
         };
         Self {
-            keyless: unread,
+            keyless,
             ..Self::of(&Identity::NONE, slot, gpu.card(), Kind::Gpu)
         }
     }

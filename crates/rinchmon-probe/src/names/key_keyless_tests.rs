@@ -1,5 +1,5 @@
 //! Devices with no key: a sort or PCI slot that could not be read, and a
-//! disk backed by hardware that nothing of its own tells apart.
+//! disk or GPU backed by hardware that nothing of its own tells apart.
 
 use std::fmt::Write as _;
 use std::time::Instant;
@@ -125,23 +125,29 @@ fn an_interface_whose_sort_cannot_be_read_has_no_key_never_its_name() {
     );
 }
 
+/// `uevent` without its `PCI_SLOT_NAME` line, as a GPU on another bus
+/// writes it.
+fn without_slot(uevent: &std::path::Path) {
+    let without: String = std::fs::read_to_string(uevent)
+        .unwrap()
+        .lines()
+        .filter(|line| !line.starts_with("PCI_SLOT_NAME="))
+        .flat_map(|line| [line, "\n"])
+        .collect();
+    std::fs::write(uevent, without).unwrap();
+}
+
 #[test]
-fn a_gpu_whose_slot_cannot_be_read_has_no_key_and_one_not_on_pci_its_cards_name() {
+fn a_gpu_whose_slot_cannot_be_read_or_a_device_off_pci_backs_has_no_key() {
     let (dir, source) = copy_fixture("doc-intel-laptop");
     let drm = dir.path().join("sys/class/drm");
     // card0's `device/uevent` cannot be read (a directory: `EISDIR`).
     let unread = drm.join("card0/device/uevent");
     std::fs::remove_file(&unread).unwrap();
     std::fs::create_dir(&unread).unwrap();
-    // card1's says no PCI slot, as a GPU on another bus's does.
-    let uevent = drm.join("card1/device/uevent");
-    let without: String = std::fs::read_to_string(&uevent)
-        .unwrap()
-        .lines()
-        .filter(|line| !line.starts_with("PCI_SLOT_NAME="))
-        .flat_map(|line| [line, "\n"])
-        .collect();
-    std::fs::write(&uevent, without).unwrap();
+    // card1's says no PCI slot, as a GPU on another bus's does (a
+    // Raspberry Pi's v3d and vc4, whose card numbers can swap).
+    without_slot(&drm.join("card1/device/uevent"));
     let mut reader = GpuReader::new(&source);
     let gpus = reader.sample(Instant::now()).unwrap();
     let card = |name| gpus.iter().find(|gpu| gpu.card() == name).unwrap();
@@ -150,8 +156,32 @@ fn a_gpu_whose_slot_cannot_be_read_has_no_key_and_one_not_on_pci_its_cards_name(
     assert_eq!(card0.key(), None);
     assert!(!DeviceKey::Name(text("card0")).matches(&card0));
     assert_eq!(card("card1").pci_slot(), Ok(None));
+    assert_eq!(card("card1").has_device(), Ok(true));
+    let card1 = Present::gpu(card("card1"));
+    assert_eq!(card1.key(), None);
+    assert!(!DeviceKey::Name(text("card1")).matches(&card1));
+}
+
+#[test]
+fn a_gpu_no_device_backs_is_saved_by_its_cards_name_and_one_whose_link_dangles_by_none() {
+    let (dir, source) = copy_fixture("doc-intel-laptop");
+    let drm = dir.path().join("sys/class/drm");
+    // card0's `device` link is there but leads nowhere: a device backs
+    // it, but which is not known.
+    std::fs::remove_dir_all(drm.join("card0/device")).unwrap();
+    std::os::unix::fs::symlink("../../../devices/gone", drm.join("card0/device")).unwrap();
+    // card1 has no `device` link, as a card vkms makes in software.
+    std::fs::remove_dir_all(drm.join("card1/device")).unwrap();
+    let mut reader = GpuReader::new(&source);
+    let gpus = reader.sample(Instant::now()).unwrap();
+    let card = |name| gpus.iter().find(|gpu| gpu.card() == name).unwrap();
+    assert_eq!(card("card0").has_device(), Ok(true));
+    assert_eq!(Present::gpu(card("card0")).key(), None);
+    assert_eq!(card("card1").has_device(), Ok(false));
+    let card1 = Present::gpu(card("card1"));
+    assert_eq!(card1.key(), Some(DeviceKey::Name(text("card1"))));
     assert_eq!(
-        Present::gpu(card("card1")).key(),
-        Some(DeviceKey::Name(text("card1")))
+        DeviceKey::Name(text("card1")).find(gpus.iter().map(Present::gpu)),
+        Some(gpus.iter().position(|gpu| gpu.card() == "card1").unwrap())
     );
 }

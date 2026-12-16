@@ -81,9 +81,11 @@ pub enum BusySource {
     Clients,
 }
 
-/// What a card's `device/uevent` says of it.
+/// What a card's `device` link and `device/uevent` say of it.
 #[derive(Debug, Clone, Default)]
 struct Identity {
+    /// Whether it has a `device` link: a device backs it.
+    backed: bool,
     driver: Option<String>,
     pci_id: Option<String>,
     subsystem_id: Option<String>,
@@ -163,12 +165,27 @@ impl Gpu {
         }
     }
 
+    /// Whether a device backs the card: whether it has a `device` link
+    /// (`device_add_class_symlinks` in `drivers/base/core.c` makes one
+    /// for a card a device in the device tree backs). A card a driver
+    /// makes in software (vkms) has none.
+    ///
+    /// # Errors
+    ///
+    /// As for [`driver`](Self::driver).
+    pub fn has_device(&self) -> Result<bool, Unavailable> {
+        self.identity
+            .as_ref()
+            .map(|identity| identity.backed)
+            .map_err(|error| *error)
+    }
+
     /// The kernel driver bound to it (`amdgpu`, `i915`).
     ///
     /// # Errors
     ///
-    /// Why its `device/uevent` could not be read, as for the other fields
-    /// read from it.
+    /// Why its `device` link could not be read, or its `device/uevent`
+    /// could not be, as for the other fields read from it.
     pub fn driver(&self) -> Result<Option<&str>, Unavailable> {
         self.identity(|identity| &identity.driver)
     }
@@ -372,12 +389,17 @@ impl Gpu {
     /// `device/uevent`, its name, and its hwmon chip.
     fn discover(card: String, card_dir: &Path, pci_ids: &mut PciIds) -> Self {
         let device = card_dir.join("device");
-        let identity = match sysfs::read_text(&device.join("uevent")) {
-            None => Ok(Identity::default()),
-            Some(Err(error)) => Err(error),
-            Some(Ok(uevent)) => {
+        let backed = sysfs::has_device_link(&device);
+        let identity = match backed.map(|_| sysfs::read_text(&device.join("uevent"))) {
+            Err(error) | Ok(Some(Err(error))) => Err(error),
+            Ok(None) => Ok(Identity {
+                backed: backed == Ok(true),
+                ..Identity::default()
+            }),
+            Ok(Some(Ok(uevent))) => {
                 let field = |key| uevent_value(&uevent, key).map(str::to_owned);
                 Ok(Identity {
+                    backed: true,
                     driver: field("DRIVER"),
                     pci_id: field("PCI_ID"),
                     subsystem_id: field("PCI_SUBSYS_ID"),
