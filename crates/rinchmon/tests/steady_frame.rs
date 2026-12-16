@@ -314,7 +314,7 @@ fn steady_on(machine: &str) {
             .take(&handoff)
             .unwrap_or_else(|| panic!("{machine}: each sample is new"));
         latest.clone_from(mailbox.frame());
-        store.clone_from(mailbox.store());
+        store.catch_up(mailbox.store());
         drop(mailbox);
         // Every row that has children is open, as far as a reader can open
         // them: from the first sample, before the measure.

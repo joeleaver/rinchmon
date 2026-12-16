@@ -3,6 +3,21 @@
 //! A graph keeps the last few minutes of a statistic. [`History`] holds them
 //! in a ring that is allocated once, when it is made, and never grows: once
 //! it is full, each new sample overwrites the oldest.
+//!
+//! A copy of a history is brought up to date with [`History::catch_up`],
+//! which copies only the samples pushed since the copy was made: what it
+//! costs depends on how many samples are new, not on the capacity.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// The number the next run of pushes is given. Each history starts a run
+/// when it is made and when it is cleared.
+static RUNS: AtomicU64 = AtomicU64::new(0);
+
+/// A number no other run has had.
+fn next_run() -> u64 {
+    RUNS.fetch_add(1, Ordering::Relaxed)
+}
 
 /// The last `capacity` samples pushed, oldest first.
 ///
@@ -10,7 +25,7 @@
 /// writes in place, and iterating borrows.
 ///
 /// [`push`]: History::push
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub struct History<T> {
     /// The ring's storage. Its length is the capacity.
     slots: Box<[T]>,
@@ -20,6 +35,20 @@ pub struct History<T> {
     len: usize,
     /// How many samples were ever pushed.
     pushed: u64,
+    /// Which run of pushes it holds: a copy holds its source's, and a
+    /// history that is made or cleared starts a new one.
+    run: u64,
+}
+
+/// Two histories are equal when they hold the same samples in the same
+/// ring, whichever run they came from.
+impl<T: PartialEq> PartialEq for History<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.slots == other.slots
+            && self.next == other.next
+            && self.len == other.len
+            && self.pushed == other.pushed
+    }
 }
 
 impl<T: Copy + Default> History<T> {
@@ -34,6 +63,7 @@ impl<T: Copy + Default> History<T> {
             next: 0,
             len: 0,
             pushed: 0,
+            run: next_run(),
         }
     }
 }
@@ -45,6 +75,7 @@ impl<T: Copy> Clone for History<T> {
             next: self.next,
             len: self.len,
             pushed: self.pushed,
+            run: self.run,
         }
     }
 
@@ -55,6 +86,7 @@ impl<T: Copy> Clone for History<T> {
         self.next = source.next;
         self.len = source.len;
         self.pushed = source.pushed;
+        self.run = source.run;
     }
 }
 
@@ -72,6 +104,45 @@ impl<T: Copy> History<T> {
         self.next = 0;
         self.len = 0;
         self.pushed = 0;
+        self.run = next_run();
+    }
+
+    /// Makes this history equal to `source`, copying only the samples
+    /// `source` was pushed since this was last a copy of it.
+    ///
+    /// This history must be a copy of `source` (made by [`Clone`] or by
+    /// `catch_up`) that has not been pushed to since: the window's copy of
+    /// the sampler's histories, say. Anything else (a history of another
+    /// run, one `source` has dropped samples of since, or one of another
+    /// capacity) is copied whole, as by [`Clone::clone_from`]. Either way
+    /// nothing is allocated when the capacities are the same.
+    pub fn catch_up(&mut self, source: &Self) {
+        match self.behind(source) {
+            Some(new) => {
+                for index in source.len - new..source.len {
+                    self.push(source.slots[source.slot_of(index)]);
+                }
+            }
+            None => self.clone_from(source),
+        }
+    }
+
+    /// Whether this is a copy of `source` that [`catch_up`] brings up to
+    /// date by copying only the samples pushed since.
+    ///
+    /// [`catch_up`]: History::catch_up
+    #[must_use]
+    pub fn follows(&self, source: &Self) -> bool {
+        self.behind(source).is_some()
+    }
+
+    /// How many samples behind `source` this copy is, when it is a copy
+    /// of the same run and of the same capacity that `source` still holds
+    /// every sample it lacks.
+    fn behind(&self, source: &Self) -> Option<usize> {
+        let new = usize::try_from(source.pushed.checked_sub(self.pushed)?).ok()?;
+        (self.run == source.run && self.slots.len() == source.slots.len() && new <= source.len)
+            .then_some(new)
     }
 
     /// How many samples were ever pushed, the dropped ones included: the
@@ -179,89 +250,5 @@ impl<T: Copy> DoubleEndedIterator for Iter<'_, T> {
 impl<T: Copy> ExactSizeIterator for Iter<'_, T> {}
 
 #[cfg(test)]
-mod tests {
-    use super::History;
-
-    fn collect(history: &History<u32>) -> Vec<u32> {
-        history.iter().collect()
-    }
-
-    #[test]
-    fn an_empty_history_has_nothing() {
-        let history = History::<u32>::new(3);
-        assert!(history.is_empty());
-        assert_eq!(history.len(), 0);
-        assert_eq!(history.capacity(), 3);
-        assert_eq!(history.latest(), None);
-        assert_eq!(history.get(0), None);
-        assert_eq!(collect(&history), Vec::<u32>::new());
-    }
-
-    #[test]
-    fn it_keeps_samples_oldest_first_until_full() {
-        let mut history = History::new(3);
-        history.push(1);
-        history.push(2);
-        assert_eq!(collect(&history), [1, 2]);
-        assert_eq!(history.latest(), Some(2));
-        assert_eq!(history.get(0), Some(1));
-        assert_eq!(history.get(2), None);
-        history.push(3);
-        assert_eq!(collect(&history), [1, 2, 3]);
-        assert_eq!(history.len(), 3);
-    }
-
-    #[test]
-    fn a_full_history_wraps_and_drops_the_oldest() {
-        let mut history = History::new(3);
-        for sample in 1..=7 {
-            history.push(sample);
-        }
-        assert_eq!(collect(&history), [5, 6, 7]);
-        assert_eq!(history.len(), 3);
-        assert_eq!(history.latest(), Some(7));
-        assert_eq!(history.get(0), Some(5));
-        assert_eq!(history.get(2), Some(7));
-        assert_eq!(history.get(3), None);
-        assert_eq!(history.iter().rev().collect::<Vec<_>>(), [7, 6, 5]);
-    }
-
-    #[test]
-    fn iterating_from_both_ends_meets_in_the_middle() {
-        let mut history = History::new(4);
-        for sample in 1..=6 {
-            history.push(sample);
-        }
-        let mut iter = history.iter();
-        assert_eq!(iter.len(), 4);
-        assert_eq!(iter.next(), Some(3));
-        assert_eq!(iter.next_back(), Some(6));
-        assert_eq!(iter.len(), 2);
-        assert_eq!(iter.next(), Some(4));
-        assert_eq!(iter.next_back(), Some(5));
-        assert_eq!(iter.next(), None);
-        assert_eq!(iter.next_back(), None);
-    }
-
-    #[test]
-    fn it_never_grows() {
-        let mut history = History::new(5);
-        let storage = history.slots.as_ptr();
-        for sample in 0..1000 {
-            history.push(sample);
-        }
-        assert_eq!(history.capacity(), 5);
-        assert_eq!(history.slots.len(), 5);
-        assert!(std::ptr::eq(storage, history.slots.as_ptr()));
-        assert_eq!(collect(&history), [995, 996, 997, 998, 999]);
-    }
-
-    #[test]
-    fn a_zero_capacity_keeps_the_latest_sample() {
-        let mut history = History::new(0);
-        assert_eq!(history.capacity(), 1);
-        history.push(1);
-        history.push(2);
-        assert_eq!(collect(&history), [2]);
-    }
-}
+#[path = "history_tests.rs"]
+mod tests;

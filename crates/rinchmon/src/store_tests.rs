@@ -235,3 +235,44 @@ fn a_copy_holds_the_same_histories_as_gpus_come_and_go() {
     assert_eq!(copy.gpus.len(), 1);
     assert!(same(&store.clone(), &store));
 }
+
+#[test]
+fn a_copy_caught_up_on_every_ring_is_the_store() {
+    let mut store = Store::new(6);
+    let mut window = Store::new(6);
+    // The GPUs a sample has: they come, go and change places; a ring is
+    // answered after one sample or several, and once after more samples
+    // than the rings hold.
+    let gpus: [&[&str]; 7] = [
+        &[],
+        &["card0"],
+        &["card0", "card1"],
+        &["card1", "card0"],
+        &["card1"],
+        &["card0", "card1"],
+        &[],
+    ];
+    let mut generation = 0;
+    for (step, list) in (0_u32..40).zip(gpus.iter().cycle()) {
+        let mut sample = frame(list, f64::from(step));
+        if step % 7 == 0 || step % 7 == 3 {
+            generation += 1;
+        }
+        sample.gpus.generation = generation;
+        store.record(&sample, SystemTime::now());
+        let answered = match step {
+            10..=18 => step == 18,
+            _ => step % 3 != 1,
+        };
+        if answered {
+            window.catch_up(&store);
+            // Gaps are NaN, which equals nothing: compared as written out,
+            // which also shows each copy following its history's run.
+            assert_eq!(
+                format!("{window:?}"),
+                format!("{store:?}"),
+                "after sample {step}"
+            );
+        }
+    }
+}

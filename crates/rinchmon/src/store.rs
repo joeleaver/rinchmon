@@ -89,6 +89,15 @@ impl Clone for GpuHistory {
     }
 }
 
+impl GpuHistory {
+    /// Brings this copy of `source` up to date: only the samples pushed
+    /// since are copied, when it is a copy of the same GPU's ring.
+    fn catch_up(&mut self, source: &Self) {
+        self.key.clone_from(&source.key);
+        self.busy.catch_up(&source.busy);
+    }
+}
+
 impl Clone for Store {
     fn clone(&self) -> Self {
         let mut store = Self::new(self.capacity());
@@ -110,12 +119,43 @@ impl Clone for Store {
         self.latest = source.latest;
         self.memory_had.clone_from(&source.memory_had);
         self.temperatures_had.clone_from(&source.temperatures_had);
-        self.biggest.copy_from(&source.biggest);
+        self.biggest.clone_from(&source.biggest);
         self.process.clone_from(&source.process);
     }
 }
 
 impl Store {
+    /// Brings this copy of `source` up to date, as the window does on each
+    /// ring: each history copies only the samples pushed since it last
+    /// caught up ([`History::catch_up`]), so what a ring costs depends on
+    /// how many samples are new, not on how long the histories are. Once
+    /// the GPUs are the same and the capacity is, it allocates nothing.
+    ///
+    /// This store must not be recorded into: it is a copy.
+    pub fn catch_up(&mut self, source: &Self) {
+        self.load.catch_up(&source.load);
+        self.memory.catch_up(&source.memory);
+        self.pressure.catch_up(&source.pressure);
+        self.disks.catch_up(&source.disks);
+        self.net.catch_up(&source.net);
+        self.temperatures.catch_up(&source.temperatures);
+        // A GPU's ring keeps its run as GPUs come and go, so one at a new
+        // place is still copied only from where this copy was.
+        self.gpus.truncate(source.gpus.len());
+        for (at, gpu) in source.gpus.iter().enumerate() {
+            match self.gpus.get_mut(at) {
+                Some(copy) => copy.catch_up(gpu),
+                None => self.gpus.push(gpu.clone()),
+            }
+        }
+        self.gpus_generation = source.gpus_generation;
+        self.latest = source.latest;
+        self.memory_had.catch_up(&source.memory_had);
+        self.temperatures_had.catch_up(&source.temperatures_had);
+        self.biggest.catch_up(&source.biggest);
+        self.process.catch_up(&source.process);
+    }
+
     /// Empty histories of `capacity` samples each.
     #[must_use]
     pub fn new(capacity: usize) -> Self {

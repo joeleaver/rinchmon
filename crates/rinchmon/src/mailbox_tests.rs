@@ -42,7 +42,7 @@ fn a_stalled_window_is_rung_once_and_loses_no_sample() {
     {
         let mailbox = reader.take(&handoff).expect("a new sample");
         assert_eq!(mailbox.posted(), 5);
-        window.clone_from(mailbox.store());
+        window.catch_up(mailbox.store());
     }
     let points = programs(&window);
     assert_eq!(points.len(), 5, "every sample is in the history");
@@ -59,7 +59,7 @@ fn a_stalled_window_is_rung_once_and_loses_no_sample() {
     });
     assert_eq!(rings, [1, 6]);
     let mailbox = reader.take(&handoff).expect("a new sample");
-    window.clone_from(mailbox.store());
+    window.catch_up(mailbox.store());
     assert_eq!(programs(&window).len(), 6);
 }
 
@@ -97,7 +97,7 @@ fn a_window_stalled_behind_a_running_sampler_finds_every_sample() {
     let mut window = Store::new(1_000);
     let posted = {
         let mailbox = reader.take(&handoff).expect("samples were posted");
-        window.clone_from(mailbox.store());
+        window.catch_up(mailbox.store());
         mailbox.posted()
     };
     drop(sampler);
