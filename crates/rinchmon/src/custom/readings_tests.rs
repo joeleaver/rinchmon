@@ -191,7 +191,7 @@ fn a_list_the_set_names_resolves_again_when_it_changes_and_others_do_not() {
 }
 
 #[test]
-fn a_class_that_cannot_be_listed_keeps_its_layout_and_a_new_set_waits_for_it() {
+fn a_class_that_cannot_be_listed_keeps_its_devices_through_a_new_set() {
     let (dir, source) = copy_fixture("desktop-32-threads");
     let mut sampled = Sampled::new(Collectors::new(&source));
     let mut wanted = Wanted::new();
@@ -206,7 +206,10 @@ fn a_class_that_cannot_be_listed_keeps_its_layout_and_a_new_set_waits_for_it() {
     );
     sampled.want(&wanted, 1);
     let generation = sampled.frame.custom.generation();
-    let disks = sampled.frame.custom.of(each).len();
+    let ids =
+        |sampled: &Sampled| -> Vec<u64> { sampled.frame.custom.of(each).map(Sensor::id).collect() };
+    let devices = ids(&sampled);
+    assert!(!devices.is_empty(), "the fixture has disks");
     let path = dir.path().join("proc/diskstats");
     let stats = std::fs::read_to_string(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
@@ -216,7 +219,7 @@ fn a_class_that_cannot_be_listed_keeps_its_layout_and_a_new_set_waits_for_it() {
         generation,
         "nothing to resolve against"
     );
-    assert_eq!(sampled.frame.custom.of(each).len(), disks);
+    assert_eq!(ids(&sampled), devices);
     assert!(
         sampled
             .frame
@@ -226,15 +229,47 @@ fn a_class_that_cannot_be_listed_keeps_its_layout_and_a_new_set_waits_for_it() {
         "gaps"
     );
 
-    sampled.want(&wanted, 2);
-    assert_eq!(sampled.states(each), [State::Unlisted]);
-    assert_eq!(sampled.states(named), [State::Unlisted]);
+    // A new set while the disks cannot be listed: each want the old set
+    // had keeps the devices it had, and their rings, as gaps.
+    let mut more = wanted.clone();
+    let new = more.push(Want::name(name("disk:*/read-rate"), Keep::History));
+    sampled.want(&more, 2);
+    assert_ne!(sampled.frame.custom.generation(), generation, "resolved");
+    assert_eq!(ids(&sampled), devices, "one failed read erases no history");
+    assert!(
+        sampled
+            .states(each)
+            .iter()
+            .all(|state| *state == State::Present)
+    );
+    assert!(matches!(
+        sampled.states(named)[..],
+        [State::NotPresent { last_seen: Some(seen), .. }] if seen.name == "sdz"
+    ));
+    assert!(
+        sampled
+            .frame
+            .custom
+            .of(each)
+            .all(|sensor| sensor.value().is_nan())
+    );
+    assert_eq!(
+        sampled.states(new),
+        [State::Unlisted],
+        "a want with no devices yet waits for the list"
+    );
+
     std::fs::write(&path, stats).unwrap();
     sampled.step();
     assert_eq!(
-        sampled.frame.custom.of(each).len(),
-        disks,
-        "resolved once listed"
+        ids(&sampled),
+        devices,
+        "resolved again once listed, by handle"
+    );
+    assert_eq!(
+        sampled.frame.custom.of(new).len(),
+        devices.len(),
+        "and the new want finds them"
     );
     assert!(matches!(
         sampled.states(named)[..],

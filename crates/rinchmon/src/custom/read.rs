@@ -42,7 +42,11 @@ fn item(
             let (interface, rates) = sample.interfaces.ok()?.get(index)?;
             net(interface, rates, quantity)
         }
-        Class::Gpu => gpu(&gpus.list.get(index)?.values, quantity),
+        Class::Gpu => {
+            // A layout kept while the GPUs cannot be listed reads nothing.
+            sample.gpus.ok()?;
+            gpu(&gpus.list.get(index)?.values, quantity)
+        }
     }
 }
 

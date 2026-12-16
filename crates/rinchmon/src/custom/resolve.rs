@@ -129,6 +129,18 @@ pub(super) fn resolve(
         let quantity = want.quantity();
         let class = quantity.class();
         let listed = devices[class_index(class)].as_ref();
+        let total =
+            matches!(want.what(), What::Name(name) if matches!(name.device(), Device::Total));
+        // A class that cannot be listed now keeps the devices an equal want
+        // had: one failed read erases no history. It is resolved again once
+        // the list reads, as the readings see its generation move.
+        if listed.is_err() && !total && build.keep_earlier(want) {
+            build.spans.push(Span {
+                start,
+                len: build.sensors.len() - start,
+            });
+            continue;
+        }
         match want.what() {
             What::Name(name) => match (name.device(), listed) {
                 (Device::Total, _) => {
@@ -287,6 +299,36 @@ impl Build<'_, '_> {
                 with: with.into_boxed_slice(),
             });
         }
+    }
+
+    /// Adds the sensors an equal want had in the old layout, as they were,
+    /// for a want whose class cannot be listed now: they keep their ids,
+    /// and so their rings, until the list reads and they are resolved
+    /// again. Their values are gaps meanwhile, as nothing of the class is
+    /// read. Whether an equal want was there to take them from.
+    fn keep_earlier(&mut self, want: &Want) -> bool {
+        let (old, old_wanted) = (self.old, self.old_wanted);
+        let Some(span) = old_wanted
+            .wants()
+            .iter()
+            .zip(old.spans.iter())
+            .filter(|(old_want, _)| old_want.what() == want.what())
+            .map(|(_, span)| span.start..span.start + span.len)
+            .find(|span| span.clone().all(|at| !self.used[at]))
+        else {
+            return false;
+        };
+        for at in span {
+            self.used[at] = true;
+            self.sensors.push(Entry {
+                kept: Kept::Latest,
+                ..old.sensors[at]
+            });
+            self.keys.push(old.keys[at].clone());
+            self.seen.push(old.seen[at].clone());
+            self.collisions.push(old.collisions[at].clone());
+        }
+        true
     }
 
     /// The old layout's sensor of a want equal to `want` that follows
