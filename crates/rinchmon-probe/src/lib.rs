@@ -39,6 +39,7 @@ pub mod load_figures;
 pub mod memory;
 mod mountinfo;
 pub mod mounts;
+pub mod names;
 pub mod net;
 mod parse;
 pub mod place;
