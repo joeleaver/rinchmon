@@ -129,8 +129,14 @@ fn trees_hold_steady_under_process_churn() {
         .app
         .query_all(".rinchmon-apptree-row[data-depth=\"1\"]")
         .len();
-    eprintln!("{apps} apps opened, {opened} process rows shown");
-    assert!(opened > 10, "only {opened} process rows shown");
+    let room = Room::measure(&paced.app);
+    eprintln!("{apps} apps opened, {opened} process rows shown, {room}");
+    assert!(room.slots > 0, "the trees show no rows: {room}");
+    assert!(
+        opened >= room.slots / 2,
+        "only {opened} process rows shown, {room}: at least {} wanted",
+        room.slots / 2
+    );
     for _ in 0..WARM_UP {
         round(&mut paced);
         paced.look();
@@ -186,6 +192,70 @@ fn trees_hold_steady_under_process_churn() {
          process churn: {nodes:?}",
         WINDOW * WINDOWS
     );
+}
+
+/// How many rows the Load and Memory trees' lists have room for, and what
+/// that was measured from. The trees mount only the rows their lists show
+/// (and a few beyond), so how many process rows the soak can open follows
+/// the lists' heights, and those the window's: at least half the rows the
+/// lists show are to be processes.
+struct Room {
+    /// Rows the two lists show, together.
+    slots: usize,
+    /// Load's list's height.
+    load: f32,
+    /// Memory's list's height.
+    mem: f32,
+    /// A row's height, as the stylesheet sets it
+    /// (`--rinchmon-tree-row-height`), read from a mounted process row.
+    row: f32,
+}
+
+impl Room {
+    /// The room in `app`'s trees, once a process row is mounted; none
+    /// before.
+    fn measure(app: &TestApp) -> Self {
+        let row = app
+            .query_all(".rinchmon-apptree-row[data-depth=\"1\"]")
+            .first()
+            .map_or(0.0, |process| app.bounds(process).height);
+        let shown = |area: &str| {
+            app.bounds(format!("[data-area={area}] .rinch-vlist").as_str())
+                .height
+        };
+        let (load, mem) = (shown("load"), shown("mem"));
+        let slots = if row > 0.0 {
+            rows_in(load, row) + rows_in(mem, row)
+        } else {
+            0
+        };
+        Self {
+            slots,
+            load,
+            mem,
+            row,
+        }
+    }
+}
+
+impl std::fmt::Display for Room {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "room for {} rows (lists {} and {} high, rows {})",
+            self.slots, self.load, self.mem, self.row
+        )
+    }
+}
+
+/// How many whole rows `row` high fit in `height`.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a list's height over a row's, floored: a few dozen at most, and neither is negative"
+)]
+fn rows_in(height: f32, row: f32) -> usize {
+    (height / row).floor().max(0.0) as usize
 }
 
 /// Opens every app in the tree of `area` (`load` or `mem`) and returns how
