@@ -44,6 +44,7 @@ mod repair_tests;
 mod resize;
 #[cfg(test)]
 mod resize_tests;
+mod shown;
 mod stock;
 #[cfg(test)]
 mod stock_tests;
