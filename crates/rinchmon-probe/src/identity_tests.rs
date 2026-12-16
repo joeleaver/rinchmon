@@ -180,3 +180,50 @@ fn a_link_that_leads_nowhere_is_no_device() {
     // A dangling link is a device that went away while it was read.
     assert_eq!(of(&disks(&source), "vdb").place, None);
 }
+
+#[test]
+fn a_scsi_wwid_that_fails_with_enxio_is_none_and_other_failures_say_why() {
+    let enxio = std::io::Error::from_raw_os_error(rustix::io::Errno::NXIO.raw_os_error());
+    assert_eq!(scsi_wwid(Err(enxio)), None);
+    let missing = std::io::Error::from(ErrorKind::NotFound);
+    assert_eq!(scsi_wwid(Err(missing)), None);
+    let denied = std::io::Error::from(ErrorKind::PermissionDenied);
+    assert_eq!(
+        scsi_wwid(Err(denied)),
+        Some(Err(Unavailable::Unreadable(ErrorKind::PermissionDenied)))
+    );
+    assert_eq!(
+        scsi_wwid(Ok("naa.5000c500a1b2c3d4\n".into())),
+        Some(Ok("naa.5000c500a1b2c3d4".into()))
+    );
+    assert_eq!(scsi_wwid(Ok("\n".into())), None);
+}
+
+#[test]
+fn a_new_diskseq_under_the_same_name_is_a_new_drive_described_again() {
+    let (dir, source) = copy_fixture("doc-device-ids");
+    let vda = dir.path().join("sys/class/block/vda");
+    std::fs::write(vda.join("diskseq"), "7\n").unwrap();
+    let mut reader = DiskReader::new(&source);
+    let serial = |reader: &mut DiskReader| {
+        let disk = reader
+            .sample()
+            .unwrap()
+            .iter()
+            .find(|disk| disk.stat.name == "vda");
+        disk.unwrap().identity.carried.clone()
+    };
+    let first = serial(&mut reader);
+    // The same drive: what was found when it appeared is kept.
+    std::fs::write(vda.join("serial"), "another\n").unwrap();
+    assert_eq!(serial(&mut reader), first);
+    // Another drive in its place.
+    std::fs::write(vda.join("diskseq"), "8\n").unwrap();
+    assert_eq!(
+        serial(&mut reader),
+        Some(Ok(Carried::Serial {
+            model: None,
+            serial: "another".to_owned(),
+        }))
+    );
+}

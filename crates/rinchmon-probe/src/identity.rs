@@ -50,8 +50,8 @@ pub struct Identity {
 }
 
 /// Why a `device` link was there but led outside the device tree, which
-/// the kernel never makes: the entry is not what sysfs writes.
-const NOT_A_DEVICE: Unavailable = Unavailable::Malformed { line: 1 };
+/// the kernel never makes: there is no place in it to read.
+const NOT_A_DEVICE: Unavailable = Unavailable::Unreadable(ErrorKind::InvalidData);
 
 /// The tree of every device, `/sys/devices` under a source's root, with
 /// links resolved, to find a device's place in.
@@ -91,12 +91,15 @@ impl Identity {
     /// A whole disk's identity, from its `/sys/class/block` entry `block`.
     ///
     /// Its `wwid` is the namespace's own attribute for NVM Express, and the SCSI
-    /// device's (`device/wwid`) for SATA and SAS drives. Without one, a
+    /// device's (`device/wwid`) for SATA and SAS drives. A SCSI device
+    /// whose identification page (VPD `0x83`) was never read, as with most
+    /// USB sticks and card readers, still has the file, but reading it
+    /// fails with `ENXIO` (`scsi_vpd_lun_id`): it carries no `wwid`. Without one, a
     /// serial is the disk's own `serial` (virtio) or its device's
     /// (`device/serial`: an NVM Express controller's, an MMC or SD card's).
     pub(crate) fn of_disk(block: &Path, model: Option<&str>, tree: &DeviceTree) -> Self {
         let wwid = sysfs::read_text(&block.join("wwid"))
-            .or_else(|| sysfs::read_text(&block.join("device/wwid")));
+            .or_else(|| scsi_wwid(std::fs::read_to_string(block.join("device/wwid"))));
         let carried = match wwid {
             Some(wwid) => Some(wwid.map(Carried::Wwid)),
             None => sysfs::read_text(&block.join("serial"))
@@ -131,6 +134,23 @@ impl Identity {
             carried,
             place: tree.place_of(&dir.join("device")),
         }
+    }
+}
+
+/// A SCSI device's `wwid` from reading its attribute: `None` when it has
+/// none, which is a missing file, an empty one, or a read failing with
+/// `ENXIO` for a device without an identification page.
+fn scsi_wwid(read: std::io::Result<String>) -> Option<Result<String, Unavailable>> {
+    match read {
+        Ok(text) => {
+            let text = text.trim();
+            (!text.is_empty()).then(|| Ok(text.to_owned()))
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
+        Err(error) if rustix::io::Errno::from_io_error(&error) == Some(rustix::io::Errno::NXIO) => {
+            None
+        }
+        Err(error) => Some(Err(Unavailable::from(&error))),
     }
 }
 

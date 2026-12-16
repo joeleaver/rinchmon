@@ -283,8 +283,37 @@ pub struct DiskReader {
     buf: String,
     stats: Vec<DiskStat>,
     disks: Vec<Disk>,
-    /// Each disk's `size` attribute, in the same order as `disks`.
-    size_paths: Vec<PathBuf>,
+    /// Each disk's attributes read on every sample, in the same order as
+    /// `disks`.
+    paths: Vec<DiskPaths>,
+}
+
+/// A disk's `/sys/class/block` entry and the attributes read from it on
+/// every sample.
+#[derive(Debug)]
+struct DiskPaths {
+    /// The entry.
+    block: PathBuf,
+    /// Its `size`.
+    size: PathBuf,
+    /// Its `diskseq` (Linux 5.15): a number the kernel never gives two
+    /// disks, so a new drive under an old name and numbers (another USB
+    /// stick in the same port) is seen as new.
+    diskseq: PathBuf,
+    /// The `diskseq` it had when it was described: `None` when it has
+    /// none, or it has not been read.
+    seq: Option<u64>,
+}
+
+impl DiskPaths {
+    fn new(block: PathBuf) -> Self {
+        Self {
+            size: block.join("size"),
+            diskseq: block.join("diskseq"),
+            block,
+            seq: None,
+        }
+    }
 }
 
 impl DiskReader {
@@ -298,7 +327,7 @@ impl DiskReader {
             buf: String::new(),
             stats: Vec::new(),
             disks: Vec::new(),
-            size_paths: Vec::new(),
+            paths: Vec::new(),
         }
     }
 
@@ -329,8 +358,14 @@ impl DiskReader {
         } else {
             self.rebuild();
         }
-        for (disk, path) in self.disks.iter_mut().zip(&self.size_paths) {
-            disk.size_bytes = sysfs::read_value::<u64>(path, &mut self.buf)
+        for (disk, paths) in self.disks.iter_mut().zip(&mut self.paths) {
+            if let Some(Ok(seq)) = sysfs::read_optional::<u64>(&paths.diskseq, &mut self.buf) {
+                if paths.seq.is_some_and(|known| known != seq) {
+                    *disk = Disk::describe(&paths.block, disk.stat.clone(), &self.tree);
+                }
+                paths.seq = Some(seq);
+            }
+            disk.size_bytes = sysfs::read_value::<u64>(&paths.size, &mut self.buf)
                 .map(|sectors| sectors.saturating_mul(SECTOR_BYTES));
         }
         Ok(&self.disks)
@@ -340,19 +375,19 @@ impl DiskReader {
     /// known of devices still present and describing new ones.
     fn rebuild(&mut self) {
         let mut known = std::mem::take(&mut self.disks);
-        let mut known_paths = std::mem::take(&mut self.size_paths);
+        let mut known_paths = std::mem::take(&mut self.paths);
         for stat in &self.stats {
             if let Some(at) = known.iter().position(|disk| disk.stat.same_device(stat)) {
                 let mut disk = known.swap_remove(at);
                 disk.stat.counters = stat.counters;
                 self.disks.push(disk);
-                self.size_paths.push(known_paths.swap_remove(at));
+                self.paths.push(known_paths.swap_remove(at));
             } else {
                 // A name with `/` (`cciss/c0d0`) has `!` in its place in sysfs.
                 let block = self.block_dir.join(stat.name.replace('/', "!"));
-                self.size_paths.push(block.join("size"));
                 self.disks
                     .push(Disk::describe(&block, stat.clone(), &self.tree));
+                self.paths.push(DiskPaths::new(block));
             }
         }
     }
