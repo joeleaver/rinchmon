@@ -17,7 +17,7 @@ use rinchmon_probe::names::{Class, Device, DeviceKey, Present};
 use rinchmon_probe::sampler::Sample;
 
 use super::layout::{
-    Entry, Follows, Kept, Layout, MAX_KEPT, OverCap, RingOf, Slot, Span, next_number,
+    Began, Entry, Follows, Kept, Layout, MAX_KEPT, OverCap, RingOf, Slot, Span, next_number,
 };
 use super::want::What;
 use super::{Keep, SeenAs, Want, Wanted};
@@ -60,6 +60,15 @@ fn devices<'a>(sample: &Sample<'a>, class: Class) -> Result<Listed<'a>, Unavaila
     }
 }
 
+/// The probe's handle for the device at `index` of `class` in `sample`.
+fn handle(sample: &Sample<'_>, class: Class, index: usize) -> Option<Handle> {
+    match class {
+        Class::Disk => Some(sample.disks.ok()?.items().get(index)?.handle),
+        Class::Net => Some(sample.interfaces.ok()?.items().get(index)?.handle),
+        Class::Gpu => Some(sample.gpus.ok()?.get(index)?.handle()),
+    }
+}
+
 /// How the device at `index` of `class` in `sample` is seen now.
 fn seen(sample: &Sample<'_>, class: Class, index: usize) -> Option<SeenAs> {
     match class {
@@ -95,7 +104,8 @@ fn seen(sample: &Sample<'_>, class: Class, index: usize) -> Option<SeenAs> {
 /// `wanted`, resolved against `sample`'s devices. `old` is the layout
 /// resolved before, of `old_wanted`: a sensor of an equal want that
 /// [follows](Follows) the same thing keeps its id, and so its ring, and
-/// how its device was last seen.
+/// how its device was last seen, unless it is a name that now finds a
+/// device with another handle than its ring was recording.
 pub(super) fn resolve(
     wanted: &Wanted,
     old_wanted: &Wanted,
@@ -213,16 +223,36 @@ impl Build<'_, '_> {
         key: Option<DeviceKey>,
         seen: Option<SeenAs>,
     ) {
-        let earlier = self.earlier(want, follows);
-        let id = earlier.map_or_else(next_number, |at| self.old.sensors[at].id);
-        let seen = seen
-            .or_else(|| earlier.and_then(|at| self.old.seen[at].clone()))
-            .or_else(|| want.seen_as().cloned());
+        let found = match slot {
+            Slot::Item { index, quantity } => handle(self.sample, quantity.class(), index),
+            Slot::Total(_) | Slot::Absent(_) | Slot::Unlisted(_) => None,
+        };
+        let earlier = self
+            .earlier(want, follows)
+            .map(|at| (at, self.old.sensors[at]));
+        // A name that finds another device than its ring was recording
+        // starts a new sensor: the ring holds one device's history alone.
+        let replaced = earlier.is_some_and(
+            |(_, entry)| matches!((entry.device, found), (Some(was), Some(now)) if was != now),
+        );
+        let (id, began, device, earlier_seen) = match earlier {
+            Some((at, entry)) if !replaced => (
+                entry.id,
+                entry.began,
+                found.or(entry.device),
+                self.old.seen[at].clone(),
+            ),
+            Some(_) => (next_number(), Began::NewDevice, found, None),
+            None => (next_number(), Began::Fresh, found, None),
+        };
+        let seen = seen.or(earlier_seen).or_else(|| want.seen_as().cloned());
         self.sensors.push(Entry {
             slot,
             id,
             follows,
             kept: Kept::Latest,
+            device,
+            began,
         });
         self.keys.push(key);
         self.seen.push(seen);

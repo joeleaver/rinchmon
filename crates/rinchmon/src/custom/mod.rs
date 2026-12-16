@@ -15,7 +15,10 @@
 //!   each selector the devices it takes, and each sensor gets a slot saying
 //!   where its number sits in a sample. A name whose device is gone
 //!   resolves to "not present", with how the device was last seen
-//!   ([`State::NotPresent`]), and finds it again when it comes back.
+//!   ([`State::NotPresent`]), and finds it again when it comes back. A ring
+//!   holds one device: when a name finds a device with another of the
+//!   probe's handles than its ring was recording, it starts a new ring, and
+//!   says where the new device began ([`Sensor::began`], [`Began`]).
 //! - On every sample the frame's [`Readings`] copy each sensor's number
 //!   into a table by its slot, and the store's [`Rings`] push the value of
 //!   each sensor whose want keeps a history: no name is compared, nothing
@@ -41,7 +44,7 @@ mod rings_tests;
 mod shared;
 mod want;
 
-pub use layout::{MAX_KEPT, OverCap};
+pub use layout::{Began, MAX_KEPT, OverCap};
 pub use readings::{Readings, Sensor, State};
 pub use rings::{Rings, Series};
 pub use shared::SharedWanted;

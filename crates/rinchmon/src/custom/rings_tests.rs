@@ -4,10 +4,11 @@
 use std::time::{Duration, Instant, SystemTime};
 
 use rinchmon_probe::Source;
+use rinchmon_probe::names::{Device, DeviceKey, Quantity, SensorName};
 use rinchmon_probe::sampler::Collectors;
 
-use super::resolve_tests::{copy_fixture, fixture, name};
-use super::{Keep, MAX_KEPT, OverCap, Series, Want, WantId, Wanted};
+use super::resolve_tests::{copy_fixture, fixture, give_wwid, name};
+use super::{Began, Keep, MAX_KEPT, OverCap, Series, State, Want, WantId, Wanted};
 use crate::frame::Frame;
 use crate::store::Store;
 
@@ -245,4 +246,69 @@ fn a_ring_follows_its_device_by_the_probes_handle_when_the_list_moves_under_it()
     recorded.step();
     assert_eq!(pushed(&recorded, "nvme0n1"), Some(1));
     assert_eq!(pushed(&recorded, "nvme1n1"), Some(4));
+}
+
+#[test]
+fn a_name_that_finds_another_device_starts_a_new_ring_and_says_so() {
+    let (dir, source) = copy_fixture("desktop-32-threads");
+    give_wwid(dir.path());
+    let block = dir.path().join("sys/class/block");
+    let diskstats = dir.path().join("proc/diskstats");
+    let text = std::fs::read_to_string(&diskstats).unwrap();
+    let mut recorded = Recorded::of(&source);
+    let mut wanted = Wanted::new();
+    let key = DeviceKey::Wwid("eui.0025385b71b0a1c2".to_owned());
+    let named = SensorName::new(Device::One(key), Quantity::DiskReadRate).unwrap();
+    let by_wwid = wanted.push(Want::name(named, Keep::History));
+    recorded.want(&wanted, 1);
+    recorded.step();
+    let sensor = |recorded: &Recorded| {
+        let sensor = recorded.frame.custom.of(by_wwid).next().unwrap();
+        let seen = sensor.seen().map(|seen| seen.name.clone());
+        (
+            sensor.began(),
+            matches!(sensor.state(), State::Present),
+            seen,
+        )
+    };
+    assert_eq!(
+        sensor(&recorded),
+        (Began::Fresh, true, Some("nvme0n1".to_owned()))
+    );
+    assert_eq!(recorded.pushed(by_wwid), Some(2));
+
+    // Both NVMe disks go; while gone, the name keeps its ring, with a gap.
+    let without: String = text
+        .split_inclusive('\n')
+        .filter(|line| {
+            !line
+                .split_whitespace()
+                .nth(2)
+                .is_some_and(|disk| disk.starts_with("nvme"))
+        })
+        .collect();
+    std::fs::write(&diskstats, without).unwrap();
+    recorded.step();
+    assert_eq!(
+        sensor(&recorded),
+        (Began::Fresh, false, Some("nvme0n1".to_owned()))
+    );
+    assert_eq!(recorded.pushed(by_wwid), Some(3));
+
+    // They come back with the wwid moved to the other disk: the name finds
+    // another device, with another handle, and starts a new ring there.
+    std::fs::write(block.join("nvme0n1/wwid"), "eui.00000000000000ff\n").unwrap();
+    std::fs::write(block.join("nvme1n1/wwid"), "eui.0025385b71b0a1c2\n").unwrap();
+    std::fs::write(&diskstats, &text).unwrap();
+    recorded.step();
+    assert_eq!(
+        sensor(&recorded),
+        (Began::NewDevice, true, Some("nvme1n1".to_owned())),
+        "the break is reported"
+    );
+    assert_eq!(recorded.pushed(by_wwid), Some(1), "a new ring");
+    assert_eq!(recorded.store.custom.len(), 1, "the old ring went");
+    recorded.step();
+    assert_eq!(recorded.pushed(by_wwid), Some(2), "and it goes on");
+    assert_eq!(sensor(&recorded).0, Began::NewDevice);
 }

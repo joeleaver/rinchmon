@@ -9,7 +9,7 @@ use rinchmon_probe::sampler::Sample;
 
 use crate::frame::{GpuValues, Items};
 
-use super::layout::{Entry, Kept, Layout, OverCap, Slot};
+use super::layout::{Began, Entry, Kept, Layout, OverCap, Slot};
 use super::read::read;
 use super::resolve::{class_index, resolve};
 use super::{SeenAs, WantId, Wanted};
@@ -256,6 +256,14 @@ impl<'a> Sensor<'a> {
     #[must_use]
     pub fn seen(self) -> Option<&'a SeenAs> {
         self.readings.layout.seen[self.at].as_ref()
+    }
+
+    /// Where its ring began: with the sensor, or where its name found a
+    /// new device, which a graph marks at the ring's first sample
+    /// ([`Began`]).
+    #[must_use]
+    pub fn began(self) -> Began {
+        self.entry().began
     }
 
     /// Whether its history is wanted, and kept, or it is past the cap.

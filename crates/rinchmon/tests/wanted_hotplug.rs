@@ -3,15 +3,25 @@
 //! of the desktop fixture. Each time, the slots are resolved again (and
 //! only then), the selectors follow the devices, and a name whose device
 //! went is shown as not present, with how it was last seen, until it comes
-//! back. Its ring goes on through the gap, so its history is unbroken.
+//! back. Its ring goes on through the gap. A device that comes back is
+//! found again, with a new handle, so the name starts a new ring there and
+//! says so ([`Began::NewDevice`]). Through it all the heap stays level.
 //! What the window shows is checked on the window's copies.
+//!
+//! The heap counter is process-wide, so this is its own test binary with a
+//! single test: nothing else runs while it measures.
 
 mod fixture;
+#[expect(
+    dead_code,
+    reason = "the heap counter's shared support; this one reads the live count, never the peak"
+)]
+mod heap;
 
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
-use rinchmon::custom::{Keep, Readings, Series, State, Want, WantId, Wanted};
+use rinchmon::custom::{Began, Keep, Readings, Sensor, Series, State, Want, WantId, Wanted};
 use rinchmon::frame::Frame;
 use rinchmon::mailbox::{Handoff, Reader};
 use rinchmon::store::Store;
@@ -21,8 +31,19 @@ use rinchmon_probe::sampler::Collectors;
 
 use fixture::{DESKTOP, copy_tree};
 
+#[global_allocator]
+static GLOBAL: heap::Counting = heap::Counting;
+
 /// Rounds of devices coming and going.
-const ROUNDS: u64 = 200;
+const ROUNDS: u64 = 210;
+
+/// The rounds after which both devices are as they were at the start: the
+/// disk comes and goes every 3, the interface every 5.
+const CYCLE: u64 = 30;
+
+/// What the heap may hold above where it was after the first cycle, in
+/// bytes: less than a ring of 60 samples.
+const SLACK: usize = 256;
 
 /// `text` without the lines whose name, the field before the counters, is
 /// `name`.
@@ -97,7 +118,7 @@ fn state_of(readings: &Readings, want: WantId) -> (bool, Option<String>) {
     assert_eq!(sensors.len(), 1, "a name is one sensor");
     match sensors[0].state() {
         State::Present => (true, sensors[0].seen().map(|seen| seen.name.clone())),
-        State::NotPresent { last_seen } => (false, last_seen.map(|seen| seen.name.clone())),
+        State::NotPresent { last_seen, .. } => (false, last_seen.map(|seen| seen.name.clone())),
         other => panic!("a name of a listed class is present or not: {other:?}"),
     }
 }
@@ -162,8 +183,16 @@ fn devices_that_come_and_go_resolve_again_and_show_while_gone() {
     let mut last = (true, true);
     let mut generation = 0;
     let mut resolutions = 0;
+    let mut disk_since = 0;
+    let mut level = None;
     for round in 0..ROUNDS {
+        if round > 0 && round.is_multiple_of(CYCLE) {
+            level_heap(round, &mut level);
+        }
         let here = here(round);
+        if here.0 && !last.0 {
+            disk_since = round;
+        }
         let disk_text = listed(&disks, &disk_name, here.0);
         let net_text = listed(&net, &interface_name, here.1);
         std::fs::write(&diskstats, disk_text).expect("diskstats written");
@@ -203,17 +232,12 @@ fn devices_that_come_and_go_resolve_again_and_show_while_gone() {
             "round {round}: the interface is present, or shown as last seen"
         );
         let sensor = readings.of(by_disk).next().expect("the disk's sensor");
-        let Series::Kept(ring) = store.custom.series(sensor) else {
-            panic!("round {round}: the disk's ring is kept while it is gone");
-        };
+        check_ring(&store, sensor, round, disk_since, here.0);
         assert_eq!(
-            ring.pushed(),
-            round + 1,
-            "round {round}: its history goes on through the gaps"
+            store.custom.len(),
+            2 + readings.of(whole).len() + readings.of(physical).len(),
+            "round {round}: one ring a sensor, none left behind"
         );
-        if !here.0 {
-            assert!(ring.latest().is_some_and(f64::is_nan), "a gap while gone");
-        }
         if round > 0 && here != last {
             assert_eq!(
                 resolutions,
@@ -228,6 +252,45 @@ fn devices_that_come_and_go_resolve_again_and_show_while_gone() {
         1 + changes_so_far(ROUNDS - 1),
         "resolved on the first sample and on each change, and on no other"
     );
+}
+
+/// Checks that the heap, in `round`, is where it was after the first cycle,
+/// `level`, which it sets the first time.
+fn level_heap(round: u64, level: &mut Option<usize>) {
+    let now = heap::live();
+    let before = *level.get_or_insert(now);
+    assert!(
+        now <= before + SLACK,
+        "round {round}: the heap holds {now} bytes, {} more than after the first cycle",
+        now.saturating_sub(before)
+    );
+}
+
+/// Checks the named disk's `sensor` in `round`: its ring holds every
+/// sample since the disk was last found, in round `since`, with a gap
+/// while it is gone (`here` false), and began fresh only the first time.
+fn check_ring(store: &Store, sensor: Sensor<'_>, round: u64, since: u64, here: bool) {
+    let Series::Kept(ring) = store.custom.series(sensor) else {
+        panic!("round {round}: the disk's ring is kept while it is gone");
+    };
+    assert_eq!(
+        ring.pushed(),
+        round - since + 1,
+        "round {round}: its history goes on through the gaps, from when it was last found"
+    );
+    let began = if since == 0 {
+        Began::Fresh
+    } else {
+        Began::NewDevice
+    };
+    assert_eq!(
+        sensor.began(),
+        began,
+        "round {round}: the disk came back with a new handle, and its ring began there"
+    );
+    if !here {
+        assert!(ring.latest().is_some_and(f64::is_nan), "a gap while gone");
+    }
 }
 
 /// How many rounds up to `round` changed which devices are present.
