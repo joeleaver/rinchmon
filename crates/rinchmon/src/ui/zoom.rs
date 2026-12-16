@@ -9,8 +9,9 @@ use rinch::window::{set_zoom, zoom};
 
 use super::Choices;
 
-/// The logical size the overview needs at 100 %, in pixels: below it the
-/// cards no longer fit without scrolling.
+/// The logical size the window opens at at 100 %, in pixels: room for every
+/// card above its floor. A window shorter than the cards' floors scrolls
+/// the overview (the stylesheet says how).
 pub const SMALLEST: (u32, u32) = (1_180, 1_060);
 
 /// What a screen's height loses to the panel and the window's title bar.

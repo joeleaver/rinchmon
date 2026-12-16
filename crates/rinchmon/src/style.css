@@ -10,7 +10,7 @@
   --rinchmon-gap:6px;--rinchmon-bar-padding:6px 10px;--rinchmon-panel-padding:10px 12px;--rinchmon-panel-radius:4px;
   --rinchmon-weight-strong:600;--rinchmon-title-size:13px;--rinchmon-figure-size:22px;--rinchmon-figure-weight:600;--rinchmon-figure-tracking:0;
   --rinchmon-graph-height:84px;--rinchmon-graph-height-large:128px;--rinchmon-graph-radius:2px;--rinchmon-swatch-width:10px;--rinchmon-swatch-height:10px;
-  --rinchmon-meter-height:6px;--rinchmon-meter-radius:3px;--rinchmon-graph-line-width:1.5;--rinchmon-graph-area-opacity:0.18;--rinchmon-graph-band-opacity:0.32;
+  --rinchmon-line-height:1.4;--rinchmon-meter-height:6px;--rinchmon-meter-gap:3px;--rinchmon-tree-row-height:24px;--rinchmon-tree-header-height:20px;--rinchmon-meter-radius:3px;--rinchmon-graph-line-width:1.5;--rinchmon-graph-area-opacity:0.18;--rinchmon-graph-band-opacity:0.32;
   --rinchmon-shadow-panel:none;--rinchmon-shadow-raised:0 1px 2px rgba(0,0,0,.25)}
 .rinchmon[data-scheme=light]{--rinchmon-color-scrollbar:#b4b8bd;--rinch-color-body:#eff0f1;--rinch-color-text:#232629;--rinch-color-dimmed:#6e7880;
   --rinchmon-color-surface:#fcfcfc;--rinchmon-color-bar:#e3e5e7;--rinchmon-bar-border:1px solid #c7cacd;--rinchmon-color-title:#232629;
@@ -35,7 +35,7 @@
 
 /* ---- structure shared by every direction: layout only, values from tokens ---- */
 .rinchmon{position:relative;background:var(--rinch-color-body);color:var(--rinch-color-text);font-family:var(--rinch-font-family);
-  font-size:var(--rinch-font-size-sm);line-height:1.4;display:flex;flex-direction:column}
+  font-size:var(--rinch-font-size-sm);line-height:var(--rinchmon-line-height);display:flex;flex-direction:column}
 .rinchmon *{box-sizing:border-box}
 /* Figures that change in place: every digit as wide as every other, here once for the whole window
    (rinchmon is mostly figures), and a live figure right-aligned in the room its widest form takes
@@ -50,39 +50,56 @@
 .rinchmon-uptime{color:var(--rinch-color-dimmed);font-size:var(--rinch-font-size-xs)}
 .rinchmon-overview{flex:1;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:var(--rinchmon-gap);
   padding:var(--rinchmon-gap);grid-template-areas:
-    "glance glance glance glance glance glance" "load load load load temps temps" "load load load load psi psi"
-    "mem mem mem mem net net" "mem mem mem mem disk disk" "gpus gpus gpus gpus gpus gpus"}
+    "glance glance glance glance glance glance" "load load load load beside-load beside-load"
+    "mem mem mem mem beside-mem beside-mem" "gpus gpus gpus gpus gpus gpus"}
 .rinchmon-panel{background:var(--rinchmon-color-surface);border:var(--rinchmon-panel-border);
   border-radius:var(--rinchmon-panel-radius);box-shadow:var(--rinchmon-shadow-panel);padding:var(--rinchmon-panel-padding);
   display:flex;flex-direction:column;gap:var(--rinch-spacing-sm)}
-.rinchmon-panel[data-area=temps]{grid-area:temps}.rinchmon-panel[data-area=mem]{grid-area:mem}
-.rinchmon-panel[data-area=psi]{grid-area:psi}.rinchmon-panel[data-area=disk]{grid-area:disk}
-.rinchmon-panel[data-area=net]{grid-area:net}
+.rinchmon-panel[data-area=mem]{grid-area:mem}
+/* beside Load, Temperatures over Pressure; beside Memory, Network over Disks: the first at its
+   height, the second taking the rest of the row */
+.rinchmon-beside{display:flex;flex-direction:column;gap:var(--rinchmon-gap)}
+.rinchmon-beside[data-beside=load]{grid-area:beside-load}.rinchmon-beside[data-beside=mem]{grid-area:beside-mem}
+.rinchmon-beside>.rinchmon-panel:first-child{flex:none}
+.rinchmon-beside>.rinchmon-panel:last-child{flex:1 1 0}
 /* GPUs: one card each, up to four side by side, more wrap into a further row */
 .rinchmon-gpus{grid-area:gpus;display:grid;gap:var(--rinchmon-gap);grid-template-columns:repeat(2,minmax(0,1fr))}
 .rinchmon-gpus[data-count="1"]{grid-template-columns:minmax(0,1fr)}
 .rinchmon-gpus[data-count="3"]{grid-template-columns:repeat(3,minmax(0,1fr))}
 .rinchmon-gpus[data-count="4"]{grid-template-columns:repeat(4,minmax(0,1fr))}
-/* The window sets the height: Load and Memory take what is left, the app tree slots below them
-   give up height first, and the window itself never scrolls. A tree asks for 150px but has no
-   floor: what sits above it (a legend that wraps, a swap device more) takes its height from the
-   tree, which scrolls, never pushing the tree's last rows past its panel, where they would be cut
-   off and lie under the next row of cards */
+/* The window sets the height while the cards fit it: Load and Memory share what is left, and
+   the app trees below them give up height first. A tree's floor is its header and three rows:
+   what sits above it (a legend that wraps, a swap device more) takes its height from the tree,
+   which scrolls, down to that floor, and never pushes the tree's last rows past its panel, where
+   they would be cut off and lie under the next row of cards.
+   Every card has a floor: its smallest (min-content) height, which counts a flex item at its
+   basis, so a tree's basis is its floor too, and the tree, its panel's only flexible part, grows
+   from it. The grid keeps each row at least that tall: each wide panel spans one `1fr` row alone,
+   beside a column of two cards, and a `1fr` row's minimum is `auto`, the tallest of its items'
+   floors. A card clips rather than scrolls (`overflow:clip`), so its `min-height:auto` is its
+   content's, where a scroll container's would be 0.
+   A window shorter than the rows' floors scrolls the overview, under the bar, which stays: the
+   overview is a scroll container, its rows at their floors. Taller, nothing scrolls. */
 .rinchmon{overflow:hidden}
-.rinchmon .rinchmon-overview{grid-template-rows:auto auto minmax(0,1fr) auto minmax(0,1fr) auto;min-height:0}
+.rinchmon .rinchmon-overview{grid-template-rows:auto 1fr 1fr auto;min-height:0;overflow-y:auto}
 /* No GPU: no GPU row, so no gap is left for one */
-.rinchmon .rinchmon-overview[data-gpus=none]{grid-template-rows:auto auto minmax(0,1fr) auto minmax(0,1fr);grid-template-areas:
-  "glance glance glance glance glance glance" "load load load load temps temps" "load load load load psi psi"
-  "mem mem mem mem net net" "mem mem mem mem disk disk"}
+.rinchmon .rinchmon-overview[data-gpus=none]{grid-template-rows:auto 1fr 1fr;grid-template-areas:
+  "glance glance glance glance glance glance" "load load load load beside-load beside-load"
+  "mem mem mem mem beside-mem beside-mem"}
 .rinchmon-overview[data-gpus=none] .rinchmon-gpus{display:none}
-.rinchmon .rinchmon-panel{min-height:0;overflow:hidden}
+.rinchmon .rinchmon-panel{overflow:clip}
 .rinchmon :is([data-area=load],[data-area=mem]) .rinchmon-panel-body{min-height:0}
-.rinchmon .rinchmon-apptree{flex:1 1 150px;height:150px;min-height:0}
-/* The mounts take what room the Disks card has left and scroll past it, so a
-   machine with many keeps its disks' row in view. rinch's scrollbar overlays
-   the content (6px and a 2px margin): the gutter keeps it off the values */
+.rinchmon .rinchmon-apptree{--rinchmon-tree-floor:calc(var(--rinchmon-tree-header-height) + 3 * var(--rinchmon-tree-row-height));
+  flex:1 1 var(--rinchmon-tree-floor);min-height:var(--rinchmon-tree-floor)}
+/* The mounts share what room the Disks card has left with its graph, up to all of them, and scroll
+   past it, so a machine with many keeps its disks' row in view. Their floor is one mount (a line
+   of text, the gap, the meter): their basis, and, with no height of their own, what they count for
+   in the card's smallest height, as a tree does. rinch's scrollbar overlays the content (6px and
+   a 2px margin): the gutter keeps it off the values */
 .rinchmon [data-area=disk] .rinchmon-panel-body{min-height:0}
-.rinchmon [data-area=disk] .rinchmon-meters{flex:0 1 auto;min-height:0;overflow-y:auto;padding-right:10px}
+.rinchmon [data-area=disk] .rinchmon-meters{--rinchmon-mounts-floor:calc(var(--rinch-font-size-sm) * var(--rinchmon-line-height)
+  + var(--rinchmon-meter-gap) + var(--rinchmon-meter-height));flex:1 1 var(--rinchmon-mounts-floor);height:0;
+  min-height:var(--rinchmon-mounts-floor);max-height:max-content;overflow-y:auto;padding-right:10px}
 .rinchmon [data-area=disk] .rinchmon-facts{flex-shrink:0}
 .rinchmon-panel-head{display:flex;align-items:baseline;gap:var(--rinch-spacing-sm)}
 .rinchmon-panel-title{margin:0;font-size:var(--rinchmon-title-size);font-weight:var(--rinchmon-weight-strong);
@@ -113,7 +130,7 @@
 .rinchmon-meter-note{color:var(--rinch-color-dimmed);font-size:var(--rinch-font-size-xs)}
 .rinchmon-meter-value{font-family:var(--rinchmon-font-figure);white-space:nowrap}
 .rinchmon-meter-track{height:var(--rinchmon-meter-height);border-radius:var(--rinchmon-meter-radius);
-  background:var(--rinchmon-color-well);overflow:hidden;margin-top:3px}
+  background:var(--rinchmon-color-well);overflow:hidden;margin-top:var(--rinchmon-meter-gap)}
 .rinchmon-meter-fill{height:100%;border-radius:var(--rinchmon-meter-radius)}
 .rinchmon-meter[data-level=hot] .rinchmon-meter-fill{background:var(--rinchmon-color-hot)!important}
 .rinchmon-meter[data-level=hot] .rinchmon-meter-value{color:var(--rinchmon-color-hot);font-weight:var(--rinchmon-weight-strong)}
@@ -139,15 +156,15 @@
 .rinchmon-wide-graph{height:var(--rinchmon-graph-height)}
 .rinchmon-apptree{display:flex;flex-direction:column;margin-top:var(--rinch-spacing-xs)}
 /* the app trees: a fixed header, then a virtual list of rows of one height */
-.rinchmon-apptree-body{position:relative;flex:1 1 0;min-height:0}
+.rinchmon-apptree-body{position:relative;flex:1 1 0;height:0;min-height:0}
 .rinchmon-apptree-unavailable{padding:6px 4px;color:var(--rinch-color-dimmed)}
 .rinchmon-apptree-row{display:grid;grid-template-columns:minmax(0,2.4fr) 76px minmax(0,1fr) 44px 52px 40px;gap:10px;align-items:center;
-  box-sizing:border-box;height:24px;padding:0 12px 0 4px;border-top:1px solid var(--rinchmon-color-row-rule);position:relative}
+  box-sizing:border-box;height:var(--rinchmon-tree-row-height);padding:0 12px 0 4px;border-top:1px solid var(--rinchmon-color-row-rule);position:relative}
 .rinchmon-apptree[data-kind=load][data-mode=simple] .rinchmon-apptree-row{grid-template-columns:minmax(0,2fr) minmax(0,1fr) 52px}
 .rinchmon-apptree[data-kind=mem][data-mode=simple] .rinchmon-apptree-row{grid-template-columns:minmax(0,2fr) minmax(0,1fr) 64px 64px}
 .rinchmon-apptree[data-kind=load][data-mode=advanced][data-io=false] .rinchmon-apptree-row{grid-template-columns:minmax(0,2.4fr) 76px minmax(0,1fr) 52px 52px}
 .rinchmon-apptree[data-kind=mem][data-mode=advanced] .rinchmon-apptree-row{grid-template-columns:minmax(0,2.4fr) 76px minmax(0,1fr) 64px 64px 64px}
-.rinchmon-apptree-header{color:var(--rinch-color-dimmed);font-size:var(--rinch-font-size-xs);border-top:0;height:20px}
+.rinchmon-apptree-header{color:var(--rinch-color-dimmed);font-size:var(--rinch-font-size-xs);border-top:0;height:var(--rinchmon-tree-header-height)}
 .rinchmon-apptree-row[data-depth="1"] .rinchmon-apptree-name{padding-left:18px}
 .rinchmon-apptree-row[data-depth="2"] .rinchmon-apptree-name{padding-left:36px}
 .rinchmon-apptree-row[data-depth="3"] .rinchmon-apptree-name{padding-left:54px}

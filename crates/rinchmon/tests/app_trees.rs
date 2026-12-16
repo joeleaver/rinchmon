@@ -5,8 +5,11 @@
 //!
 //! On the desktop, too, a tree stays inside its panel: what sits above it
 //! in the Load or Memory card takes its height from the tree, which
-//! scrolls, and never pushes the tree's last rows past the panel's body,
-//! where the panel cuts them off and the next row of cards lies over them.
+//! scrolls, down to a floor of its header and three rows, and never pushes
+//! the tree's last rows past the panel's body, where the panel cuts them
+//! off and the next row of cards lies over them. A window shorter than the
+//! cards' floors scrolls the overview, under the bar, rather than squeeze
+//! a card.
 
 mod fixture;
 mod support;
@@ -14,7 +17,7 @@ mod support;
 use std::path::Path;
 
 use fixture::{DESKTOP, copy_tree};
-use rinch::testing::TestApp;
+use rinch::testing::{ElementBounds, TestApp};
 use support::{attributes, has_rates, mount, texts, wait_for};
 
 /// The 2-thread virtual machine's fixture.
@@ -227,11 +230,15 @@ fn a_long_group_counts_the_rest_as_processes_come() {
     });
 }
 
-/// How much shorter than its opening size the window is made, step by
-/// step: each panel loses height, and its tree with it.
-const SHORTER: [u32; 3] = [0, 60, 120];
+/// The window's heights the trees are tried at, tallest first: its opening
+/// height, one a little shorter where every card still fits it, and two
+/// shorter than the cards' floors, where the overview scrolls.
+fn heights(opening: u32) -> [u32; 4] {
+    [opening, opening - 60, 880, 700]
+}
 
-/// The tree of `area` (`load` or `mem`) lies inside its panel's body.
+/// The tree of `area` (`load` or `mem`) lies inside its panel's body, and
+/// shows at least its header and three rows: its floor.
 fn fits(app: &TestApp, area: &str, height: u32) {
     let body = app.bounds(format!("[data-area={area}] .rinchmon-panel-body").as_str());
     let tree = app.bounds(format!("[data-area={area}] .rinchmon-apptree").as_str());
@@ -244,12 +251,23 @@ fn fits(app: &TestApp, area: &str, height: u32) {
         body.y,
         body.y + body.height
     );
+    let header = app.bounds(format!("[data-area={area}] .rinchmon-apptree-header").as_str());
+    let row = app.bounds(
+        format!("[data-area={area}] .rinchmon-apptree-body .rinchmon-apptree-row").as_str(),
+    );
+    let floor = header.height + 3.0 * row.height;
+    assert!(
+        row.height > 0.0 && tree.height + 0.5 >= floor,
+        "at a window {height} high, {area}'s tree is {} high, under its header and three \
+         rows ({floor})",
+        tree.height
+    );
 }
 
-#[test]
-fn a_tree_gives_up_height_and_stays_inside_its_panel() {
-    // The desktop has two swap devices, whose legend entries keep room for
-    // their widest figures and so take a second line in Memory's summary.
+/// The desktop's window, once Memory's summary shows both its swap devices:
+/// their legend entries keep room for their widest figures and so take a
+/// second line in the summary.
+fn desktop() -> TestApp {
     let mut app = mounted(Path::new(DESKTOP));
     wait_for(&mut app, "both swap devices", |app| {
         texts(app, "[data-area=mem] .rinchmon-legend-value")
@@ -258,18 +276,157 @@ fn a_tree_gives_up_height_and_stays_inside_its_panel() {
             .count()
             == 2
     });
-    let (width, opening) = app.size();
-    let mut heights = Vec::new();
-    for shorter in SHORTER {
-        let height = opening - shorter;
-        app.resize(width, height);
-        app.settle();
-        fits(&app, "load", height);
-        fits(&app, "mem", height);
-        heights.push(app.bounds("[data-area=mem] .rinchmon-apptree").height);
+    app
+}
+
+/// A narrow window's width: Memory's summary takes more lines in it, so its
+/// tree's floor, rather than the cards beside it, sets the row's.
+const NARROW: u32 = 800;
+
+#[test]
+fn a_tree_gives_up_height_down_to_its_floor_and_stays_inside_its_panel() {
+    let mut app = desktop();
+    let (opening_width, opening) = app.size();
+    for width in [opening_width, NARROW] {
+        let mut trees = Vec::new();
+        for height in heights(opening) {
+            app.resize(width, height);
+            app.settle();
+            fits(&app, "load", height);
+            fits(&app, "mem", height);
+            trees.push(app.bounds("[data-area=mem] .rinchmon-apptree").height);
+        }
+        assert!(
+            trees.windows(2).all(|pair| pair[1] <= pair[0] + 0.5),
+            "{width} wide, Memory's tree grew as the window grew shorter: {trees:?}"
+        );
+        if width == opening_width {
+            assert!(
+                trees[1] < trees[0],
+                "Memory's tree did not give up height as the window grew shorter: {trees:?}"
+            );
+        }
     }
+}
+
+/// Whether two boxes share any area (more than half a pixel each way).
+fn overlap(a: &ElementBounds, b: &ElementBounds) -> bool {
+    a.x + 0.5 < b.x + b.width
+        && b.x + 0.5 < a.x + a.width
+        && a.y + 0.5 < b.y + b.height
+        && b.y + 0.5 < a.y + a.height
+}
+
+/// No two of the overview's cards (the glance strip is one) overlap.
+fn apart(app: &TestApp, height: u32) {
+    let cards: Vec<_> = app
+        .query_all(".rinchmon-overview .rinchmon-panel")
+        .iter()
+        .map(|card| (app.attribute(card, "data-area"), app.bounds(card)))
+        .collect();
+    assert!(cards.len() >= 8, "the cards: {cards:?}");
+    for (at, (area, card)) in cards.iter().enumerate() {
+        for (other_area, other) in &cards[at + 1..] {
+            assert!(
+                !overlap(card, other),
+                "at a window {height} high, {area:?} ({card:?}) overlaps {other_area:?} ({other:?})"
+            );
+        }
+    }
+}
+
+/// The cards beside and below the trees, each of whose content must fit it.
+const CARDS: [&str; 6] = ["load", "temps", "psi", "mem", "net", "disk"];
+
+/// Everything in `area`'s card lies inside it: the card is at least its
+/// floor, and cuts nothing off.
+fn whole(app: &TestApp, area: &str, height: u32) {
+    let card = app.bounds(format!("[data-area={area}]").as_str());
+    let body = app.bounds(format!("[data-area={area}] .rinchmon-panel-body").as_str());
+    let mut parts = vec![body];
+    parts.extend(
+        app.query_all(format!("[data-area={area}] .rinchmon-panel-body > *").as_str())
+            .iter()
+            .map(|part| app.bounds(part)),
+    );
+    for part in parts {
+        assert!(
+            part.y + part.height <= card.y + card.height + 0.5,
+            "at a window {height} high, {area}'s card ({card:?}) cuts off {part:?}"
+        );
+    }
+}
+
+#[test]
+fn a_window_shorter_than_the_cards_scrolls_the_overview_under_the_bar() {
+    let mut app = desktop();
+    let (width, opening) = app.size();
+    let overview = app.query_all(".rinchmon-overview").remove(0);
+
+    // Every card fits the opening size: nothing scrolls.
     assert!(
-        heights.windows(2).all(|pair| pair[1] < pair[0]) && heights[SHORTER.len() - 1] > 0.0,
-        "Memory's tree did not give up height as the window grew shorter: {heights:?}"
+        overview.scroll_height() <= overview.client_height() + 0.5,
+        "the overview scrolls at its opening size: {} of {}",
+        overview.scroll_height(),
+        overview.client_height()
+    );
+    apart(&app, opening);
+    for area in CARDS {
+        whole(&app, area, opening);
+    }
+
+    // 700 is shorter than the cards' floors: the overview scrolls, its rows
+    // at their floors, and the bar stays where it is.
+    app.resize(width, 700);
+    app.settle();
+    let needs = overview.scroll_height();
+    assert!(
+        needs > overview.client_height() + 0.5,
+        "the overview does not scroll at 700 high: {needs} of {}",
+        overview.client_height()
+    );
+    apart(&app, 700);
+    // The disks' mounts give up height down to one mount, and scroll,
+    // rather than hold the row up.
+    let mounts = app.query_all("[data-area=disk] .rinchmon-meters").remove(0);
+    let mount = app.bounds("[data-area=disk] .rinchmon-meter");
+    assert!(
+        mounts.client_height() + 0.5 >= f64::from(mount.height)
+            && mounts.scroll_height() > mounts.client_height() + 0.5,
+        "at 700 high, the mounts show {} of {} (one is {})",
+        mounts.client_height(),
+        mounts.scroll_height(),
+        mount.height
+    );
+    let bar = app.bounds(".rinchmon-bar");
+    let load = app.bounds("[data-area=load]");
+    app.wheel_on(".rinchmon-overview", 0.0, 2000.0);
+    app.settle();
+    let scrolled = overview.scroll_top();
+    assert!(
+        (scrolled - (needs - overview.client_height())).abs() < 1.0,
+        "the overview scrolls to its end: {scrolled} of {needs}"
+    );
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a scroll offset of a few hundred pixels"
+    )]
+    let moved = scrolled as f32;
+    assert!(
+        (app.bounds("[data-area=load]").y - (load.y - moved)).abs() < 1.0,
+        "Load moved with the overview"
+    );
+    assert_eq!(app.bounds(".rinchmon-bar"), bar, "the bar stays");
+    apart(&app, 700);
+    for area in CARDS {
+        whole(&app, area, 700);
+    }
+    fits(&app, "load", 700);
+    fits(&app, "mem", 700);
+    let last = app.bounds(".rinchmon-gpus");
+    let view = app.bounds(".rinchmon-overview");
+    assert!(
+        last.y + last.height <= view.y + view.height + 0.5,
+        "scrolled to its end, the GPU row ({last:?}) is in view ({view:?})"
     );
 }

@@ -277,11 +277,18 @@ pub fn Overview(
             {failure}
             {glance::strip(__scope, data)}
             {load::panel(__scope, data)}
-            {temps::panel(__scope, data)}
-            {cards::psi(__scope, data)}
+            // The cards beside Load, and beside Memory, share a column, so
+            // each wide panel spans one row of the grid alone, and that row
+            // keeps the panel's floor (the stylesheet says why).
+            div { class: "rinchmon-beside", "data-beside": "load",
+                {temps::panel(__scope, data)}
+                {cards::psi(__scope, data)}
+            }
             {memory::panel(__scope, data)}
-            {cards::network(__scope, data)}
-            {cards::disks(__scope, data)}
+            div { class: "rinchmon-beside", "data-beside": "mem",
+                {cards::network(__scope, data)}
+                {cards::disks(__scope, data)}
+            }
             {gpus::cards(__scope, data)}
             if open.is_open() {
                 {detail::dialog(__scope, data, open, &detail_source)}
