@@ -12,6 +12,7 @@ use super::name::PciIds;
 use super::nvml::{self, LibraryState, Opener};
 use super::vram::{self, ProcessVram};
 use crate::error::{ProbeError, Unavailable};
+use crate::place::DeviceTree;
 use crate::source::Source;
 use crate::sysfs;
 
@@ -26,6 +27,8 @@ pub struct GpuReader {
     dir: PathBuf,
     /// The source, for its PCI ID database, read again on each rescan.
     source: Source,
+    /// Its device tree, where each card's device is found.
+    tree: DeviceTree,
     buf: String,
     gpus: Vec<Gpu>,
     scanned: bool,
@@ -78,6 +81,7 @@ impl GpuReader {
         Self {
             dir: source.sys_path("class/drm"),
             source: source.clone(),
+            tree: DeviceTree::new(source.sys_path("devices")),
             buf: String::new(),
             gpus: Vec::new(),
             scanned: false,
@@ -96,14 +100,17 @@ impl GpuReader {
     ///
     /// A card whose files cannot be read is kept, those of its readings
     /// [`Unavailable`]. A card found before keeps its [handle](Gpu::handle)
-    /// ([`Gpu::is_same_card`]): by its PCI slot, so also under another
-    /// number after its driver reloads, or by its card's name when it has
-    /// no slot. One not found before gets a new handle.
+    /// when it is the same card ([`Gpu::is_same_card`]): by its PCI slot
+    /// and ids, so also under another number after its driver reloads; by
+    /// where its device is, for one with no slot; by its name only for a
+    /// card with no device. One not found before, or that cannot be told
+    /// apart, gets a new handle.
     ///
     /// # Errors
     ///
     /// [`ProbeError::Read`] when the class directory exists but cannot be
-    /// listed.
+    /// listed. The cards found before are then kept as they were, with
+    /// their handles, and read on the next sample as before.
     pub fn rescan(&mut self) -> Result<(), ProbeError> {
         let names = sysfs::list_dir(&self.dir)?;
         let mut known = std::mem::take(&mut self.gpus);
@@ -111,7 +118,7 @@ impl GpuReader {
         for name in names {
             if is_card(&name) {
                 let card_dir = self.dir.join(&name);
-                let mut gpu = Gpu::discover(name, &card_dir, &mut pci_ids);
+                let mut gpu = Gpu::discover(name, &card_dir, &self.tree, &mut pci_ids);
                 if let Some(at) = known.iter().position(|was| gpu.is_same_card(was)) {
                     gpu.handle = known.swap_remove(at).handle;
                 }
