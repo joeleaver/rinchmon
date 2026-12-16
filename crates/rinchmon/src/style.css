@@ -342,8 +342,10 @@
 .rinchmon-temps-none{color:var(--rinch-color-dimmed);font-size:var(--rinch-font-size-xs)}
 .rinchmon-dialog-foot{gap:8px}
 /* ...then the other cards' graphs, down to 48 px */
-.rinchmon .rinchmon-panel-body>.rinchmon-plot{flex:1 1 48px;min-height:48px;height:48px}
-.rinchmon .rinchmon-panel-body>.rinchmon-plot>.rinchmon-graph{flex:1 1 48px;min-height:48px;height:48px}
+/* (a GPU card's graph sits in its main column, beside the list of what holds its VRAM) */
+.rinchmon .rinchmon-panel-body>.rinchmon-plot,.rinchmon .rinchmon-gpu-main>.rinchmon-plot{flex:1 1 48px;min-height:48px;height:48px}
+.rinchmon .rinchmon-panel-body>.rinchmon-plot>.rinchmon-graph,
+.rinchmon .rinchmon-gpu-main>.rinchmon-plot>.rinchmon-graph{flex:1 1 48px;min-height:48px;height:48px}
 .rinchmon-hover-card{z-index:3}
 /* Layers, lowest first: pinned table headers 1, row menus and name cards 2, the graph readout 3,
    then the dialog's scrim 10 and the dialog 11, above everything in the window, and an action's
