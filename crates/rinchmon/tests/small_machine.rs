@@ -88,11 +88,23 @@ fn the_desktop_shows_its_gpus_swap_and_sensors() {
         attributes(&app, ".rinchmon-overview", "data-gpus"),
         [Some("some".to_owned())]
     );
+    // Two GPUs: the strip is drawn the smaller way.
+    assert_eq!(
+        attributes(&app, ".rinchmon-glance", "data-gpus"),
+        [Some("many".to_owned())]
+    );
+    // Every cell shows but the pair kept for GPUs that could not be
+    // listed; each GPU has a pair of its own, named for its card.
     let styles = attributes(&app, ".rinchmon-glance-item", "style");
-    assert!(
-        styles
-            .iter()
-            .all(|style| style.as_deref() != Some("display: none"))
+    let left_out: Vec<usize> = (0..styles.len())
+        .filter(|&at| styles[at].as_deref() == Some("display: none"))
+        .collect();
+    assert_eq!(left_out, [3, 4]);
+    assert_eq!(
+        texts(&app, ".rinchmon-glance-item .rinchmon-gauge-label"),
+        [
+            "CPU", "MEM", "SWAP", "GPU", "VRAM", "GPU 0", "VRAM", "GPU 1", "VRAM", "PSI", "IO"
+        ]
     );
     assert!(hidden(&app, ".rinchmon-temps-none"));
     assert!(!app.query_all(".rinchmon-temp-row").is_empty());
@@ -116,8 +128,10 @@ fn six_gpus_lay_out_four_to_a_row() {
         attributes(&app, ".rinchmon-gpus", "data-count"),
         [Some("4".to_owned())]
     );
-    assert_eq!(
-        texts(&app, ".rinchmon-glance-item .rinchmon-gauge-label")[3],
-        "GPUs"
-    );
+    // A pair of dials for each GPU, named for its card.
+    let labels = texts(&app, ".rinchmon-glance-item .rinchmon-gauge-label");
+    let numbered: Vec<String> = (0..6)
+        .flat_map(|card| [format!("GPU {card}"), "VRAM".to_owned()])
+        .collect();
+    assert_eq!(labels[5..17], numbered[..]);
 }

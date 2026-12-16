@@ -1,7 +1,9 @@
 //! The glance strip: one small picture per resource, so the whole machine
-//! reads at a glance. CPU, memory, swap, GPU and VRAM are dials, pressure is
-//! three rings, and disk and network traffic are mirrored sparklines, in
-//! above the midline and out below.
+//! reads at a glance. CPU, memory, swap, and each GPU's busy share and VRAM
+//! are dials, pressure is three rings, and disk and network traffic are
+//! mirrored sparklines, in above the midline and out below.
+
+mod gpus;
 
 use std::fmt;
 
@@ -10,7 +12,6 @@ use rinch::prelude::*;
 use super::Data;
 use super::cards::{Value, heads};
 use super::gauge::{Ring, dial, rings, subdial};
-use super::gpus::gpu_name;
 use super::text::{Number, Room, level, share};
 use crate::frame::{Device, Frame, bytes};
 use crate::graph::{Colour, Unit, spark_peak, write_spark_half};
@@ -162,7 +163,7 @@ impl Temperature {
 #[component]
 fn dial_cell(
     target: &'static str,
-    label: Memo<&'static str>,
+    label: Memo<String>,
     value: Memo<Option<f64>>,
     temperature: Option<Temperature>,
     shown: Memo<bool>,
@@ -192,7 +193,7 @@ fn reading_of(
 pub(super) fn strip(data: Data) -> NodeHandle {
     let latest = data.latest;
     let store = data.store;
-    let fixed = |label: &'static str| Memo::new(move || label);
+    let fixed = |label: &'static str| Memo::new(move || label.to_owned());
 
     let cpu = reading_of(latest, |frame| {
         frame.cpu.as_ref().ok().and_then(|cpu| cpu.busy)
@@ -206,25 +207,11 @@ pub(super) fn strip(data: Data) -> NodeHandle {
         let (used, size) = frame.swap_total()?;
         share(Some(bytes(used)), Some(bytes(size))).map(|share| share * 100.0)
     });
-    let gpu = reading_of(latest, Frame::busiest_gpu);
-    let gpu_temp = Temperature::of(latest, Device::Gpu);
-    let gpu_label = Memo::new(move || {
-        if latest.with(|frame| frame.gpus.list.len()) > 1 {
-            "GPUs"
-        } else {
-            "GPU"
-        }
-    });
-    let gpu_names = gpu_names(latest);
-    let vram = reading_of(latest, |frame| {
-        frame.fullest_vram().map(|share| share * 100.0)
-    });
     let io = reading_of(latest, Frame::busiest_disk);
     let always = Memo::new(|| true);
-    // Swap and GPUs, unless there are known to be none: a list that failed
-    // shows a dash.
+    // Swap, unless there is known to be none: a list that failed shows a
+    // dash.
     let has_swap = Memo::new(move || latest.with(Frame::has_swap));
-    let has_gpu = Memo::new(move || latest.with(Frame::has_gpu));
 
     let cpu_cell = dial_cell(
         __scope,
@@ -237,24 +224,8 @@ pub(super) fn strip(data: Data) -> NodeHandle {
     );
     let memory_cell = dial_cell(__scope, "mem", fixed("MEM"), memory, None, always, None);
     let swap_cell = dial_cell(__scope, "mem", fixed("SWAP"), swap, None, has_swap, None);
-    let gpu_cell = dial_cell(
-        __scope,
-        "gpu",
-        gpu_label,
-        gpu,
-        Some(gpu_temp),
-        has_gpu,
-        Some(gpu_names),
-    );
-    let vram_cell = dial_cell(
-        __scope,
-        "gpu",
-        fixed("VRAM"),
-        vram,
-        None,
-        has_gpu,
-        Some(gpu_names),
-    );
+    let gpu_list = heads(latest, |frame| &frame.gpus);
+    let gpu_cells = gpus::cells(__scope, latest, gpu_list);
     let psi_cell = pressure_cell(__scope, latest);
     let io_dial = dial(__scope, fixed("IO"), io, "%", None);
     let io_spark = spark(__scope, store, |store| store.disks.series());
@@ -271,29 +242,12 @@ pub(super) fn strip(data: Data) -> NodeHandle {
     );
     let net_cell = network_cell(__scope, latest, store);
     rsx! {
-        section { class: "rinchmon-panel rinchmon-glance", "data-area": "glance",
-            {cpu_cell} {memory_cell} {swap_cell} {gpu_cell} {vram_cell} {psi_cell} {io_cell} {net_cell}
+        section {
+            class: "rinchmon-panel rinchmon-glance", "data-area": "glance",
+            "data-gpus": {move || gpus::how_many(gpu_list.get().len())},
+            {cpu_cell} {memory_cell} {swap_cell} {gpu_cells} {psi_cell} {io_cell} {net_cell}
         }
     }
-}
-
-/// The GPUs' names, one a line, for the GPU dials' tooltip: each GPU's
-/// marketing name where it is known, else its driver and PCI id. Read
-/// again only when the GPUs change.
-fn gpu_names(latest: Signal<Frame>) -> Memo<String> {
-    let gpus = heads(latest, |frame| &frame.gpus);
-    Memo::new(move || {
-        let mut names = String::new();
-        for gpu in &gpus.get() {
-            if !names.is_empty() {
-                names.push('\n');
-            }
-            names.push_str(&gpu.key);
-            names.push_str(": ");
-            names.push_str(&gpu_name(gpu));
-        }
-        names
-    })
 }
 
 /// The pressure cell: a ring for each of CPU, memory and I/O, and a key.

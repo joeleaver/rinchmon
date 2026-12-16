@@ -1,9 +1,10 @@
 //! Totals the window shows that a frame does not hold as such: memory split
 //! the way the Memory card draws it, all swap together, all disks' and all
-//! interfaces' rates, and the hottest temperature of each kind of device.
+//! interfaces' rates, the hottest temperature of each kind of device, and
+//! what the glance strip shows of each GPU.
 
 use super::fill::bytes;
-use super::{Device, Frame, Item, Items, Labelled};
+use super::{Device, Frame, GpuValues, Item, Items, Labelled};
 
 /// RAM split the way the Memory card stacks it, in bytes: the four add up
 /// to the RAM there is.
@@ -135,23 +136,7 @@ impl Frame {
     /// read.
     #[must_use]
     pub fn hottest(&self) -> [Option<f64>; 5] {
-        let mut hottest = [None; 5];
-        let mut take = |device: Device, temperatures: &[Labelled]| {
-            let slot = &mut hottest[device.index()];
-            *slot = temperatures
-                .iter()
-                .filter_map(|sensor| sensor.value.ok())
-                .fold(*slot, |hottest: Option<f64>, value| {
-                    Some(hottest.map_or(value, |hottest| hottest.max(value)))
-                });
-        };
-        for chip in &self.chips.list {
-            take(chip.values.device, &chip.values.temperatures);
-        }
-        for gpu in &self.gpus.list {
-            take(Device::Gpu, &gpu.values.temperatures);
-        }
-        hottest
+        self.by_device(hottest_of)
     }
 
     /// How near each kind of device runs to its sensors' own limits, in
@@ -163,15 +148,16 @@ impl Frame {
     /// read.
     #[must_use]
     pub fn nearest_limit(&self) -> [Option<f64>; 5] {
-        let mut nearest = [None; 5];
+        self.by_device(nearest_limit_of)
+    }
+
+    /// The highest of what `of` reads of each chip's and each GPU's
+    /// temperatures, by kind of device, in [`Device::ALL`]'s order.
+    fn by_device(&self, of: fn(&[Labelled]) -> Option<f64>) -> [Option<f64>; 5] {
+        let mut highest = [None; 5];
         let mut take = |device: Device, temperatures: &[Labelled]| {
-            let slot = &mut nearest[device.index()];
-            *slot = temperatures.iter().filter_map(Labelled::share).fold(
-                *slot,
-                |nearest: Option<f64>, share| {
-                    Some(nearest.map_or(share, |nearest| nearest.max(share)))
-                },
-            );
+            let slot: &mut Option<f64> = &mut highest[device.index()];
+            *slot = max(*slot, of(temperatures));
         };
         for chip in &self.chips.list {
             take(chip.values.device, &chip.values.temperatures);
@@ -179,29 +165,54 @@ impl Frame {
         for gpu in &self.gpus.list {
             take(Device::Gpu, &gpu.values.temperatures);
         }
-        nearest
+        highest
+    }
+}
+
+impl GpuValues {
+    /// Its VRAM in use, in percent of its size; `None` when it has no
+    /// figure, or a size of nothing.
+    #[must_use]
+    pub fn vram_percent(&self) -> Option<f64> {
+        let (used, total) = self.vram.ok()?;
+        (total > 0).then(|| bytes(used) / bytes(total) * 100.0)
     }
 
-    /// The busiest GPU's busy share, in percent.
+    /// Its hottest temperature, in degrees Celsius.
     #[must_use]
-    pub fn busiest_gpu(&self) -> Option<f64> {
-        self.gpus
-            .list
-            .iter()
-            .filter_map(|gpu| gpu.values.busy.ok())
-            .reduce(f64::max)
+    pub fn hottest(&self) -> Option<f64> {
+        hottest_of(&self.temperatures)
     }
 
-    /// The fullest GPU's VRAM, as a share from 0 to 1.
+    /// How near it runs to its sensors' own limits, as
+    /// [`Frame::nearest_limit`] counts it for all GPUs.
     #[must_use]
-    pub fn fullest_vram(&self) -> Option<f64> {
-        self.gpus
-            .list
-            .iter()
-            .filter_map(|gpu| gpu.values.vram.ok())
-            .filter(|&(_, total)| total > 0)
-            .map(|(used, total)| bytes(used) / bytes(total))
-            .reduce(f64::max)
+    pub fn nearest_limit(&self) -> Option<f64> {
+        nearest_limit_of(&self.temperatures)
+    }
+}
+
+/// The hottest of `temperatures` read.
+fn hottest_of(temperatures: &[Labelled]) -> Option<f64> {
+    temperatures
+        .iter()
+        .filter_map(|sensor| sensor.value.ok())
+        .reduce(f64::max)
+}
+
+/// The highest share of its own limit any of `temperatures` reads.
+fn nearest_limit_of(temperatures: &[Labelled]) -> Option<f64> {
+    temperatures
+        .iter()
+        .filter_map(Labelled::share)
+        .reduce(f64::max)
+}
+
+/// The higher of two readings, either of which may be missing.
+fn max(a: Option<f64>, b: Option<f64>) -> Option<f64> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
     }
 }
 

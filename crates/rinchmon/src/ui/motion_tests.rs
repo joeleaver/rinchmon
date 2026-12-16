@@ -19,7 +19,7 @@ fn a_dial_draws_its_value_as_a_dash_along_its_track() {
     let mut app = TestApp::mount(move |__scope: &mut RenderScope| {
         let main = dial(
             __scope,
-            Memo::new(|| "CPU"),
+            Memo::new(|| "CPU".to_owned()),
             Memo::new(move || value.get()),
             "%",
             None,
