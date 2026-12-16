@@ -259,6 +259,10 @@ pub(super) fn gpus(into: &mut Items<GpuValues>, gpus: Result<&[Gpu], Unavailable
                     .and_then(Result::ok)
                     .map_or("", |name| name.name.as_str()),
             );
+            changed |= set_str(
+                &mut item.head.slot,
+                gpu.pci_slot().ok().flatten().unwrap_or(""),
+            );
             changed
                 | set_str(
                     &mut item.head.extra,

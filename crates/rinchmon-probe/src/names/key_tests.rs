@@ -53,13 +53,20 @@ fn each_disk_is_saved_by_the_strongest_id_it_has() {
     );
     assert_eq!(
         key_of(&keys, "sdb"),
-        &DeviceKey::Dev(text(
-            "pci0000:00/0000:00:14.0/usb1/1-2/1-2:1.0/host6/target6:0:0/6:0:0:0"
-        ))
+        &DeviceKey::Dev(text("pci-0000:00:14.0/usb-1-2.3:1.0/scsi-0:0:0"))
     );
     assert_eq!(
         key_of(&keys, "vdb"),
-        &DeviceKey::Dev(text("pci0000:00/0000:00:05.0/virtio2"))
+        &DeviceKey::Dev(text("pci-0000:00:05.0"))
+    );
+    // An eMMC's boot areas share its card's serial, so they go by place.
+    assert_eq!(
+        key_of(&keys, "mmcblk1boot0"),
+        &DeviceKey::Dev(text("platform-fe330000.mmc/area-boot0"))
+    );
+    assert_eq!(
+        key_of(&keys, "nvme0n2"),
+        &DeviceKey::Wwid(text("eui.0025385b71b0a1c3"))
     );
     assert_eq!(key_of(&keys, "loop0"), &DeviceKey::Name(text("loop0")));
     assert_eq!(
@@ -77,7 +84,7 @@ fn each_interface_is_saved_by_the_strongest_id_it_has() {
     );
     assert_eq!(
         key_of(&keys, "wlp2s0"),
-        &DeviceKey::Dev(text("pci0000:00/0000:00:1c.0/0000:02:00.0"))
+        &DeviceKey::Dev(text("pci-0000:02:00.0"))
     );
     assert_eq!(key_of(&keys, "wg0"), &DeviceKey::Name(text("wg0")));
     // A VM's virtio NIC, captured without a link into the device tree.
@@ -128,16 +135,32 @@ fn a_key_finds_its_device_only_by_the_same_kind_of_id() {
     assert!(wwid.matches(&present(Some(&ours), None, "nvme0n1")));
     // Another drive under the old name, or one with no wwid, is not it.
     assert!(!wwid.matches(&present(Some(&theirs), None, "nvme0n1")));
-    assert!(!wwid.matches(&present(Some(&serial), Some("pci0000:00/x"), "nvme0n1")));
+    assert!(!wwid.matches(&present(
+        Some(&serial),
+        Some("pci-0000:00:17.0/ata-1/scsi-0:0:0"),
+        "nvme0n1"
+    )));
     assert!(!wwid.matches(&present(None, None, "nvme0n1")));
 
-    let place = DeviceKey::Dev(text("pci0000:00/x"));
-    assert!(place.matches(&present(Some(&ours), Some("pci0000:00/x"), "sdc")));
-    assert!(!place.matches(&present(None, Some("pci0000:00/y"), "sdb")));
+    let place = DeviceKey::Dev(text("pci-0000:00:17.0/ata-1/scsi-0:0:0"));
+    assert!(place.matches(&present(
+        Some(&ours),
+        Some("pci-0000:00:17.0/ata-1/scsi-0:0:0"),
+        "sdc"
+    )));
+    assert!(!place.matches(&present(
+        None,
+        Some("pci-0000:00:17.0/ata-2/scsi-0:0:0"),
+        "sdb"
+    )));
 
     let name = DeviceKey::Name(text("loop0"));
     assert!(name.matches(&present(None, None, "loop0")));
-    assert!(!name.matches(&present(None, Some("pci0000:00/x"), "loop0")));
+    assert!(!name.matches(&present(
+        None,
+        Some("pci-0000:00:17.0/ata-1/scsi-0:0:0"),
+        "loop0"
+    )));
     assert!(!name.matches(&present(Some(&serial), None, "loop0")));
     assert!(!name.matches(&present(None, None, "loop1")));
 }
@@ -180,12 +203,25 @@ fn any_value_at_all_reads_back_as_it_was() {
 }
 
 #[test]
+fn a_t10_wwid_is_written_with_its_spaces_escaped() {
+    let keys = disk_keys(&fixture("doc-device-ids"));
+    let sdc = key_of(&keys, "sdc");
+    let wwid = "t10.ATA     WDC WD40EFRX-68N32N0                    WD-WCC7K1234567";
+    assert_eq!(sdc, &DeviceKey::Wwid(text(wwid)));
+    let written = sdc.to_string();
+    assert!(
+        written.starts_with("wwid=t10.ATA%20%20%20%20%20WDC%20WD40EFRX-68N32N0%20"),
+        "{written}"
+    );
+    assert!(!written.contains(' '), "{written}");
+    assert_eq!(DeviceKey::parse(&written).as_ref(), Some(sdc));
+}
+
+#[test]
 fn a_device_taken_out_is_not_found_and_is_found_again_when_it_is_back() {
     let (dir, source) = copy_fixture("doc-device-ids");
     let mut reader = DiskReader::new(&source);
-    let stick = DeviceKey::Dev(text(
-        "pci0000:00/0000:00:14.0/usb1/1-2/1-2:1.0/host6/target6:0:0/6:0:0:0",
-    ));
+    let stick = DeviceKey::Dev(text("pci-0000:00:14.0/usb-1-2.3:1.0/scsi-0:0:0"));
     let find = |disks: &[Disk]| stick.find(disks.iter().map(Present::disk));
     let at_first = find(reader.sample().unwrap());
     assert!(at_first.is_some());

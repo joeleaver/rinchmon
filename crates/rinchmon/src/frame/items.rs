@@ -25,6 +25,12 @@ pub struct Head {
     pub label: String,
     /// More about it, when there is more: a GPU's PCI id. Empty otherwise.
     pub extra: String,
+    /// Where it is, when that is not its key and a stable name for its
+    /// sensors needs it: a GPU's PCI slot (`0000:03:00.0`), which
+    /// [`Present::gpu`](rinchmon_probe::names::Present::gpu) names it by.
+    /// Empty otherwise, and for a GPU not on PCI or whose slot could not be
+    /// read.
+    pub slot: String,
     /// What people call it, when that is known: a GPU's marketing name,
     /// a drive sensor chip's disks (`nvme0n1`). Empty otherwise.
     pub name: String,
@@ -45,6 +51,7 @@ impl Clone for Head {
         self.key.clone_from(&source.key);
         self.label.clone_from(&source.label);
         self.extra.clone_from(&source.extra);
+        self.slot.clone_from(&source.slot);
         self.name.clone_from(&source.name);
         self.unknown = source.unknown;
     }

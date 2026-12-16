@@ -11,8 +11,8 @@ use crate::net::{Interface, NetKind};
 /// name was made.
 ///
 /// Strongest first: an id the device carries (`wwid`, `serial`, `mac`),
-/// which follows it anywhere; its place (`dev`, the device tree; `pci`, a
-/// GPU's slot), which survives reboots and renames; and last the kernel's
+/// which follows it anywhere; its place (`dev`, its positions on its
+/// buses; `pci`, a GPU's slot), which survives reboots and renames; and last the kernel's
 /// name for it (`name`), only for a device with nothing better.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum DeviceKey {
@@ -27,7 +27,9 @@ pub enum DeviceKey {
     },
     /// An interface's permanent hardware address.
     Mac(String),
-    /// The device's place in the device tree, under `/sys/devices`.
+    /// The device's place: its positions on its buses, such as
+    /// `pci-0000:00:17.0/ata-2/scsi-0:0:0` ([`place`](crate::place) says
+    /// how it is built).
     Dev(String),
     /// A GPU's PCI slot (`0000:03:00.0`).
     Pci(String),
@@ -41,7 +43,7 @@ pub enum DeviceKey {
 pub struct Present<'a> {
     /// The id it carries, when it could be read.
     pub carried: Option<&'a Carried>,
-    /// Its place in the device tree, when it has one and it could be read.
+    /// Its place, when it has one and it could be read.
     pub place: Option<&'a str>,
     /// Its PCI slot, for a GPU that is on PCI.
     pub pci_slot: Option<&'a str>,
@@ -199,7 +201,8 @@ impl DeviceKey {
 
 impl fmt::Display for DeviceKey {
     /// As a name writes it: `wwid=eui.0025385b71b0a1c2`,
-    /// `serial=0x1a2b3c4d,model=SC32G`, `dev=pci0000:00/0000:00:1f.6`.
+    /// `serial=0x1a2b3c4d,model=SC32G`, `dev=pci-0000:00:1f.6`, and a
+    /// `t10.` wwid, which holds spaces, as `wwid=t10.ATA%20%20%20%20%20WDC…`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (kind, value) = match self {
             Self::Wwid(value) => ("wwid", value),
@@ -223,12 +226,13 @@ impl fmt::Display for DeviceKey {
     }
 }
 
-/// Writes `value` with `%`, `,` and control characters as `%XX`, so a
-/// value never ends early and reads back as it was. A `/` stays: a name's
+/// Writes `value` with `%`, `,`, spaces and control characters as `%XX`,
+/// so a value never ends early, keeps every space (a SCSI `t10.` wwid pads
+/// its vendor and model with runs of them) and reads back as it was. A `/` stays: a name's
 /// quantity follows its last `/`, and quantities have none.
 fn escape(f: &mut fmt::Formatter<'_>, value: &str) -> fmt::Result {
     for c in value.chars() {
-        if c == '%' || c == ',' || c.is_ascii_control() {
+        if c == '%' || c == ',' || c == ' ' || c.is_ascii_control() {
             write!(f, "%{:02X}", u32::from(c))?;
         } else {
             f.write_char(c)?;

@@ -21,7 +21,19 @@ fn each_whole_disk_leaves_out_partitions_and_software_devices() {
     let busy = selector("disk:*/busy", Filter::WholeDisks, Vec::new());
     assert_eq!(
         selected_disks(&fixture("doc-device-ids"), &busy),
-        ["nvme0n1", "sda", "sdb", "mmcblk0", "vda", "vdb"]
+        [
+            "nvme0n1",
+            "sda",
+            "sdb",
+            "mmcblk0",
+            "vda",
+            "vdb",
+            "sdc",
+            "nvme0n2",
+            "mmcblk1",
+            "mmcblk1boot0",
+            "mmcblk1boot1"
+        ]
     );
     assert_eq!(
         selected_disks(&fixture("server-lvm-raid-luks"), &busy),
@@ -48,14 +60,23 @@ fn a_captured_desktops_whole_disks_are_its_nvme_drives() {
 
 #[test]
 fn a_disk_the_user_unticked_is_left_out() {
-    let stick = DeviceKey::Dev(
-        "pci0000:00/0000:00:14.0/usb1/1-2/1-2:1.0/host6/target6:0:0/6:0:0:0".to_owned(),
-    );
+    let stick = DeviceKey::Dev("pci-0000:00:14.0/usb-1-2.3:1.0/scsi-0:0:0".to_owned());
     let busy = selector("disk:*/busy", Filter::WholeDisks, vec![stick.clone()]);
     assert_eq!(busy.excluded(), [stick]);
     assert_eq!(
         selected_disks(&fixture("doc-device-ids"), &busy),
-        ["nvme0n1", "sda", "mmcblk0", "vda", "vdb"]
+        [
+            "nvme0n1",
+            "sda",
+            "mmcblk0",
+            "vda",
+            "vdb",
+            "sdc",
+            "nvme0n2",
+            "mmcblk1",
+            "mmcblk1boot0",
+            "mmcblk1boot1"
+        ]
     );
 }
 

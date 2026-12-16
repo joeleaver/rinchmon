@@ -146,6 +146,7 @@ mod tests {
             key: key.to_owned(),
             label: "amdgpu".to_owned(),
             extra: "1002:7550".to_owned(),
+            slot: "0000:03:00.0".to_owned(),
             name: name.to_owned(),
             unknown: None,
         }

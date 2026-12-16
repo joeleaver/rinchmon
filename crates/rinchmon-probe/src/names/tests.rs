@@ -8,13 +8,13 @@ fn name(text: &str) -> SensorName {
 fn every_kind_of_name_reads_back_as_it_was_written() {
     for text in [
         "disk:wwid=eui.0025385b71b0a1c2/read-rate",
-        "disk:wwid=t10.ATA     Samsung SSD 870 EVO 1TB  S6PTNM0R123456A/busy",
+        "disk:wwid=t10.ATA%20%20%20%20%20Samsung%20SSD%20870%20EVO%201TB%20%20S6PTNM0R123456A/busy",
         "disk:serial=0x1a2b3c4d,model=SC32G/write-rate",
         "disk:serial=build-cache/reads",
-        "disk:dev=pci0000:00/0000:00:14.0/usb1/1-2/1-2:1.0/host6/target6:0:0/6:0:0:0/busy",
+        "disk:dev=pci-0000:00:14.0/usb-1-2.3:1.0/scsi-0:0:0/busy",
         "disk:name=loop0/queue",
         "net:mac=a0:36:9f:12:34:56/rx-rate",
-        "net:dev=pci0000:00/0000:00:1f.6/tx-packets",
+        "net:dev=pci-0000:00:1f.6/port-1/tx-packets",
         "net:name=wg0/rx-rate",
         "gpu:pci=0000:03:00.0/vram-used",
         "gpu:name=card0/busy",
@@ -38,10 +38,10 @@ fn a_name_says_what_it_is() {
     );
     assert!(!wwid.is_selector());
     assert!(name("net:*/rx-rate").is_selector());
-    let place = name("net:dev=pci0000:00/0000:00:1f.6/rx-rate");
+    let place = name("net:dev=pci-0000:00:1f.6/port-1/rx-rate");
     assert_eq!(
         place.device(),
-        &Device::One(DeviceKey::Dev("pci0000:00/0000:00:1f.6".to_owned())),
+        &Device::One(DeviceKey::Dev("pci-0000:00:1f.6/port-1".to_owned())),
         "the quantity follows the last /"
     );
 }

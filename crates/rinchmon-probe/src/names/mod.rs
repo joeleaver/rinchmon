@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! disk:wwid=eui.0025385b71b0a1c2/read-rate   a drive, by the id it carries
-//! disk:dev=pci0000:00/0000:00:14.0/usb1/…/busy   a drive with no id, by its place
+//! disk:dev=pci-0000:00:14.0/usb-1-2.3:1.0/scsi-0:0:0/busy   a drive with no id, by its place
 //! net:mac=a0:36:9f:12:34:56/rx-rate           an interface, by its permanent address
 //! net:name=wg0/rx-rate                        a virtual interface, by its name
 //! gpu:pci=0000:03:00.0/vram-used              a GPU, by its PCI slot
