@@ -10,6 +10,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::atomic_write::write_atomically;
+
 /// The colour scheme the window is drawn in.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Scheme {
@@ -103,7 +105,7 @@ pub struct Settings {
     pub memory_detail: Detail,
 }
 
-/// Why the settings could not be saved.
+/// Why the settings, or the layout, could not be saved.
 #[derive(Debug, thiserror::Error)]
 pub enum SaveError {
     /// Neither `XDG_CONFIG_HOME` nor `HOME` is set, so there is nowhere to
@@ -280,18 +282,10 @@ impl Settings {
     /// [`SaveError::Write`] when the directory, the new file or the rename
     /// fails.
     pub fn write(self, path: &Path) -> Result<(), SaveError> {
-        let failed = |source| SaveError::Write {
+        write_atomically(path, &self.to_string()).map_err(|source| SaveError::Write {
             path: path.to_owned(),
             source,
-        };
-        if let Some(directory) = path.parent() {
-            std::fs::create_dir_all(directory).map_err(failed)?;
-        }
-        let mut new = path.as_os_str().to_owned();
-        new.push(".new");
-        let new = PathBuf::from(new);
-        std::fs::write(&new, self.to_string()).map_err(failed)?;
-        std::fs::rename(&new, path).map_err(failed)
+        })
     }
 
     /// The settings kept for this user, or the defaults.

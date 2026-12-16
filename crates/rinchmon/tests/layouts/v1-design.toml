@@ -1,0 +1,50 @@
+# The example file of the custom-cards design (§5.2), as a version 1
+# layout file: two places this build cannot show yet (a user card and
+# a widget definition), and options it does not read yet.
+version = 1
+columns = 12
+
+# Where each card is: `at = [column, row, width, height]`, in cells,
+# counted from 0 at the top left.
+[[place]]
+stock = "glance"
+at = [0, 0, 12, 2]
+
+[[place]]
+stock = "load"
+at = [0, 2, 8, 9]
+options = { detail = "advanced" }
+
+[[place]]
+stock = "temperatures"
+at = [8, 2, 4, 4]
+
+[[place]]
+card = "each-disk"          # a user card, defined below
+at = [8, 6, 4, 5]
+
+[[place]]
+stock = "memory"
+at = [0, 11, 8, 9]
+
+[[card]]
+id = "each-disk"
+title = "Each disk"
+  [[card.line]]
+  widgets = [
+    { type = "multiples", sensors = ["disk:*/busy"], filter = "whole-disk", scale = "shared" },
+  ]
+  [[card.line]]
+  widgets = [
+    { type = "ranked", sensors = ["disk:*/read-rate"] },
+    { type = "ranked", sensors = ["disk:*/write-rate"] },
+  ]
+
+[[card]]
+id = "build-box"
+title = "Build box"
+  [[card.line]]
+  widgets = [
+    { type = "dial", sensors = ["hwmon:dev=pci0000:00/0000:00:18.3+k10temp/temp#Tctl"],
+      seen = "k10temp · Tctl" },
+  ]

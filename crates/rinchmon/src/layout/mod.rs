@@ -26,6 +26,14 @@
 //! when the gesture began, so a drag that wanders and comes back leaves
 //! everything where it was.
 
+pub mod file;
+mod file_document;
+#[cfg(test)]
+mod file_edit_tests;
+#[cfg(test)]
+mod file_save_tests;
+#[cfg(test)]
+mod file_tests;
 mod place;
 #[cfg(test)]
 mod place_tests;
@@ -42,6 +50,7 @@ mod stock_tests;
 #[cfg(test)]
 mod test_support;
 
+pub use file::{LayoutFile, Read, ReadError, Saved};
 pub use place::Step;
 pub use rect::{COLUMNS, MAX_HEIGHT, MAX_ROW, Rect, Size};
 pub use resize::{Edges, Handle, Side};
@@ -52,7 +61,17 @@ pub use stock::StockCard;
 pub enum CardRef {
     /// A card rinchmon ships.
     Stock(StockCard),
+    /// A card the layout file names that this build cannot show: a kind
+    /// of place or a stock card id from a later rinchmon. It keeps its
+    /// place, and the file keeps everything it said about it
+    /// ([`LayoutFile::unknown`]).
+    Unknown(Unknown),
 }
+
+/// A card this build cannot show, by its number in the file it was read
+/// from: see [`CardRef::Unknown`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Unknown(u32);
 
 impl CardRef {
     /// The smallest it may be made, from what it holds.
@@ -60,6 +79,9 @@ impl CardRef {
     pub const fn minimum(self) -> Size {
         match self {
             Self::Stock(card) => card.minimum(),
+            // Nothing is known of what it holds, so the place it was given
+            // is kept as it is.
+            Self::Unknown(_) => Size::new(1, 1),
         }
     }
 }

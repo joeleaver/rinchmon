@@ -12,7 +12,9 @@ publish.workspace = true
 rinch = { workspace = true, features = ["components"] }
 jiff.workspace = true
 rinchmon-probe.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
+toml_edit.workspace = true
 
 [build-dependencies]
 resvg.workspace = true
@@ -22,7 +24,7 @@ png.workspace = true
 resvg.workspace = true
 rinch = { workspace = true, features = ["theme", "testing"] }
 rustix = { workspace = true, features = ["time"] }
-tempfile.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true
