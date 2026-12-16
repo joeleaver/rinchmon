@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::error::{ParseError, ProbeError, Unavailable};
-use crate::identity::{DeviceTree, Identity};
+use crate::identity::Identity;
+use crate::place::DeviceTree;
 use crate::rate::{per_second, share_of};
 use crate::source::Source;
 use crate::sysfs;

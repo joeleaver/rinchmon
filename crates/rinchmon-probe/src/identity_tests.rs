@@ -34,18 +34,14 @@ fn a_disk_is_known_by_its_wwid_from_the_namespace_or_its_scsi_device() {
         of(&disks, "nvme0n1"),
         &Identity {
             carried: Some(Ok(Carried::Wwid("eui.0025385b71b0a1c2".to_owned()))),
-            place: Some(Ok(
-                "pci0000:00/0000:00:1d.0/0000:3d:00.0/nvme/nvme0".to_owned()
-            )),
+            place: Some(Ok("pci-0000:3d:00.0/nsid-1".to_owned())),
         }
     );
     assert_eq!(
         of(&disks, "sda"),
         &Identity {
             carried: Some(Ok(Carried::Wwid("naa.5002538f4123abcd".to_owned()))),
-            place: Some(Ok(
-                "pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0".to_owned()
-            )),
+            place: Some(Ok("pci-0000:00:17.0/ata-1/scsi-0:0:0".to_owned())),
         }
     );
 }
@@ -61,12 +57,7 @@ fn a_disk_with_no_wwid_is_known_by_its_serial_and_model() {
             serial: "0x1a2b3c4d".to_owned(),
         }))
     );
-    assert_eq!(
-        sd.place,
-        Some(Ok(
-            "platform/fe320000.mmc/mmc_host/mmc1/mmc1:aaaa".to_owned()
-        ))
-    );
+    assert_eq!(sd.place, Some(Ok("platform-fe320000.mmc".to_owned())));
     let virtio = of(&disks, "vda");
     assert_eq!(
         virtio.carried,
@@ -78,20 +69,36 @@ fn a_disk_with_no_wwid_is_known_by_its_serial_and_model() {
 }
 
 #[test]
+fn an_emmcs_boot_areas_do_not_carry_its_cards_serial() {
+    let disks = disks(&fixture("doc-device-ids"));
+    let card = Carried::Serial {
+        model: Some("8GTF4R".to_owned()),
+        serial: "0x7e3c1f02".to_owned(),
+    };
+    assert_eq!(of(&disks, "mmcblk1").carried, Some(Ok(card)));
+    for area in ["boot0", "boot1"] {
+        let disk = of(&disks, &format!("mmcblk1{area}"));
+        assert_eq!(disk.carried, None, "{area}");
+        assert_eq!(
+            disk.place,
+            Some(Ok(format!("platform-fe330000.mmc/area-{area}")))
+        );
+    }
+}
+
+#[test]
 fn a_disk_that_carries_no_id_is_known_by_its_place_alone() {
     let disks = disks(&fixture("doc-device-ids"));
     assert_eq!(
         of(&disks, "sdb"),
         &Identity {
             carried: None,
-            place: Some(Ok(
-                "pci0000:00/0000:00:14.0/usb1/1-2/1-2:1.0/host6/target6:0:0/6:0:0:0".to_owned()
-            )),
+            place: Some(Ok("pci-0000:00:14.0/usb-1-2.3:1.0/scsi-0:0:0".to_owned())),
         }
     );
     assert_eq!(
         of(&disks, "vdb").place,
-        Some(Ok("pci0000:00/0000:00:05.0/virtio2".to_owned()))
+        Some(Ok("pci-0000:00:05.0".to_owned()))
     );
     assert_eq!(of(&disks, "vdb").carried, None);
 }
@@ -108,11 +115,14 @@ fn partitions_and_devices_made_in_software_have_no_identity() {
 }
 
 #[test]
-fn a_device_entry_that_is_not_a_link_into_the_tree_has_no_place() {
+fn a_device_entry_that_is_not_a_link_into_the_tree_says_so() {
     // The captured fixtures copied each `device` link as a directory,
     // which the kernel never makes.
     let disks = disks(&desktop());
-    assert_eq!(of(&disks, "nvme1n1").place, Some(Err(NOT_A_DEVICE)));
+    assert_eq!(
+        of(&disks, "nvme1n1").place,
+        Some(Err(Unavailable::OutsideDeviceTree))
+    );
 }
 
 #[test]
@@ -122,7 +132,7 @@ fn an_interface_is_known_by_its_address_only_when_the_hardware_gave_it() {
         of(&interfaces, "eno1"),
         &Identity {
             carried: Some(Ok(Carried::Mac("a0:36:9f:12:34:56".to_owned()))),
-            place: Some(Ok("pci0000:00/0000:00:1f.6".to_owned())),
+            place: Some(Ok("pci-0000:00:1f.6".to_owned())),
         }
     );
     // Set by user space, and made up by the driver: neither is the device's.
@@ -130,7 +140,7 @@ fn an_interface_is_known_by_its_address_only_when_the_hardware_gave_it() {
         of(&interfaces, "wlp2s0"),
         &Identity {
             carried: None,
-            place: Some(Ok("pci0000:00/0000:00:1c.0/0000:02:00.0".to_owned())),
+            place: Some(Ok("pci-0000:02:00.0".to_owned())),
         }
     );
     assert_eq!(of(&interfaces, "enp0s20f0u1").carried, None);

@@ -1,14 +1,16 @@
 //! What tells a device apart from every other across reboots, renames and
-//! moves: an id it carries, and its place in the kernel's device tree.
+//! moves: an id it carries, and its place, its positions on the buses it
+//! is on ([`place`](crate::place) says how a place is built).
 //!
 //! Both are read once, when a collector first finds the device, and kept:
 //! never on a sample. A device with neither (a loop device, a VPN's
 //! interface) is told apart only by the name the kernel gives it.
 
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::error::Unavailable;
+use crate::place::{DeviceTree, mmc_area};
 use crate::sysfs;
 
 /// An id the device itself carries, which follows it to another port.
@@ -41,50 +43,15 @@ pub enum Carried {
 pub struct Identity {
     /// The id it carries; `None` when it carries none.
     pub carried: Option<Result<Carried, Unavailable>>,
-    /// Its place in the device tree: the path of its `device` link under
-    /// `/sys/devices`, such as `pci0000:00/0000:00:17.0/ata1/host0/
-    /// target0:0:0/0:0:0:0`. It survives reboots and renames, though not
-    /// a move to another port. `None` for a device the kernel makes in
-    /// software, which has no `device` link.
+    /// Its place: its positions on the buses between it and the root of
+    /// the device tree, with the numbers the kernel gives devices in the
+    /// order they come left out, such as `pci-0000:00:17.0/ata-2/
+    /// scsi-0:0:0` for the disk on a SATA controller's second port. It
+    /// survives reboots, renames and the order devices are found in,
+    /// though not a move to another port. `None` for a device the kernel
+    /// makes in software, which has no `device` link, and for one on a bus
+    /// a place can't be built for: either is told apart by its name.
     pub place: Option<Result<String, Unavailable>>,
-}
-
-/// Why a `device` link was there but led outside the device tree, which
-/// the kernel never makes: there is no place in it to read.
-const NOT_A_DEVICE: Unavailable = Unavailable::Unreadable(ErrorKind::InvalidData);
-
-/// The tree of every device, `/sys/devices` under a source's root, with
-/// links resolved, to find a device's place in.
-#[derive(Debug, Clone)]
-pub(crate) struct DeviceTree {
-    root: PathBuf,
-}
-
-impl DeviceTree {
-    /// The tree at `devices`, a source's `sys/devices`.
-    pub(crate) fn new(devices: PathBuf) -> Self {
-        Self { root: devices }
-    }
-
-    /// The place of the device that `link`, an entry's `device` link,
-    /// leads to: `None` when there is no such link.
-    pub(crate) fn place_of(&self, link: &Path) -> Option<Result<String, Unavailable>> {
-        let device = match std::fs::canonicalize(link) {
-            Ok(device) => device,
-            Err(error) if error.kind() == ErrorKind::NotFound => return None,
-            Err(error) => return Some(Err(Unavailable::from(&error))),
-        };
-        let root = match std::fs::canonicalize(&self.root) {
-            Ok(root) => root,
-            Err(error) => return Some(Err(Unavailable::from(&error))),
-        };
-        let place = device
-            .strip_prefix(&root)
-            .ok()
-            .and_then(Path::to_str)
-            .filter(|place| !place.is_empty());
-        Some(place.map(str::to_owned).ok_or(NOT_A_DEVICE))
-    }
 }
 
 impl Identity {
@@ -97,13 +64,22 @@ impl Identity {
     /// fails with `ENXIO` (`scsi_vpd_lun_id`): it carries no `wwid`. Without one, a
     /// serial is the disk's own `serial` (virtio) or its device's
     /// (`device/serial`: an NVM Express controller's, an MMC or SD card's).
+    /// An eMMC card's serial is the card's, which its boot areas share with
+    /// its main area: only the main area carries it, and a boot area is
+    /// told apart by its place.
     pub(crate) fn of_disk(block: &Path, model: Option<&str>, tree: &DeviceTree) -> Self {
         let wwid = sysfs::read_text(&block.join("wwid"))
             .or_else(|| scsi_wwid(std::fs::read_to_string(block.join("device/wwid"))));
+        let name = block.file_name().and_then(|name| name.to_str());
+        let an_area = name.and_then(mmc_area).is_some_and(|area| !area.is_empty());
         let carried = match wwid {
             Some(wwid) => Some(wwid.map(Carried::Wwid)),
             None => sysfs::read_text(&block.join("serial"))
-                .or_else(|| sysfs::read_text(&block.join("device/serial")))
+                .or_else(|| {
+                    (!an_area)
+                        .then(|| sysfs::read_text(&block.join("device/serial")))
+                        .flatten()
+                })
                 .map(|serial| {
                     serial.map(|serial| Carried::Serial {
                         model: model.map(str::to_owned),
@@ -113,7 +89,7 @@ impl Identity {
         };
         Self {
             carried,
-            place: tree.place_of(&block.join("device")),
+            place: tree.disk_place(block),
         }
     }
 
@@ -132,7 +108,7 @@ impl Identity {
         };
         Self {
             carried,
-            place: tree.place_of(&dir.join("device")),
+            place: tree.interface_place(dir, buf),
         }
     }
 }

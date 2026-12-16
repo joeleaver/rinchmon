@@ -41,6 +41,7 @@ mod mountinfo;
 pub mod mounts;
 pub mod net;
 mod parse;
+pub mod place;
 pub mod pressure;
 pub mod process;
 mod rate;
