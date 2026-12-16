@@ -12,7 +12,9 @@ publish.workspace = true
 rinch = { workspace = true, features = ["components"] }
 jiff.workspace = true
 rinchmon-probe.workspace = true
+serde.workspace = true
 thiserror.workspace = true
+toml.workspace = true
 
 [build-dependencies]
 resvg.workspace = true

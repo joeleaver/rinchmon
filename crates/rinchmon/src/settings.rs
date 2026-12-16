@@ -103,7 +103,7 @@ pub struct Settings {
     pub memory_detail: Detail,
 }
 
-/// Why the settings could not be saved.
+/// Why the settings, or the layout, could not be saved.
 #[derive(Debug, thiserror::Error)]
 pub enum SaveError {
     /// Neither `XDG_CONFIG_HOME` nor `HOME` is set, so there is nowhere to
@@ -280,18 +280,10 @@ impl Settings {
     /// [`SaveError::Write`] when the directory, the new file or the rename
     /// fails.
     pub fn write(self, path: &Path) -> Result<(), SaveError> {
-        let failed = |source| SaveError::Write {
+        write_atomically(path, &self.to_string()).map_err(|source| SaveError::Write {
             path: path.to_owned(),
             source,
-        };
-        if let Some(directory) = path.parent() {
-            std::fs::create_dir_all(directory).map_err(failed)?;
-        }
-        let mut new = path.as_os_str().to_owned();
-        new.push(".new");
-        let new = PathBuf::from(new);
-        std::fs::write(&new, self.to_string()).map_err(failed)?;
-        std::fs::rename(&new, path).map_err(failed)
+        })
     }
 
     /// The settings kept for this user, or the defaults.
@@ -324,6 +316,19 @@ impl fmt::Display for Settings {
         }
         Ok(())
     }
+}
+
+/// Writes `text` to `path` in one step: to a new file beside it, renamed
+/// over it, so a crash never leaves half a file. Makes the directory first.
+pub(crate) fn write_atomically(path: &Path, text: &str) -> std::io::Result<()> {
+    if let Some(directory) = path.parent() {
+        std::fs::create_dir_all(directory)?;
+    }
+    let mut new = path.as_os_str().to_owned();
+    new.push(".new");
+    let new = PathBuf::from(new);
+    std::fs::write(&new, text)?;
+    std::fs::rename(&new, path)
 }
 
 /// Where this user's settings are kept: `$XDG_CONFIG_HOME/rinchmon/settings`,

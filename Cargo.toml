@@ -43,6 +43,11 @@ nvml-wrapper = "0.13.0"
 # new `Vec`: read into a reused buffer instead (`gpu/nvml_processes.rs`).
 nvml-wrapper-sys = "0.10.0"
 thiserror = "2.0.21"
+# Reads and writes `layout.toml`, the overview's layout: a nested file, unlike
+# `settings`' flat lines. `preserve_order` writes a layout's keys in the order
+# they were read, so a hand-edited file stays recognisable.
+serde = { version = "1.0.230", features = ["derive"] }
+toml = { version = "1.2.3", features = ["preserve_order"] }
 # Renders the app icon's SVG to the window icon's PNG at build time
 # (`crates/rinchmon/build.rs`). No text or raster images in an icon, so
 # none of its font or image decoding.
