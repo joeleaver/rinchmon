@@ -6,7 +6,9 @@
 //! ```
 //!
 //! Each machine is drawn at the size the window opens at, at a short window
-//! that scrolls, and at a large one. It is ignored by plain `cargo test`:
+//! that scrolls, and at a large one; the desktop is drawn once more, at its
+//! opening size, with a layout file from a newer rinchmon, to show the
+//! notice under the bar. It is ignored by plain `cargo test`:
 //! it is a tool for review, not a check.
 
 #[expect(
@@ -53,22 +55,49 @@ fn screens() {
     std::fs::create_dir_all(&folder).unwrap();
     for (machine, root) in [("desktop", DESKTOP), ("no-gpu", SMALL_VM)] {
         for (size, width, height) in SIZES {
-            let source = Source::at(root);
-            let mut app = TestApp::builder(move |scope| {
-                window(scope, &source, Settings::default(), Some(QUICK), None)
-            })
-            .window_props(window_props(&Settings::default()))
-            .theme(ThemeProviderProps::default())
-            .size(width, height)
-            .mount();
-            wait_for(&mut app, "rates", has_rates);
-            app.settle();
-            let frame = app.frame().expect("the window presented a frame");
-            let path = folder.join(format!("{machine}-{size}.png"));
-            write(&path, frame.width(), frame.height(), frame.pixels())
-                .unwrap_or_else(|error| panic!("writing {}: {error}", path.display()));
+            draw(
+                &folder.join(format!("{machine}-{size}.png")),
+                root,
+                None,
+                (width, height),
+            );
         }
     }
+    let settings = tempfile::tempdir().unwrap();
+    std::fs::write(settings.path().join("layout.toml"), "version = 2\n").unwrap();
+    let (_, width, height) = SIZES[0];
+    draw(
+        &folder.join("desktop-notice.png"),
+        DESKTOP,
+        Some(settings.path().join("settings.toml")),
+        (width, height),
+    );
+}
+
+/// Draws the window on the fixture at `root`, its settings in `settings`
+/// when given, at `size`, to `path`.
+fn draw(path: &Path, root: &str, settings: Option<PathBuf>, (width, height): (u32, u32)) {
+    let source = Source::at(root);
+    let mut app = TestApp::builder(move |scope| {
+        window(
+            scope,
+            &source,
+            Settings::default(),
+            Some(QUICK),
+            settings.clone(),
+        )
+    })
+    .window_props(window_props(&Settings::default()))
+    .theme(ThemeProviderProps::default())
+    .size(width, height)
+    .mount();
+    wait_for(&mut app, "rates", has_rates);
+    app.settle();
+    let Some(frame) = app.frame() else {
+        panic!("the window presented no frame for {}", path.display());
+    };
+    write(path, frame.width(), frame.height(), frame.pixels())
+        .unwrap_or_else(|error| panic!("writing {}: {error}", path.display()));
 }
 
 /// Writes RGBA pixels as a PNG.
