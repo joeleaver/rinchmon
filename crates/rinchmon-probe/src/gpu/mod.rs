@@ -145,11 +145,26 @@ impl Gpu {
         &self.card
     }
 
-    /// The probe's handle for the card, given when it was found: what
-    /// follows it while it stays.
+    /// The probe's handle for the card, given when it was first found and
+    /// kept across a [rescan](crate::gpu::GpuReader::rescan) while it is
+    /// the same card ([`is_same_card`](Self::is_same_card)): what follows
+    /// it while it stays.
     #[must_use]
     pub fn handle(&self) -> Handle {
         self.handle
+    }
+
+    /// Whether `other`, found on an earlier scan, is this card: the one at
+    /// the same PCI slot when either has one, so also under another number
+    /// after its driver reloads; else the one of the same card name, when
+    /// neither has a slot (vkms, a system on a chip's GPU).
+    #[must_use]
+    pub fn is_same_card(&self, other: &Self) -> bool {
+        match (self.pci_slot(), other.pci_slot()) {
+            (Ok(Some(slot)), Ok(Some(theirs))) => slot == theirs,
+            (Ok(Some(_)), _) | (_, Ok(Some(_))) => false,
+            _ => self.card == other.card,
+        }
     }
 
     /// One field of its `device/uevent`, read when the card was found.

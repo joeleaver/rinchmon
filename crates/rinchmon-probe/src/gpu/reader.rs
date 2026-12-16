@@ -95,19 +95,27 @@ impl GpuReader {
     /// Finds the cards again; the next sample reads them.
     ///
     /// A card whose files cannot be read is kept, those of its readings
-    /// [`Unavailable`].
+    /// [`Unavailable`]. A card found before keeps its [handle](Gpu::handle)
+    /// ([`Gpu::is_same_card`]): by its PCI slot, so also under another
+    /// number after its driver reloads, or by its card's name when it has
+    /// no slot. One not found before gets a new handle.
     ///
     /// # Errors
     ///
     /// [`ProbeError::Read`] when the class directory exists but cannot be
     /// listed.
     pub fn rescan(&mut self) -> Result<(), ProbeError> {
-        self.gpus.clear();
+        let names = sysfs::list_dir(&self.dir)?;
+        let mut known = std::mem::take(&mut self.gpus);
         let mut pci_ids = PciIds::new(&self.source);
-        for name in sysfs::list_dir(&self.dir)? {
+        for name in names {
             if is_card(&name) {
                 let card_dir = self.dir.join(&name);
-                self.gpus.push(Gpu::discover(name, &card_dir, &mut pci_ids));
+                let mut gpu = Gpu::discover(name, &card_dir, &mut pci_ids);
+                if let Some(at) = known.iter().position(|was| gpu.is_same_card(was)) {
+                    gpu.handle = known.swap_remove(at).handle;
+                }
+                self.gpus.push(gpu);
             }
         }
         self.clients.reset(self.gpus.len());
