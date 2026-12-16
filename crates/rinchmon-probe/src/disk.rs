@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::error::{ParseError, ProbeError, Unavailable};
+use crate::identity::{Identity, mark_shared};
+use crate::place::DeviceTree;
 use crate::rate::{per_second, share_of};
 use crate::source::Source;
 use crate::sysfs;
@@ -203,6 +205,13 @@ pub enum DiskKind {
     /// mapper (LVM, LUKS), md RAID. Its I/O usually reaches a real disk
     /// too, where it is counted again.
     Virtual,
+    /// A disk the kernel hides (`hidden` is 1, `Documentation/ABI/stable/
+    /// sysfs-block`): one path to an NVM Express namespace under native
+    /// multipath (`nvme0c0n1`), which cannot be opened. `/proc/diskstats`
+    /// still lists it (`diskstats_show` in `block/genhd.c` skips no hidden
+    /// disk, where `/proc/partitions` does), but its I/O is the multipath
+    /// disk's (`nvme0n1`), the one the user sees.
+    Hidden,
 }
 
 /// A block device: what it is, and its counters.
@@ -223,20 +232,37 @@ pub struct Disk {
     pub model: Option<Result<String, Unavailable>>,
     /// Its size in bytes at the last sample (an empty loop device is 0).
     pub size_bytes: Result<u64, Unavailable>,
+    /// What tells it apart from every other disk, found when it appeared:
+    /// for a [`DiskKind::Disk`], the id it carries and its place in the
+    /// device tree, and which of them another disk present has too: it is
+    /// told apart by the strongest one of its own ([`Identity::tier`]).
+    /// Others have neither, and are told apart by their name.
+    pub identity: Identity,
 }
 
 impl Disk {
     /// What a device is and its model, from its `/sys/class/block` entry.
     ///
-    /// A partition has a `partition` attribute. A whole device backed by
-    /// hardware links to that hardware as `device`; one the kernel makes in
-    /// software has no such link.
-    fn describe(block: &Path, stat: DiskStat) -> Self {
+    /// A partition has a `partition` attribute, and a hidden disk a
+    /// `hidden` of 1 (Linux 6.4; before it, nothing says so). A whole
+    /// device backed by hardware links to that hardware as `device`; one
+    /// the kernel makes in software has no such link.
+    fn describe(block: &Path, stat: DiskStat, tree: &DeviceTree) -> Self {
+        let hidden = || match sysfs::read_optional::<u8>(&block.join("hidden"), &mut String::new())
+        {
+            Some(Ok(hidden)) => Ok(hidden == 1),
+            None => Ok(false),
+            Some(Err(why)) => Err(why),
+        };
         let kind = match sysfs::exists(&block.join("partition")) {
             Ok(true) => Ok(DiskKind::Partition),
-            Ok(false) => match sysfs::exists(&block.join("device")) {
-                Ok(true) => Ok(DiskKind::Disk),
-                Ok(false) => Ok(DiskKind::Virtual),
+            Ok(false) => match hidden() {
+                Ok(true) => Ok(DiskKind::Hidden),
+                Ok(false) => match sysfs::has_device_link(&block.join("device")) {
+                    Ok(true) => Ok(DiskKind::Disk),
+                    Ok(false) => Ok(DiskKind::Virtual),
+                    Err(error) => Err(error),
+                },
                 Err(error) => Err(error),
             },
             Err(error) => Err(error),
@@ -247,10 +273,17 @@ impl Disk {
         } else {
             None
         };
+        let identity = if kind == Ok(DiskKind::Disk) {
+            let model = model.as_ref().and_then(|model| model.as_deref().ok());
+            Identity::of_disk(block, model, tree)
+        } else {
+            Identity::default()
+        };
         Self {
             stat,
             kind,
             model,
+            identity,
             size_bytes: Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound)),
         }
     }
@@ -267,11 +300,43 @@ impl Disk {
 pub struct DiskReader {
     path: PathBuf,
     block_dir: PathBuf,
+    tree: DeviceTree,
     buf: String,
     stats: Vec<DiskStat>,
     disks: Vec<Disk>,
-    /// Each disk's `size` attribute, in the same order as `disks`.
-    size_paths: Vec<PathBuf>,
+    /// Each disk's attributes read on every sample, in the same order as
+    /// `disks`.
+    paths: Vec<DiskPaths>,
+}
+
+/// A disk's `/sys/class/block` entry and the attributes read from it on
+/// every sample.
+#[derive(Debug)]
+struct DiskPaths {
+    /// The entry.
+    block: PathBuf,
+    /// Its `size`.
+    size: PathBuf,
+    /// Its `diskseq` (Linux 5.15): a number the kernel never gives two
+    /// disks, so a new drive under an old name and numbers (another USB
+    /// stick in the same port) is seen as new. It is the only way the
+    /// kernel defines to see that, so it is read on every sample, into the
+    /// reader's buffer: the read allocates nothing.
+    diskseq: PathBuf,
+    /// The `diskseq` it had when it was described: `None` when it has
+    /// none, or it has not been read.
+    seq: Option<u64>,
+}
+
+impl DiskPaths {
+    fn new(block: PathBuf) -> Self {
+        Self {
+            size: block.join("size"),
+            diskseq: block.join("diskseq"),
+            block,
+            seq: None,
+        }
+    }
 }
 
 impl DiskReader {
@@ -281,10 +346,11 @@ impl DiskReader {
         Self {
             path: source.proc_path("diskstats"),
             block_dir: source.sys_path("class/block"),
+            tree: DeviceTree::new(source.sys_path("devices")),
             buf: String::new(),
             stats: Vec::new(),
             disks: Vec::new(),
-            size_paths: Vec::new(),
+            paths: Vec::new(),
         }
     }
 
@@ -308,6 +374,7 @@ impl DiskReader {
                 .iter()
                 .zip(&self.stats)
                 .all(|(disk, stat)| disk.stat.same_device(stat));
+        let mut described = !unchanged;
         if unchanged {
             for (disk, stat) in self.disks.iter_mut().zip(&self.stats) {
                 disk.stat.counters = stat.counters;
@@ -315,9 +382,23 @@ impl DiskReader {
         } else {
             self.rebuild();
         }
-        for (disk, path) in self.disks.iter_mut().zip(&self.size_paths) {
-            disk.size_bytes = sysfs::read_value::<u64>(path, &mut self.buf)
+        for (disk, paths) in self.disks.iter_mut().zip(&mut self.paths) {
+            if let Some(Ok(seq)) = sysfs::read_optional::<u64>(&paths.diskseq, &mut self.buf) {
+                if paths.seq.is_some_and(|known| known != seq) {
+                    *disk = Disk::describe(&paths.block, disk.stat.clone(), &self.tree);
+                    described = true;
+                }
+                paths.seq = Some(seq);
+            }
+            disk.size_bytes = sysfs::read_value::<u64>(&paths.size, &mut self.buf)
                 .map(|sectors| sectors.saturating_mul(SECTOR_BYTES));
+        }
+        if described {
+            mark_shared(
+                &mut self.disks,
+                |disk| &disk.identity,
+                |disk| &mut disk.identity,
+            );
         }
         Ok(&self.disks)
     }
@@ -326,18 +407,19 @@ impl DiskReader {
     /// known of devices still present and describing new ones.
     fn rebuild(&mut self) {
         let mut known = std::mem::take(&mut self.disks);
-        let mut known_paths = std::mem::take(&mut self.size_paths);
+        let mut known_paths = std::mem::take(&mut self.paths);
         for stat in &self.stats {
             if let Some(at) = known.iter().position(|disk| disk.stat.same_device(stat)) {
                 let mut disk = known.swap_remove(at);
                 disk.stat.counters = stat.counters;
                 self.disks.push(disk);
-                self.size_paths.push(known_paths.swap_remove(at));
+                self.paths.push(known_paths.swap_remove(at));
             } else {
                 // A name with `/` (`cciss/c0d0`) has `!` in its place in sysfs.
                 let block = self.block_dir.join(stat.name.replace('/', "!"));
-                self.size_paths.push(block.join("size"));
-                self.disks.push(Disk::describe(&block, stat.clone()));
+                self.disks
+                    .push(Disk::describe(&block, stat.clone(), &self.tree));
+                self.paths.push(DiskPaths::new(block));
             }
         }
     }

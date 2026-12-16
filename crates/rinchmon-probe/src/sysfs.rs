@@ -61,6 +61,21 @@ pub(crate) fn exists(path: &Path) -> Result<bool, Unavailable> {
     path.try_exists().map_err(|error| Unavailable::from(&error))
 }
 
+/// Whether an entry's `device` link, `link`, is there, whether or not it
+/// leads anywhere. The kernel makes the link for a class device backed by
+/// a device in the device tree (`device_add_class_symlinks` in
+/// `drivers/base/core.c`), and not for one it makes in software (`wg0`,
+/// `loop0`), so a link that is missing means the latter. One that is
+/// there but leads nowhere is not one the kernel made: reading where it
+/// leads then fails, and that is an error, not a device made in software.
+pub(crate) fn has_device_link(link: &Path) -> Result<bool, Unavailable> {
+    match std::fs::symlink_metadata(link) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(Unavailable::from(&error)),
+    }
+}
+
 /// Whether the device whose `power/runtime_status` is at `path` is runtime
 /// suspended now.
 ///
