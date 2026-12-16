@@ -401,6 +401,8 @@ pub struct NetReader {
     interfaces: Vec<Interface>,
     /// Each interface's attributes, in the same order as `interfaces`.
     paths: Vec<NetPaths>,
+    /// How many times the list has changed: see [`generation`](Self::generation).
+    generation: u64,
 }
 
 impl NetReader {
@@ -415,7 +417,23 @@ impl NetReader {
             stats: Vec::new(),
             interfaces: Vec::new(),
             paths: Vec::new(),
+            generation: 0,
         }
+    }
+
+    /// How many times the list of interfaces has changed: one came or
+    /// went, or one was made again under its name (a new index) and
+    /// described again. While it stays the same, each interface is at the
+    /// same place in the list and is the same one it was.
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// The interfaces, as the last [`sample`](Self::sample) left them.
+    #[must_use]
+    pub fn interfaces(&self) -> &[Interface] {
+        &self.interfaces
     }
 
     /// Reads every interface now, in the order the kernel lists them.
@@ -450,6 +468,7 @@ impl NetReader {
             described |= interface.sample(paths, &self.tree, &mut self.buf);
         }
         if described {
+            self.generation += 1;
             mark_shared(&mut self.interfaces, |i| &i.identity, |i| &mut i.identity);
         }
         Ok(&self.interfaces)

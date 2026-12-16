@@ -95,3 +95,21 @@ fn every_quantity_is_found_by_its_id_in_its_own_class_alone() {
         assert_eq!(Class::from_id(class.id()), Some(class));
     }
 }
+
+#[test]
+fn a_total_sums_the_devices_backed_by_hardware() {
+    for quantity in Quantity::ALL.into_iter().filter(|q| q.has_total()) {
+        let filter = quantity.class().totals();
+        assert!(
+            filter.is_some(),
+            "{quantity:?} has a total, so its class says what it sums"
+        );
+        assert!(filter.is_some_and(|filter| filter.fits(quantity.class())));
+    }
+    assert_eq!(Class::Disk.totals(), Some(Filter::WholeDisks));
+    assert_eq!(Class::Net.totals(), Some(Filter::Physical));
+    assert_eq!(Class::Gpu.totals(), None);
+    for left_out in [Kind::OtherDisk, Kind::OtherInterface, Kind::Unknown] {
+        assert!(!Filter::WholeDisks.admits(left_out) && !Filter::Physical.admits(left_out));
+    }
+}

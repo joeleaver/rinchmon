@@ -310,3 +310,62 @@ fn processes_are_read_only_when_asked_for() {
             .any(|process| process.pid() == 2_537_082 && process.memory().is_some())
     );
 }
+
+#[test]
+fn a_device_list_moves_its_generation_only_when_it_changes() {
+    let (dir, source) = crate::test_support::copy_fixture("desktop-32-threads");
+    let mut collectors = Collectors::new(&source);
+    let start = Instant::now();
+    let generations = |collectors: &mut Collectors, seconds| {
+        collectors
+            .take(start + Duration::from_secs(seconds), false)
+            .generations
+    };
+    let first = generations(&mut collectors, 0);
+    assert_eq!(
+        generations(&mut collectors, 1),
+        first,
+        "a steady sample keeps every list's generation"
+    );
+
+    let diskstats = dir.path().join("proc/diskstats");
+    let disks = std::fs::read_to_string(&diskstats).unwrap();
+    let fewer: String = disks
+        .split_inclusive('\n')
+        .filter(|line| !line.contains(" nvme1n1 "))
+        .collect();
+    std::fs::write(&diskstats, &fewer).unwrap();
+    let gone = generations(&mut collectors, 2);
+    assert_ne!(gone.disks, first.disks, "a disk that goes moves the disks'");
+    assert_eq!(
+        (gone.interfaces, gone.gpus),
+        (first.interfaces, first.gpus),
+        "and no other list's"
+    );
+    std::fs::write(&diskstats, &disks).unwrap();
+    let back = generations(&mut collectors, 3);
+    assert_ne!(back.disks, gone.disks, "a disk that comes moves it again");
+
+    let net_dev = dir.path().join("proc/net/dev");
+    let net = std::fs::read_to_string(&net_dev).unwrap();
+    let fewer: String = net
+        .split_inclusive('\n')
+        .filter(|line| !line.trim_start().starts_with("eno1:"))
+        .collect();
+    std::fs::write(&net_dev, fewer).unwrap();
+    let gone = generations(&mut collectors, 4);
+    assert_ne!(gone.interfaces, back.interfaces);
+    assert_eq!(gone.disks, back.disks);
+    write(&dir, "proc/net/dev", &net);
+    let again = generations(&mut collectors, 5);
+    assert_ne!(again.interfaces, gone.interfaces);
+    // An interface made again under its name, with a new index, is another.
+    let index = dir.path().join("sys/class/net/eno1/ifindex");
+    let old: u32 = std::fs::read_to_string(&index)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    std::fs::write(&index, format!("{}\n", old + 100)).unwrap();
+    assert_ne!(generations(&mut collectors, 6).interfaces, again.interfaces);
+}

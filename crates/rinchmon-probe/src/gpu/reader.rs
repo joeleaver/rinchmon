@@ -46,6 +46,8 @@ pub struct GpuReader {
     check_buf: String,
     /// The VRAM each process holds on each card, at the last sample.
     process_vram: Vec<ProcessVram>,
+    /// How many times the cards were found: see [`generation`](Self::generation).
+    generation: u64,
 }
 
 /// The opener for a source that is not the live system: there is no
@@ -86,6 +88,7 @@ impl GpuReader {
             served: Vec::new(),
             check_buf: String::new(),
             process_vram: Vec::new(),
+            generation: 0,
         }
     }
 
@@ -114,7 +117,15 @@ impl GpuReader {
             self.served.push(gpu.runtime_status().to_path_buf());
         }
         self.scanned = true;
+        self.generation += 1;
         Ok(())
+    }
+
+    /// How many times the cards were found ([`rescan`](Self::rescan)):
+    /// while it stays the same, each card is at the same place in the list.
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// Reads every card now, `at`, in the order of their numbers. Power

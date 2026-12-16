@@ -4,14 +4,14 @@ use std::time::Instant;
 
 use crate::cpu::{CpuTimes, CpuUsage, StatReader};
 use crate::cpu_online::OnlineCpusReader;
-use crate::disk::{DiskCounters, DiskRates, DiskReader};
+use crate::disk::{Disk, DiskCounters, DiskRates, DiskReader};
 use crate::error::Unavailable;
 use crate::gpu::{Gpu, GpuReader, ProcessVram};
 use crate::host::HostnameReader;
 use crate::load::{LoadAvgReader, UptimeReader};
 use crate::memory::MemInfoReader;
 use crate::mounts::MountsReader;
-use crate::net::{NetCounters, NetRates, NetReader};
+use crate::net::{Interface, NetCounters, NetRates, NetReader};
 use crate::pressure::PressureReader;
 use crate::sensors::SensorsReader;
 use crate::source::Source;
@@ -22,7 +22,7 @@ use crate::zram::ZramReader;
 
 use super::previous::{Last, Previous};
 use super::processes::{ProcessCollector, ProcessPlan, SharedDemand};
-use super::sample::{Cpu, Paging, Sample, WithRates};
+use super::sample::{Cpu, Generations, Paging, Sample, WithRates};
 
 /// Every collector, and the readings kept to take rates against.
 ///
@@ -150,42 +150,17 @@ impl Collectors {
             }
         };
 
-        let disks = match self.disks.sample() {
-            Ok(disks) => {
-                self.disk_counters.advance(
-                    disks,
-                    at,
-                    |disk| Some((disk.stat.major, disk.stat.minor)),
-                    |disk| disk.stat.counters,
-                    DiskCounters::rates_since,
-                );
-                Ok(WithRates::new(disks, self.disk_counters.rates()))
-            }
-            Err(error) => {
-                self.disk_counters.forget();
-                Err(Unavailable::from(&error))
-            }
-        };
-
-        let interfaces = match self.net.sample() {
-            Ok(interfaces) => {
-                self.net_counters.advance(
-                    interfaces,
-                    at,
-                    |interface| interface.ifindex.ok(),
-                    |interface| interface.stat.counters,
-                    NetCounters::rates_since,
-                );
-                Ok(WithRates::new(interfaces, self.net_counters.rates()))
-            }
-            Err(error) => {
-                self.net_counters.forget();
-                Err(Unavailable::from(&error))
-            }
-        };
+        let (disks, disks_generation) = disks(&mut self.disks, &mut self.disk_counters, at);
+        let (interfaces, interfaces_generation) =
+            interfaces(&mut self.net, &mut self.net_counters, at);
 
         let processes = self.processes.as_mut().map(|processes| processes.take(at));
-        let (gpus, process_vram) = gpus(&mut self.gpus, at);
+        let (gpus, process_vram, gpus_generation) = gpus(&mut self.gpus, at);
+        let generations = Generations {
+            disks: disks_generation,
+            interfaces: interfaces_generation,
+            gpus: gpus_generation,
+        };
         // A GPU's chip is read by the GPU reader, at its card's pace.
         let owned = gpus.as_deref().unwrap_or_default();
         let sensors = read_sensors.then(|| {
@@ -214,16 +189,83 @@ impl Collectors {
             sensors,
             thermal_zones: read_sensors
                 .then(|| self.thermal.sample().map_err(|e| Unavailable::from(&e))),
+            generations,
         }
     }
 }
 
-/// The GPUs, read now, and what their processes hold in VRAM: none when
-/// they could not be listed.
-fn gpus(reader: &mut GpuReader, at: Instant) -> (Result<&[Gpu], Unavailable>, &[ProcessVram]) {
-    match reader.sample(at) {
-        Ok(_) => (Ok(reader.gpus()), reader.process_vram()),
-        Err(error) => (Err(Unavailable::from(&error)), &[]),
+/// The disks, read now, with their rates against the last sample, and
+/// how many times their list changed.
+fn disks<'a>(
+    reader: &'a mut DiskReader,
+    counters: &'a mut Previous<(u32, u32), DiskCounters, DiskRates>,
+    at: Instant,
+) -> (Result<WithRates<'a, Disk, DiskRates>, Unavailable>, u64) {
+    // Read, then borrowed again shared, so its generation can be read
+    // beside the list the sample lends.
+    let read = reader.sample().map(|_| ());
+    let reader: &DiskReader = reader;
+    let disks = match read {
+        Ok(()) => {
+            let disks = reader.disks();
+            counters.advance(
+                disks,
+                at,
+                |disk| Some((disk.stat.major, disk.stat.minor)),
+                |disk| disk.stat.counters,
+                DiskCounters::rates_since,
+            );
+            Ok(WithRates::new(disks, counters.rates()))
+        }
+        Err(error) => {
+            counters.forget();
+            Err(Unavailable::from(&error))
+        }
+    };
+    (disks, reader.generation())
+}
+
+/// The network interfaces, read now, with their rates against the last
+/// sample, and how many times their list changed.
+fn interfaces<'a>(
+    reader: &'a mut NetReader,
+    counters: &'a mut Previous<u32, NetCounters, NetRates>,
+    at: Instant,
+) -> (Result<WithRates<'a, Interface, NetRates>, Unavailable>, u64) {
+    let read = reader.sample().map(|_| ());
+    let reader: &NetReader = reader;
+    let interfaces = match read {
+        Ok(()) => {
+            let interfaces = reader.interfaces();
+            counters.advance(
+                interfaces,
+                at,
+                |interface| interface.ifindex.ok(),
+                |interface| interface.stat.counters,
+                NetCounters::rates_since,
+            );
+            Ok(WithRates::new(interfaces, counters.rates()))
+        }
+        Err(error) => {
+            counters.forget();
+            Err(Unavailable::from(&error))
+        }
+    };
+    (interfaces, reader.generation())
+}
+
+/// The GPUs, read now, what their processes hold in VRAM (none when they
+/// could not be listed), and how many times the cards were found.
+fn gpus(reader: &mut GpuReader, at: Instant) -> (Result<&[Gpu], Unavailable>, &[ProcessVram], u64) {
+    let read = reader
+        .sample(at)
+        .map(|_| ())
+        .map_err(|error| Unavailable::from(&error));
+    let reader: &GpuReader = reader;
+    let generation = reader.generation();
+    match read {
+        Ok(()) => (Ok(reader.gpus()), reader.process_vram(), generation),
+        Err(why) => (Err(why), &[], generation),
     }
 }
 

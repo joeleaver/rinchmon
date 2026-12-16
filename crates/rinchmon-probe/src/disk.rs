@@ -318,6 +318,8 @@ pub struct DiskReader {
     /// Each disk's attributes read on every sample, in the same order as
     /// `disks`.
     paths: Vec<DiskPaths>,
+    /// How many times the list has changed: see [`generation`](Self::generation).
+    generation: u64,
 }
 
 /// A disk's `/sys/class/block` entry and the attributes read from it on
@@ -362,7 +364,23 @@ impl DiskReader {
             stats: Vec::new(),
             disks: Vec::new(),
             paths: Vec::new(),
+            generation: 0,
         }
+    }
+
+    /// How many times the list of disks has changed: a device came or
+    /// went, or one was found to be another drive (a new `diskseq`) and
+    /// described again. While it stays the same, each disk is at the same
+    /// place in the list and is the same device it was.
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// The disks, as the last [`sample`](Self::sample) left them.
+    #[must_use]
+    pub fn disks(&self) -> &[Disk] {
+        &self.disks
     }
 
     /// Reads every block device now, in the order the kernel lists them.
@@ -405,6 +423,7 @@ impl DiskReader {
                 .map(|sectors| sectors.saturating_mul(SECTOR_BYTES));
         }
         if described {
+            self.generation += 1;
             mark_shared(
                 &mut self.disks,
                 |disk| &disk.identity,

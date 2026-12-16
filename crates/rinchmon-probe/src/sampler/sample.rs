@@ -80,6 +80,24 @@ pub struct Sample<'a> {
     /// on the same samples. A zone that is also a hwmon chip's
     /// temperature says so ([`ThermalZone::in_hwmon`]).
     pub thermal_zones: Option<Result<&'a [ThermalZone], Unavailable>>,
+    /// How many times each list of devices has changed.
+    pub generations: Generations,
+}
+
+/// How many times each list of devices has changed since its collector was
+/// made: a device came or went, or one was found to be another device
+/// under the same name. While a number stays the same, each of its devices
+/// is at the same place in its list and is the same device it was, so what
+/// was found by looking through the list (a saved name's device) need not
+/// be looked for again.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Generations {
+    /// The block devices', [`Sample::disks`].
+    pub disks: u64,
+    /// The network interfaces', [`Sample::interfaces`].
+    pub interfaces: u64,
+    /// The GPUs', [`Sample::gpus`].
+    pub gpus: u64,
 }
 
 /// CPU time: the counters since boot, and how the time since the sample
@@ -136,6 +154,12 @@ impl<'a, T, R: Copy> WithRates<'a, T, R> {
     #[must_use]
     pub fn items(&self) -> &'a [T] {
         self.items
+    }
+
+    /// The item at `index`, with its rate.
+    #[must_use]
+    pub fn get(&self, index: usize) -> Option<(&'a T, Option<R>)> {
+        Some((self.items.get(index)?, *self.rates.get(index)?))
     }
 
     /// Each item with its rate.
