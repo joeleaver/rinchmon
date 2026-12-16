@@ -193,33 +193,83 @@ fn a_partition_whose_number_cannot_be_read_has_no_key() {
     assert_eq!(key(reader.sample().unwrap(), "nvme0n1p1"), None);
 }
 
-#[test]
-fn two_sticks_with_one_serial_are_saved_by_name_and_a_saved_serial_finds_neither() {
+/// Two identical sticks, `sdb` and `sdc`, reporting one serial and model,
+/// in USB 2 ports 1 and 2 of one xHCI controller when `linked`, or with
+/// a `device` the kernel never makes (a plain directory) otherwise.
+fn two_sticks(linked: bool) -> (tempfile::TempDir, DiskReader) {
     let (root, source) = scratch();
+    let usb = "sys/devices/pci0000:00/0000:00:14.0/usb1";
+    write(&root, &format!("{usb}/speed"), "480\n");
     let mut stats = String::new();
-    for (minor, stick) in ["sdb", "sdc"].into_iter().enumerate() {
-        writeln!(stats, " 8 {} {stick} 1 2 3 4 5 6 7 8 9 10 11", minor * 16).unwrap();
+    for (port, stick) in [(1, "sdb"), (2, "sdc")] {
+        writeln!(stats, " 8 {} {stick} 1 2 3 4 5 6 7 8 9 10 11", port * 16).unwrap();
         write(
             &root,
             &format!("sys/class/block/{stick}/serial"),
             "0000001\n",
         );
-        write(
-            &root,
-            &format!("sys/class/block/{stick}/device/model"),
-            "Flash\n",
-        );
+        let host = port - 1;
+        let device =
+            format!("{usb}/1-{port}/1-{port}:1.0/host{host}/target{host}:0:0/{host}:0:0:0");
+        if linked {
+            write(&root, &format!("{device}/model"), "Flash\n");
+            std::os::unix::fs::symlink(
+                format!("../../../../{device}"),
+                root.path().join(format!("sys/class/block/{stick}/device")),
+            )
+            .unwrap();
+        } else {
+            write(
+                &root,
+                &format!("sys/class/block/{stick}/device/model"),
+                "Flash\n",
+            );
+        }
     }
     write(&root, "proc/diskstats", &stats);
-    let mut reader = DiskReader::new(&source);
+    let reader = DiskReader::new(&source);
+    (root, reader)
+}
+
+#[test]
+fn two_sticks_with_one_serial_are_saved_by_place_and_a_saved_serial_finds_neither() {
+    let (_root, mut reader) = two_sticks(true);
     let disks = reader.sample().unwrap();
-    assert!(disks.iter().all(|disk| disk.identity.shared));
-    assert_eq!(key(disks, "sdb"), Some(DeviceKey::Name(text("sdb"))));
+    assert!(disks.iter().all(|disk| disk.identity.shared.carried));
+    assert_eq!(
+        key(disks, "sdb"),
+        Some(DeviceKey::Dev(text(
+            "pci-0000:00:14.0/usbv2-1:1.0/scsi-0:0:0"
+        )))
+    );
+    assert_eq!(
+        key(disks, "sdc"),
+        Some(DeviceKey::Dev(text(
+            "pci-0000:00:14.0/usbv2-2:1.0/scsi-0:0:0"
+        )))
+    );
     let saved = DeviceKey::Serial {
         serial: text("0000001"),
         model: Some(text("Flash")),
     };
     assert_eq!(saved.find(disks.iter().map(Present::disk)), None);
+    let at_port_2 = key(disks, "sdc").unwrap();
+    assert_eq!(at_port_2.find(disks.iter().map(Present::disk)), Some(1));
+}
+
+#[test]
+fn two_sticks_with_one_serial_and_no_readable_place_have_no_key() {
+    // Each falls to its place, which cannot be read: a name would not be
+    // the key it is saved by once the place can be.
+    let (_root, mut reader) = two_sticks(false);
+    let disks = reader.sample().unwrap();
+    assert!(
+        disks
+            .iter()
+            .all(|disk| matches!(disk.identity.place, Some(Err(_))))
+    );
+    assert_eq!(key(disks, "sdb"), None);
+    assert_eq!(key(disks, "sdc"), None);
 }
 
 #[test]

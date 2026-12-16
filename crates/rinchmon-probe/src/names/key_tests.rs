@@ -92,12 +92,43 @@ fn each_interface_is_saved_by_the_strongest_id_it_has() {
         &DeviceKey::Dev(text("pci-0000:02:00.0"))
     );
     assert_eq!(key_of(&keys, "wg0"), &DeviceKey::Name(text("wg0")));
-    // A VM's virtio NIC, captured without a link into the device tree:
-    // its place cannot be worked out, so it has no key rather than a
-    // name it would no longer be saved by once its place can be.
+    // A VM's virtio NIC is at its PCI device's place.
     let vm = interface_keys(&vm());
-    let ens3 = vm.iter().find(|(name, _)| name == "ens3").unwrap();
-    assert_eq!(ens3.1, None);
+    assert_eq!(
+        key_of(&vm, "ens3"),
+        &DeviceKey::Dev(text("pci-0000:00:03.0"))
+    );
+}
+
+#[test]
+fn a_missing_device_link_is_saved_by_name_and_a_link_that_fails_by_nothing() {
+    let (dir, source) = copy_fixture("doc-device-ids");
+    let net = dir.path().join("sys/class/net");
+    // A bridge: made in software, so no `device` link.
+    let br0 = net.join("br0");
+    std::fs::create_dir_all(&br0).unwrap();
+    for (file, value) in [("type", "1"), ("ifindex", "12"), ("operstate", "up")] {
+        std::fs::write(br0.join(file), format!("{value}\n")).unwrap();
+    }
+    let dev = dir.path().join("proc/net/dev");
+    let mut text_of_dev = std::fs::read_to_string(&dev).unwrap();
+    text_of_dev.push_str("br0: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n");
+    std::fs::write(&dev, text_of_dev).unwrap();
+    // wlp2s0's link leads out of the device tree, which no kernel makes:
+    // its place cannot be told, so no key, never its name.
+    let outside = tempfile::tempdir().unwrap();
+    let link = net.join("wlp2s0/device");
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+    let keys = interface_keys(&source);
+    assert_eq!(key_of(&keys, "br0"), &DeviceKey::Name(text("br0")));
+    assert_eq!(key_of(&keys, "wg0"), &DeviceKey::Name(text("wg0")));
+    let wlp2s0 = keys.iter().find(|(name, _)| name == "wlp2s0").unwrap();
+    assert_eq!(wlp2s0.1, None);
+    // With its link gone, it is made in software: saved by its name.
+    std::fs::remove_file(&link).unwrap();
+    let keys = interface_keys(&source);
+    assert_eq!(key_of(&keys, "wlp2s0"), &DeviceKey::Name(text("wlp2s0")));
 }
 
 #[test]

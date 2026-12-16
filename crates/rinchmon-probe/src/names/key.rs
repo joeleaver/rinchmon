@@ -16,8 +16,10 @@ use crate::partition::Partition;
 /// buses; `pci`, a GPU's slot), which survives reboots and renames; and
 /// last the kernel's name for it (`name`), only for a device with nothing
 /// better: a disk or interface the kernel makes in software, or one whose
-/// id and place another present device shares
-/// ([`Identity::shared`]). A partition is its disk's key and its number
+/// id and place other present devices have too. Each device is saved by
+/// the strongest of its keys that no other present device has
+/// ([`Identity::tier`]): two identical USB sticks in two ports by their
+/// places, `mon0` and `wlp2s0`, which share both, by name. A partition is its disk's key and its number
 /// on that disk (`,part=1`), never its own kernel name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum DeviceKey {
@@ -25,9 +27,9 @@ pub enum DeviceKey {
     Wwid(String),
     /// A disk's serial number, and its model when it reports one. Cheap
     /// identical USB sticks can report the same serial and model: the
-    /// probe then marks both [`shared`](Identity::shared), so neither is
-    /// saved by it, and a key already saved by it finds neither
-    /// ([`DeviceKey::find`]): picking one would be a guess.
+    /// probe then marks it [`shared`](Identity::shared), so neither is
+    /// saved by it (each is by its place), and a key already saved by it
+    /// finds neither ([`DeviceKey::find`]): picking one would be a guess.
     Serial {
         /// The serial number.
         serial: String,
@@ -79,9 +81,11 @@ impl MacAddress {
 /// ids and name, with its own number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Present<'a> {
-    /// The id it carries, when it could be read.
+    /// The id it carries, when it could be read and no other present
+    /// device carries it ([`Identity::unique_carried`]).
     pub carried: Option<&'a Carried>,
-    /// Its place, when it has one and it could be read.
+    /// Its place, when it has one, it could be read and no other present
+    /// device is there ([`Identity::unique_place`]).
     pub place: Option<&'a str>,
     /// Its PCI slot, for a GPU that is on PCI.
     pub pci_slot: Option<&'a str>,
@@ -90,8 +94,8 @@ pub struct Present<'a> {
     /// For a partition, its number on its disk.
     pub partition: Option<u32>,
     /// Whether nothing may name it: its carried id could not be read, or
-    /// its place could not be and it carries none, so its strongest id is
-    /// not known; or it is a partition whose disk
+    /// its place could not be and it carries no id of its own, so its
+    /// strongest key is not known; or it is a partition whose disk
     /// or number is not known, or whose disk, made from hardware, has
     /// only its name. It is then saved by no key and found by none.
     pub keyless: bool,
@@ -176,27 +180,20 @@ impl<'a> Present<'a> {
     }
 
     /// A device by `identity`: an id or place another present device
-    /// shares is none. One that could not be read leaves it keyless when
-    /// nothing stronger was read: a carried id that failed, or a place
-    /// that failed on a device that carries none, since a weaker key would
-    /// not be the one it is saved by once the read works.
+    /// has is none, so it falls to the next ([`Identity::tier`]). One that
+    /// could not be read leaves it keyless when nothing stronger tells it
+    /// apart: a carried id that failed, or a place that failed on a device
+    /// with no carried id of its own, since a weaker key would not be the
+    /// one it is saved by once the read works. A failed read is only a
+    /// real error: a device with no `device` link is made in software, and
+    /// has no place to fail.
     fn of(identity: &'a Identity, pci_slot: Option<&'a str>, name: &'a str, kind: Kind) -> Self {
-        let unread = matches!(
-            (&identity.carried, &identity.place),
-            (Some(Err(_)), _) | (None, Some(Err(_)))
-        );
-        let usable = !identity.shared;
+        let carried = identity.unique_carried();
+        let unread = matches!(identity.carried, Some(Err(_)))
+            || (carried.is_none() && matches!(identity.place, Some(Err(_))));
         Self {
-            carried: identity
-                .carried
-                .as_ref()
-                .and_then(|carried| carried.as_ref().ok())
-                .filter(|_| usable),
-            place: identity
-                .place
-                .as_ref()
-                .and_then(|place| place.as_deref().ok())
-                .filter(|_| usable),
+            carried,
+            place: identity.unique_place(),
             pci_slot,
             name,
             partition: None,
@@ -291,7 +288,7 @@ impl DeviceKey {
     /// none is, or more than one is, since picking one of two would be a
     /// guess. The probe sets aside an id or place two present devices
     /// share ([`Identity::shared`]), so a key made from either finds
-    /// neither.
+    /// neither, and each is found by its next key instead.
     pub fn find<'a>(&self, devices: impl IntoIterator<Item = Present<'a>>) -> Option<usize> {
         let mut found = None;
         for (at, device) in devices.into_iter().enumerate() {

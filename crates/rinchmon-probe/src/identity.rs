@@ -105,7 +105,10 @@ impl Identity {
     pub const NONE: Self = Self {
         carried: None,
         place: None,
-        shared: false,
+        shared: Shared {
+            carried: false,
+            place: false,
+        },
     };
 }
 
