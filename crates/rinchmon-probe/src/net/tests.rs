@@ -1,6 +1,9 @@
 use std::io::ErrorKind;
+use std::time::Duration;
 
+use super::interface::link_speed;
 use super::*;
+use crate::error::{ProbeError, Unavailable};
 use crate::test_support::{desktop, intel_desktop, scratch, vm, write};
 
 /// The two header lines the kernel writes first.
