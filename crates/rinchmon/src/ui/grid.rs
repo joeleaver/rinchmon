@@ -1,10 +1,11 @@
 //! The overview's grid: every card of the layout in its place.
 //!
 //! The grid is 12 columns wide and as many rows tall as the lowest card
-//! drawn reaches (design §1.4). The rows share the window's height
-//! evenly, each no shorter than what its cards need, so a window too short
-//! for them scrolls. A per-device card with no device has nothing to show:
-//! it isn't drawn, and the rows below every other card fall away.
+//! drawn reaches (design §1.4). The rows a drawn card covers share the
+//! window's height evenly, each no shorter than what its cards need, so a
+//! window too short for them scrolls. A per-device card with no device has
+//! nothing to show: it isn't drawn, and a row only it held takes no height,
+//! wherever it is, so no empty band is left in its place.
 
 use rinch::prelude::*;
 
@@ -18,8 +19,8 @@ use crate::layout::{CardRef, LayoutFile, Place, Rect, StockCard};
 #[component]
 pub(super) fn grid(data: Data, file: &LayoutFile, has_gpu: Memo<bool>) -> NodeHandle {
     let layout = file.layout();
-    let with_gpu = layout.rows(|_| true);
-    let without_gpu = layout.rows(|place| !is_gpu(place));
+    let with_gpu = rows(&layout.covered_rows(|_| true));
+    let without_gpu = rows(&layout.covered_rows(|place| !is_gpu(place)));
     let places: Vec<NodeHandle> = layout
         .places()
         .iter()
@@ -32,8 +33,7 @@ pub(super) fn grid(data: Data, file: &LayoutFile, has_gpu: Memo<bool>) -> NodeHa
             let card = match place.card {
                 CardRef::Stock(card) => stock(__scope, data, card),
                 CardRef::Unknown(card) => {
-                    let name = file.unknown(card).and_then(name).unwrap_or_default();
-                    unknown(__scope, name)
+                    unknown(__scope, title(file.unknown(card)))
                 }
             };
             if is_gpu(place) {
@@ -53,7 +53,7 @@ pub(super) fn grid(data: Data, file: &LayoutFile, has_gpu: Memo<bool>) -> NodeHa
     rsx! {
         div {
             class: "rinchmon-grid",
-            style: {move || rows(if has_gpu.get() { with_gpu } else { without_gpu })},
+            style: {move || if has_gpu.get() { with_gpu.clone() } else { without_gpu.clone() }},
             {places}
         }
     }
@@ -64,13 +64,21 @@ fn is_gpu(place: &Place) -> bool {
     place.card == CardRef::Stock(StockCard::Gpu)
 }
 
-/// The grid's rows: `count` of them, at least one, sharing the height
-/// evenly, none shorter than the floors of the cards across it.
-fn rows(count: u32) -> String {
-    format!(
-        "grid-template-rows: repeat({}, minmax(min-content, 1fr))",
-        count.max(1)
-    )
+/// The grid's rows, one track each: a row some drawn card covers shares
+/// the height evenly with the others and is no shorter than the floors of
+/// the cards across it; a row none covers is `0px`. The cards' spacing is
+/// their places' padding, not a grid gap, so an empty row adds none. A
+/// grid with no rows has one, so it still fills the window.
+fn rows(covered: &[bool]) -> String {
+    const COVERED: &str = "minmax(min-content, 1fr)";
+    if covered.is_empty() {
+        return format!("grid-template-rows: {COVERED}");
+    }
+    let tracks: Vec<&str> = covered
+        .iter()
+        .map(|&covered| if covered { COVERED } else { "0px" })
+        .collect();
+    format!("grid-template-rows: {}", tracks.join(" "))
 }
 
 /// A place's cells as a grid area: rows and columns from 1, then spans.
@@ -82,6 +90,14 @@ fn area(at: Rect) -> String {
         at.height(),
         at.width()
     )
+}
+
+/// The title of a card of a later build: its name in the file, or
+/// "Unknown card" when it has none.
+fn title(fields: Option<&dyn TableLike>) -> String {
+    fields
+        .and_then(name)
+        .unwrap_or_else(|| "Unknown card".to_owned())
 }
 
 /// What a card of a later build is called in the file: its `card` or
@@ -134,14 +150,25 @@ mod tests {
 
     #[test]
     fn an_empty_layout_has_one_row() {
+        assert_eq!(rows(&[]), "grid-template-rows: minmax(min-content, 1fr)");
+    }
+
+    #[test]
+    fn a_covered_row_shares_the_height_and_an_empty_one_takes_none() {
         assert_eq!(
-            rows(0),
-            "grid-template-rows: repeat(1, minmax(min-content, 1fr))"
+            rows(&[false, true, true, false, true]),
+            "grid-template-rows: 0px minmax(min-content, 1fr) minmax(min-content, 1fr) \
+             0px minmax(min-content, 1fr)"
         );
-        assert_eq!(
-            rows(24),
-            "grid-template-rows: repeat(24, minmax(min-content, 1fr))"
-        );
+    }
+
+    #[test]
+    fn a_later_card_with_no_name_is_an_unknown_card() {
+        let card: toml_edit::DocumentMut = "at = [0, 0, 4, 4]".parse().unwrap();
+        assert_eq!(title(Some(card.as_table())), "Unknown card");
+        assert_eq!(title(None), "Unknown card");
+        let named: toml_edit::DocumentMut = "card = \"each-fan\"".parse().unwrap();
+        assert_eq!(title(Some(named.as_table())), "each-fan");
     }
 
     #[test]

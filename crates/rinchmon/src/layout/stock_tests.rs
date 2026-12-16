@@ -1,3 +1,4 @@
+use super::test_support::place;
 use super::{COLUMNS, CardRef, Layout, StockCard};
 
 #[test]
@@ -67,4 +68,29 @@ fn only_the_gpu_card_repeats_per_device() {
         .filter(|card| card.per_device())
         .collect();
     assert_eq!(per_device, [StockCard::Gpu]);
+}
+
+#[test]
+fn every_row_of_the_default_is_covered_with_or_without_the_gpu() {
+    let standard = Layout::standard();
+    assert_eq!(standard.covered_rows(|_| true), vec![true; 24]);
+    let no_gpu = standard.covered_rows(|place| place.card != CardRef::Stock(StockCard::Gpu));
+    assert_eq!(no_gpu, vec![true; 20]);
+}
+
+#[test]
+fn rows_only_an_undrawn_card_holds_are_not_covered_wherever_they_are() {
+    // The GPU above Load, and a band between Load and Network that no
+    // card holds at all.
+    let layout = Layout::repaired([
+        place(StockCard::Gpu, 0, 0, 12, 4),
+        place(StockCard::Load, 0, 4, 12, 9),
+        place(StockCard::Network, 0, 15, 4, 3),
+    ]);
+    let drawn = layout.covered_rows(|place| place.card != CardRef::Stock(StockCard::Gpu));
+    let expected: Vec<bool> = (0..18)
+        .map(|row| (4..13).contains(&row) || row >= 15)
+        .collect();
+    assert_eq!(drawn, expected);
+    assert_eq!(layout.covered_rows(|_| false), Vec::<bool>::new());
 }

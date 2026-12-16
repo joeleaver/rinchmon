@@ -1,7 +1,7 @@
 //! The overview drawn from the layout file beside the settings: each card
 //! in its place, a card of a later rinchmon kept in its own, and a file
 //! this build can't show replaced by the default with a notice under the
-//! bar.
+//! bar. A GPU card on a machine with no GPU leaves no empty band.
 
 #[expect(
     dead_code,
@@ -25,9 +25,21 @@ use rinchmon::ui::window;
 use rinchmon_probe::Source;
 use support::{QUICK, attributes, has_rates, texts, wait_for};
 
+/// A hand-built 2-thread virtual machine with no GPU.
+const SMALL_VM: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../rinchmon-probe/tests/fixtures/vm-2-threads"
+);
+
 /// The window on the desktop fixture, its settings file in `folder`.
 fn mount_beside(folder: &Path) -> TestApp {
-    let source = Source::at(DESKTOP);
+    mount_on(DESKTOP, folder)
+}
+
+/// The window on the machine fixture at `root`, its settings file in
+/// `folder`.
+fn mount_on(root: &str, folder: &Path) -> TestApp {
+    let source = Source::at(root);
     let settings = folder.join("settings.toml");
     TestApp::builder(move |scope| {
         window(
@@ -123,11 +135,10 @@ fn a_file_places_the_cards_and_keeps_one_it_cannot_show() {
         texts(&app, "[data-area=unknown] .rinchmon-unknown"),
         ["Not supported by this version"]
     );
+    let rows = vec!["minmax(min-content, 1fr)"; 13].join(" ");
     assert_eq!(
         attributes(&app, ".rinchmon-grid", "style"),
-        [Some(
-            "grid-template-rows: repeat(13, minmax(min-content, 1fr))".to_owned()
-        )]
+        [Some(format!("grid-template-rows: {rows}"))]
     );
 }
 
@@ -214,4 +225,39 @@ fn a_file_of_another_width_shows_the_default_and_is_left_alone() {
     assert!(notice[0].contains("16 columns wide"), "{notice:?}");
     assert_eq!(std::fs::read(&path).unwrap(), text.as_bytes());
     assert!(!folder.path().join("layout.toml.unreadable").exists());
+}
+
+#[test]
+fn a_gpu_card_above_the_others_leaves_no_band_with_no_gpu() {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(
+        folder.path().join("layout.toml"),
+        "version = 1\n\
+         [[place]]\nstock = \"gpu\"\nat = [0, 0, 12, 4]\n\
+         [[place]]\nstock = \"load\"\nat = [0, 4, 12, 9]\n",
+    )
+    .unwrap();
+    let mut app = mount_on(SMALL_VM, folder.path());
+    wait_for(&mut app, "rates", has_rates);
+    app.settle();
+    assert_eq!(
+        attributes(&app, ".rinchmon-place[data-card=gpu]", "style"),
+        [Some("display: none".to_owned())]
+    );
+    let rows = attributes(&app, ".rinchmon-grid", "style");
+    let rows = rows[0].as_deref().unwrap_or_default();
+    assert!(
+        rows.starts_with("grid-template-rows: 0px 0px 0px 0px minmax(min-content, 1fr)"),
+        "{rows}"
+    );
+    let grid = app.bounds(".rinchmon-grid");
+    let load = app.bounds(".rinchmon-place[data-card=load]");
+    assert!(
+        (load.y - grid.y).abs() < 0.5,
+        "Load {load:?} is at the top of the grid {grid:?}"
+    );
+    assert!(
+        (load.y + load.height - (grid.y + grid.height)).abs() < 0.5,
+        "Load {load:?} fills the grid {grid:?}"
+    );
 }

@@ -139,6 +139,20 @@ impl Layout {
             .unwrap_or(0)
     }
 
+    /// Which of the grid's [`Layout::rows`] some card that `drawn` says is
+    /// drawn covers, top to bottom. A row no drawn card covers is one an
+    /// undrawn card held alone, wherever it is on the grid.
+    #[must_use]
+    pub fn covered_rows(&self, drawn: impl Fn(&Place) -> bool) -> Vec<bool> {
+        let mut covered = vec![false; self.rows(&drawn) as usize];
+        for place in self.places.iter().filter(|place| drawn(place)) {
+            for row in place.at.row()..place.at.bottom() {
+                covered[row as usize] = true;
+            }
+        }
+        covered
+    }
+
     /// The cards' indices in reading order: top to bottom, then left to
     /// right, by each card's top left cell.
     #[must_use]
