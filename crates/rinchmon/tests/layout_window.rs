@@ -124,7 +124,9 @@ fn a_file_places_the_cards_and_keeps_one_it_cannot_show() {
     );
     assert_eq!(
         attributes(&app, ".rinchmon-grid", "style"),
-        [Some("grid-template-rows: repeat(13, 1fr)".to_owned())]
+        [Some(
+            "grid-template-rows: repeat(13, minmax(min-content, 1fr))".to_owned()
+        )]
     );
 }
 

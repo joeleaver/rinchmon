@@ -55,7 +55,7 @@
 .rinchmon-overview{flex:1;display:flex;flex-direction:column;gap:var(--rinchmon-gap);
   padding:calc(var(--rinchmon-gap) / 2)}
 .rinchmon-grid{flex:1 1 0;min-height:0;display:grid;grid-template-columns:repeat(12,minmax(0,1fr))}
-.rinchmon-place{display:flex;flex-direction:column;min-width:0;min-height:min-content;padding:calc(var(--rinchmon-gap) / 2)}
+.rinchmon-place{display:flex;flex-direction:column;min-width:0;padding:calc(var(--rinchmon-gap) / 2)}
 .rinchmon-place>*{flex:1 1 auto}
 .rinchmon-panel{background:var(--rinchmon-color-surface);border:var(--rinchmon-panel-border);
   border-radius:var(--rinchmon-panel-radius);box-shadow:var(--rinchmon-shadow-panel);padding:var(--rinchmon-panel-padding);
@@ -72,10 +72,14 @@
    they would be cut off and lie under the next row of cards.
    Every card has a floor: its smallest (min-content) height, which counts a flex item at its
    basis, so a tree's basis is its floor too, and the tree, its panel's only flexible part, grows
-   from it. The grid's rows share its height evenly (`1fr`), and grow past their share to hold the
-   floors of the cards across them: a card spanning several flexible rows has no automatic minimum
-   (CSS Grid §6.6), so each place states its floor, `min-height:min-content`. A card clips rather than scrolls (`overflow:clip`), so its `min-height:auto` is its
-   content's, where a scroll container's would be 0.
+   from it. The grid's rows share its height evenly, and grow past their share to hold the floors
+   of the cards across them: each row is `minmax(min-content, 1fr)`, so a card's min-content
+   height is spread across the rows it spans. A plain `1fr` row would not do it: a card spanning
+   several flexible rows has no automatic minimum (CSS Grid §6.6), and a `min-height:min-content`
+   on the place would only make the card taller than its area, not grow the rows (as in Chrome),
+   so it would overflow into the card below. A card clips rather than scrolls (`overflow:clip`),
+   so as its place's flex item its `min-height:auto` is its content's, where a scroll container's
+   would be 0, and the place's min-content height is the card's floor.
    A window shorter than the rows' floors scrolls the overview, under the bar, which stays: the
    overview is a scroll container, its rows at their floors. Taller, nothing scrolls. */
 .rinchmon{overflow:hidden}

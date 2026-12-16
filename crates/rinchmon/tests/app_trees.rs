@@ -434,13 +434,15 @@ fn a_window_shorter_than_the_cards_scrolls_the_overview_under_the_bar() {
 /// The Disks card's mounts grow with the window up to all of them and no
 /// further: the room past them goes to the graph, never to a blank between
 /// the last mount and the disks' facts. At 1,100 high on the desktop the
-/// mounts still share the room with the graph and scroll; at 1,360 and
-/// taller every mount shows.
+/// mounts still share the room with the graph and scroll; at 1,365 and
+/// taller every mount shows. (Temperatures' floor holds its four rows above
+/// the even share there, so the other rows, Disks' among them, share what
+/// is left: all of the mounts show from 1,363.)
 #[test]
 fn the_mounts_grow_up_to_all_of_them_and_leave_no_blank_below() {
     let mut app = desktop();
     let (width, _) = app.size();
-    for (height, all) in [(1_100, false), (1_360, true), (1_800, true)] {
+    for (height, all) in [(1_100, false), (1_365, true), (1_800, true)] {
         app.resize(width, height);
         app.settle();
         let scroller = app.query_all("[data-area=disk] .rinchmon-meters").remove(0);

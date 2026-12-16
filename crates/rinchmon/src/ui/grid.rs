@@ -65,9 +65,12 @@ fn is_gpu(place: &Place) -> bool {
 }
 
 /// The grid's rows: `count` of them, at least one, sharing the height
-/// evenly.
+/// evenly, none shorter than the floors of the cards across it.
 fn rows(count: u32) -> String {
-    format!("grid-template-rows: repeat({}, 1fr)", count.max(1))
+    format!(
+        "grid-template-rows: repeat({}, minmax(min-content, 1fr))",
+        count.max(1)
+    )
 }
 
 /// A place's cells as a grid area: rows and columns from 1, then spans.
@@ -131,8 +134,14 @@ mod tests {
 
     #[test]
     fn an_empty_layout_has_one_row() {
-        assert_eq!(rows(0), "grid-template-rows: repeat(1, 1fr)");
-        assert_eq!(rows(24), "grid-template-rows: repeat(24, 1fr)");
+        assert_eq!(
+            rows(0),
+            "grid-template-rows: repeat(1, minmax(min-content, 1fr))"
+        );
+        assert_eq!(
+            rows(24),
+            "grid-template-rows: repeat(24, minmax(min-content, 1fr))"
+        );
     }
 
     #[test]
