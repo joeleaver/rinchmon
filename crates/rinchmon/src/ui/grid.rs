@@ -1,9 +1,9 @@
 //! The overview's grid: every card of the layout in its place.
 //!
 //! The grid is 12 columns wide and as many rows tall as the lowest card
-//! drawn reaches (design §1.4). Each row is as tall as its cards need, and
-//! the height left over is shared evenly among the rows, so a window too
-//! short for them scrolls. A per-device card with no device has nothing to show:
+//! drawn reaches (design §1.4). The rows share the window's height
+//! evenly, each no shorter than what its cards need, so a window too short
+//! for them scrolls. A per-device card with no device has nothing to show:
 //! it isn't drawn, and the rows below every other card fall away.
 
 use rinch::prelude::*;
@@ -64,10 +64,10 @@ fn is_gpu(place: &Place) -> bool {
     place.card == CardRef::Stock(StockCard::Gpu)
 }
 
-/// The grid's rows: `count` of them, at least one, each held to its
-/// cards' floors and sharing the height left over.
+/// The grid's rows: `count` of them, at least one, sharing the height
+/// evenly.
 fn rows(count: u32) -> String {
-    format!("grid-template-rows: repeat({}, auto)", count.max(1))
+    format!("grid-template-rows: repeat({}, 1fr)", count.max(1))
 }
 
 /// A place's cells as a grid area: rows and columns from 1, then spans.
@@ -131,8 +131,8 @@ mod tests {
 
     #[test]
     fn an_empty_layout_has_one_row() {
-        assert_eq!(rows(0), "grid-template-rows: repeat(1, auto)");
-        assert_eq!(rows(24), "grid-template-rows: repeat(24, auto)");
+        assert_eq!(rows(0), "grid-template-rows: repeat(1, 1fr)");
+        assert_eq!(rows(24), "grid-template-rows: repeat(24, 1fr)");
     }
 
     #[test]
