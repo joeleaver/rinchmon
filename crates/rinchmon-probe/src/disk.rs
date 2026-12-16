@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::error::{ParseError, ProbeError, Unavailable};
+use crate::handle::Handle;
 use crate::identity::{Identity, mark_shared};
 use crate::partition::{self, Partition};
 use crate::place::DeviceTree;
@@ -242,6 +243,9 @@ pub struct Disk {
     /// For a [`DiskKind::Partition`], its number and the disk it is on,
     /// which name it across reboots; `None` for any other device.
     pub partition: Option<Partition>,
+    /// The probe's handle for it, given when it appeared, and again when
+    /// it was found to be another drive: what follows it while it stays.
+    pub handle: Handle,
 }
 
 impl Disk {
@@ -290,6 +294,7 @@ impl Disk {
             model,
             identity,
             partition,
+            handle: Handle::next(),
             size_bytes: Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound)),
         }
     }

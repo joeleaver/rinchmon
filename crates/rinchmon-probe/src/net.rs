@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::error::{ParseError, ProbeError, Unavailable};
+use crate::handle::Handle;
 use crate::identity::{Identity, mark_shared};
 use crate::place::DeviceTree;
 use crate::rate::per_second;
@@ -262,6 +263,10 @@ pub struct Interface {
     /// ([`Identity::tier`]). A virtual one, or loopback, has neither, and
     /// is told apart by its name.
     pub identity: Identity,
+    /// The probe's handle for it, given when it appeared, and again when
+    /// it was made again under the same name: what follows it while it
+    /// stays.
+    pub handle: Handle,
     /// The index its kind was found under, once one has been read.
     described_as: Option<u32>,
 }
@@ -297,6 +302,7 @@ impl Interface {
             stat,
             kind,
             identity,
+            handle: Handle::next(),
             ifindex: Err(NOT_READ),
             state: Err(NOT_READ),
             link_speed: None,

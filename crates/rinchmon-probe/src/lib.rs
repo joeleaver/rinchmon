@@ -30,6 +30,7 @@ pub mod disk;
 mod error;
 mod file;
 pub mod gpu;
+pub mod handle;
 pub mod host;
 mod hwmon;
 mod hwmon_limit;

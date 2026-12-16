@@ -40,6 +40,7 @@ mod vram;
 use std::time::Instant;
 
 use crate::error::Unavailable;
+use crate::handle::Handle;
 use crate::hwmon::HwmonInputs;
 use crate::sensors::{Sensor, SensorKind};
 pub use name::{GpuName, NameSource};
@@ -98,6 +99,7 @@ struct Identity {
 pub struct Gpu {
     card: String,
     identity: Result<Identity, Unavailable>,
+    handle: Handle,
     name: Option<Result<GpuName, Unavailable>>,
     suspended: Result<bool, Unavailable>,
     readings: Readings,
@@ -141,6 +143,13 @@ impl Gpu {
     #[must_use]
     pub fn card(&self) -> &str {
         &self.card
+    }
+
+    /// The probe's handle for the card, given when it was found: what
+    /// follows it while it stays.
+    #[must_use]
+    pub fn handle(&self) -> Handle {
+        self.handle
     }
 
     /// One field of its `device/uevent`, read when the card was found.

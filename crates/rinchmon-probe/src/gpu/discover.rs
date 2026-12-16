@@ -11,6 +11,7 @@ use super::readings::{GpuPaths, Readings};
 use super::vram::VramNames;
 use super::{Gpu, Identity, LibraryPace};
 use crate::error::Unavailable;
+use crate::handle::Handle;
 use crate::hwmon::HwmonInputs;
 use crate::place;
 use crate::sysfs;
@@ -88,6 +89,7 @@ impl Gpu {
             read_at: None,
             card,
             identity,
+            handle: Handle::next(),
             name,
             suspended: Ok(false),
             readings: Readings::default(),
