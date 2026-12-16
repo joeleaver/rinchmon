@@ -5,12 +5,13 @@
 //! [`Frame`] in place and records it in the histories ([`Store`]), both
 //! kept in a [`Handoff`] the two threads share, and rings the window unless
 //! a ring is already waiting. On a ring the window copies the newest frame
-//! (`latest`) and the histories into its own, into buffers they already
-//! have: a steady sample allocates nothing on the window's side, a stalled
-//! window loses no sample from the histories, and never more than one ring
-//! waits for it. The copy is of every history, so each ring costs in
-//! proportion to how much history is kept: about half a megabyte for an
-//! hour at one a second. The cards read `latest` and the store.
+//! (`latest`) into its own, and brings its copy of the histories up to
+//! date ([`Store::catch_up`]), into buffers they already have: a steady
+//! sample allocates nothing on the window's side, a stalled window loses
+//! no sample from the histories, and never more than one ring waits for
+//! it. Only the samples taken since the last ring are copied, so a ring
+//! costs the same however much history is kept. The cards read `latest`
+//! and the store.
 //!
 //! Changing how often to sample or how much history to keep starts the
 //! overview afresh, with a new sampler and histories of the new size.
@@ -260,7 +261,7 @@ pub fn Overview(
             };
             latest.update(|latest| latest.clone_from(mailbox.frame()));
             host.show(&mailbox.frame().host);
-            store.update(|store| store.clone_from(mailbox.store()));
+            store.update(|store| store.catch_up(mailbox.store()));
         });
     });
     // The GPU row is left out only when there is known to be no GPU.

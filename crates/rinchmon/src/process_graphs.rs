@@ -64,6 +64,24 @@ impl Clone for ProcessGraphs {
 }
 
 impl ProcessGraphs {
+    /// Brings this copy of `source` up to date. Its graphs are refilled
+    /// from the process's points every sample, so they are copied whole
+    /// ([`History::catch_up`] finds them of a new run): as many points
+    /// as a graph draws, at most.
+    ///
+    /// [`History::catch_up`]: crate::history::History::catch_up
+    pub fn catch_up(&mut self, source: &Self) {
+        self.process = source.process;
+        self.ended = source.ended;
+        self.using.catch_up(&source.using);
+        self.memory.catch_up(&source.memory);
+        self.io.catch_up(&source.io);
+        self.threads.catch_up(&source.threads);
+        self.samples_per_point = source.samples_per_point;
+        self.latest = source.latest;
+        self.unread = source.unread;
+    }
+
     /// Graphs of `points` points each, showing no process.
     #[must_use]
     pub fn new(points: usize) -> Self {

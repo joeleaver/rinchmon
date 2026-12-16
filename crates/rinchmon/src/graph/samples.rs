@@ -67,6 +67,18 @@ impl Samples {
         }
     }
 
+    /// Brings this copy of `source` up to date, copying only the samples
+    /// pushed since: see [`History::catch_up`].
+    pub fn catch_up(&mut self, source: &Self) {
+        if self.series.len() == source.series.len() {
+            for (copy, history) in self.series.iter_mut().zip(&source.series) {
+                copy.catch_up(history);
+            }
+        } else {
+            self.clone_from(source);
+        }
+    }
+
     /// The histories, one per series.
     #[must_use]
     pub fn series(&self) -> &[History<f64>] {

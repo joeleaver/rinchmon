@@ -81,8 +81,25 @@ fn names_are_reused_once_no_sample_holds_them() {
     assert_eq!(names(&biggest, &biggest.using, 1), [("app 20".into(), 1.0)]);
     assert_eq!(names(&biggest, &biggest.using, 0), [("app 19".into(), 1.0)]);
     let mut copy = Biggest::new(2);
-    copy.copy_from(&biggest);
+    copy.catch_up(&biggest);
     assert_eq!(copy, biggest);
+}
+
+#[test]
+fn a_copy_catches_up_as_names_slots_are_reused() {
+    let mut biggest = Biggest::new(3);
+    let mut copy = biggest.clone();
+    for id in 1..=30 {
+        let mut table = table(&[(id, 100, 1.0), (id + 100, 200, 2.0)]);
+        table.set_label(id, &format!("app {id}"));
+        table.set_label(id + 100, &format!("tool {}", id % 4));
+        biggest.record(&table);
+        // Answered after one sample, two, or three.
+        if id % 3 != 1 {
+            copy.catch_up(&biggest);
+            assert_eq!(copy, biggest, "after sample {id}");
+        }
+    }
 }
 
 #[test]

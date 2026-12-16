@@ -142,14 +142,26 @@ impl Biggest {
         Some((name.text.as_str(), entry.value))
     }
 
-    /// Copies `source` in, reusing this one's buffers.
-    pub fn copy_from(&mut self, source: &Self) {
-        self.using.clone_from(&source.using);
-        self.ram.clone_from(&source.ram);
+    /// Brings this copy of `source` up to date, reusing its buffers.
+    ///
+    /// The rings copy only the samples pushed since
+    /// ([`History::catch_up`]), and the table only the names a sample
+    /// named since: a name's slot is written only when a sample names it.
+    pub fn catch_up(&mut self, source: &Self) {
+        // Every name a sample this copy lacks named was written at or after
+        // that sample; a copy made whole takes every name.
+        let since = if self.using.follows(&source.using) {
+            self.using.pushed()
+        } else {
+            0
+        };
+        self.using.catch_up(&source.using);
+        self.ram.catch_up(&source.ram);
         self.names.truncate(source.names.len());
         for (at, name) in source.names.iter().enumerate() {
             match self.names.get_mut(at) {
-                Some(slot) => slot.clone_from(name),
+                Some(slot) if name.used >= since => slot.clone_from(name),
+                Some(_) => {}
                 None => self.names.push(name.clone()),
             }
         }

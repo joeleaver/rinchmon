@@ -4,8 +4,9 @@
 //! itself, so every sample is in the histories whether or not the window
 //! keeps up. It then rings the window, unless a ring is already waiting:
 //! however long the window stalls, at most one ring is queued for it. On a
-//! ring the window copies the newest frame and the histories into its own,
-//! into buffers they already have.
+//! ring the window copies the newest frame into its own, and brings its
+//! copy of the histories up to date ([`Store::catch_up`]): only the
+//! samples taken since its last copy cross, into buffers it already has.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
