@@ -3,6 +3,7 @@
 use std::fmt::{self, Write as _};
 
 use crate::disk::{Disk, DiskKind};
+use crate::error::Unavailable;
 use crate::gpu::Gpu;
 use crate::identity::{Carried, Identity};
 use crate::net::{Interface, NetKind};
@@ -14,13 +15,29 @@ use crate::partition::Partition;
 /// Strongest first: an id the device carries (`wwid`, `serial`, `mac`),
 /// which follows it anywhere; its place (`dev`, its positions on its
 /// buses; `pci`, a GPU's slot), which survives reboots and renames; and
-/// last the kernel's name for it (`name`), only for a device with nothing
-/// better: a disk or interface the kernel makes in software, or one whose
-/// id and place other present devices have too. Each device is saved by
-/// the strongest of its keys that no other present device has
+/// last the kernel's name for it (`name`). Each device is saved by the
+/// strongest of its keys that no other present device has
 /// ([`Identity::tier`]): two identical USB sticks in two ports by their
-/// places, `mon0` and `wlp2s0`, which share both, by name. A partition is its disk's key and its number
-/// on that disk (`,part=1`), never its own kernel name.
+/// places.
+///
+/// A name is a key only where it says which device it is:
+///
+/// - a disk no device backs, one with no `device` link (zram, loop, nbd,
+///   md, device mapper): the kernel makes it in software, under the name
+///   it was made with;
+/// - an interface with no id or place of its own: made in software
+///   (`wg0`), or sharing both with another (`mon0` made on `wlp2s0`).
+///   Its name is the admin's or udev's predictable one, not the order
+///   devices are found in;
+/// - a GPU that is not on PCI, by its card's name (`card0`).
+///
+/// A disk backed by hardware with neither a unique carried id nor a
+/// unique place (SAS without a `wwid`, Xen's and Hyper-V's disks, a place
+/// two disks share) has no key at all: its name (`sda`) follows the order
+/// disks are found in, and a key by it could mean another drive on the
+/// next boot. A partition is its disk's key and its number on that disk
+/// (`,part=1`), never its own kernel name, and has no key when its disk
+/// has none.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum DeviceKey {
     /// A disk's world wide identifier.
@@ -44,7 +61,8 @@ pub enum DeviceKey {
     Dev(String),
     /// A GPU's PCI slot (`0000:03:00.0`).
     Pci(String),
-    /// The kernel's name for the device (`loop0`, `wg0`).
+    /// The kernel's name for the device (`loop0`, `wg0`, `card0`): only
+    /// for a disk no device backs, an interface, or a GPU not on PCI.
     Name(String),
     /// A partition: the key of the disk it is on, and its number there
     /// ([`Partition::number`]), such as `wwid=eui.0025385b71b0a1c2,part=1`.
@@ -93,11 +111,14 @@ pub struct Present<'a> {
     pub name: &'a str,
     /// For a partition, its number on its disk.
     pub partition: Option<u32>,
-    /// Whether nothing may name it: its carried id could not be read, or
-    /// its place could not be and it carries no id of its own, so its
-    /// strongest key is not known; or it is a partition whose disk
-    /// or number is not known, or whose disk, made from hardware, has
-    /// only its name. It is then saved by no key and found by none.
+    /// Whether nothing may name it. Either its strongest key is not
+    /// known: its sort (a disk's or interface's) or a GPU's PCI slot
+    /// could not be read, its carried id could not be, or its place
+    /// could not be and it carries no id of its own. Or it is a disk
+    /// backed by hardware with neither a unique carried id nor a unique
+    /// place, or a partition of such a disk, or one whose disk or number
+    /// is not known. It is then saved by no key and found by none,
+    /// though a selector (`disk:*/busy`) still takes it in.
     pub keyless: bool,
     /// What sort of device it is.
     pub kind: Kind,
@@ -117,7 +138,8 @@ pub enum Kind {
     OtherInterface,
     /// A GPU.
     Gpu,
-    /// A disk or interface whose sort could not be read.
+    /// A disk or interface whose sort could not be read: it is
+    /// [`keyless`](Present::keyless).
     Unknown,
 }
 
@@ -125,7 +147,9 @@ impl<'a> Present<'a> {
     /// A disk as names see it. A whole disk is one the probe calls
     /// [`DiskKind::Disk`], which takes in an eMMC's boot areas
     /// (`mmcblk0boot0`): each is a block device of its own, with its own
-    /// I/O, as the Disks card shows them.
+    /// I/O, as the Disks card shows them. One whose sort could not be
+    /// read has no key: what it is, and so which of its keys it is saved
+    /// by, is not known.
     #[must_use]
     pub fn disk(disk: &'a Disk) -> Self {
         let kind = match disk.kind {
@@ -135,15 +159,35 @@ impl<'a> Present<'a> {
         };
         match &disk.partition {
             Some(partition) => Self::partition(partition, &disk.stat.name, kind),
-            None => Self::of(&disk.identity, None, &disk.stat.name, kind),
+            None => Self::whole_disk(&disk.identity, disk.kind, &disk.stat.name, kind),
         }
     }
 
+    /// A whole disk, `name`, of the sort `sort`, by `identity`. Its name
+    /// is a key only when no device backs it ([`DiskKind::Virtual`]: no
+    /// `device` link, `device_add_class_symlinks` in `drivers/base/
+    /// core.c`), since the kernel makes it under the name it was made
+    /// with (`loop0`, `zram0`, `md0`, `dm-0`, `nbd0`). One backed by
+    /// hardware, a hidden multipath path among them, is named as it is
+    /// found: with neither a unique carried id nor a unique place it has
+    /// no key. So too one whose sort could not be read.
+    fn whole_disk(
+        identity: &'a Identity,
+        sort: Result<DiskKind, Unavailable>,
+        name: &'a str,
+        kind: Kind,
+    ) -> Self {
+        let mut present = Self::of(identity, None, name, kind);
+        let named = present.carried.is_none() && present.place.is_none();
+        if named && sort != Ok(DiskKind::Virtual) {
+            present.keyless = true;
+        }
+        present
+    }
+
     /// A partition, `name`, as names see it: its disk's ids and name, and
-    /// its number. Its disk's name names it only when that disk is made
-    /// in software (`loop0p1`): a disk made from hardware with only its
-    /// name has a name that follows the order disks are found in, and a
-    /// partition saved by it could be another drive's next boot.
+    /// its number, with the key its disk has
+    /// ([`whole_disk`](Self::whole_disk)): none when its disk has none.
     fn partition(partition: &'a Partition, name: &'a str, kind: Kind) -> Self {
         let number = partition.number.as_ref().ok().copied();
         let (Some(number), Some(disk)) = (number, partition.disk.as_ref()) else {
@@ -152,16 +196,14 @@ impl<'a> Present<'a> {
                 ..Self::of(&Identity::NONE, None, name, kind)
             };
         };
-        let mut present = Self::of(&disk.identity, None, &disk.name, kind);
+        let mut present = Self::whole_disk(&disk.identity, disk.kind, &disk.name, kind);
         present.partition = Some(number);
-        let named = present.carried.is_none() && present.place.is_none();
-        if named && disk.kind != Ok(DiskKind::Virtual) {
-            present.keyless = true;
-        }
         present
     }
 
-    /// An interface as names see it.
+    /// An interface as names see it. One whose sort could not be read has
+    /// no key, never its name: were it physical, its permanent address or
+    /// place would be its key once the read works.
     #[must_use]
     pub fn interface(interface: &'a Interface) -> Self {
         let kind = match interface.kind {
@@ -169,14 +211,33 @@ impl<'a> Present<'a> {
             Ok(NetKind::Virtual | NetKind::Loopback) => Kind::OtherInterface,
             Err(_) => Kind::Unknown,
         };
-        Self::of(&interface.identity, None, &interface.stat.name, kind)
+        let mut present = Self::of(&interface.identity, None, &interface.stat.name, kind);
+        if interface.kind.is_err() {
+            present.keyless = true;
+        }
+        present
     }
 
     /// A GPU as names see it: by its PCI slot, or else its card's name.
+    ///
+    /// A GPU has no slot when its `device/uevent` holds no
+    /// `PCI_SLOT_NAME`, which `pci_uevent` (`drivers/pci/pci-driver.c`)
+    /// writes for every PCI device: a GPU on another bus (a system on a chip's
+    /// platform GPU, a USB display adapter), or a card with no device
+    /// behind it. That one is saved by its card's name. When its
+    /// `device/uevent` could not be read, its slot is not known and it
+    /// has no key: its card's number follows the order cards are found
+    /// in, and its slot would be its key once the read works.
     #[must_use]
     pub fn gpu(gpu: &'a Gpu) -> Self {
-        let slot = gpu.pci_slot().ok().flatten();
-        Self::of(&Identity::NONE, slot, gpu.card(), Kind::Gpu)
+        let (slot, unread) = match gpu.pci_slot() {
+            Ok(slot) => (slot, false),
+            Err(_) => (None, true),
+        };
+        Self {
+            keyless: unread,
+            ..Self::of(&Identity::NONE, slot, gpu.card(), Kind::Gpu)
+        }
     }
 
     /// A device by `identity`: an id or place another present device

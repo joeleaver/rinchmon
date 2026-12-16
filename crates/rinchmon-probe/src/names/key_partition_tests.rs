@@ -98,15 +98,14 @@ fn a_partition_is_named_by_its_disks_key_and_its_number() {
             number: 1,
         })
     );
-    // A hardware disk with only its name: its partition's name follows
-    // the order disks are found in, so nothing names it.
-    assert_eq!(key(disks, "sda"), Some(DeviceKey::Name(text("sda"))));
+    // A hardware disk with only its name: that name follows the order
+    // disks are found in, so nothing names it or its partition.
+    assert_eq!(key(disks, "sda"), None);
     assert_eq!(key(disks, "sda1"), None);
-    assert!(
-        !DeviceKey::parse("name=sda,part=1")
-            .unwrap()
-            .matches(&Present::disk(find(disks, "sda1")))
-    );
+    for saved in ["name=sda", "name=sda,part=1"] {
+        let saved = DeviceKey::parse(saved).unwrap();
+        assert_eq!(saved.find(disks.iter().map(Present::disk)), None);
+    }
 }
 
 #[test]

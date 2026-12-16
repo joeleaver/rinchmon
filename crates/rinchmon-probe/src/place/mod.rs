@@ -37,11 +37,16 @@
 //! parent (one SCSI host on an ATA port, one MMC host on a controller);
 //! with others beside it, only the number says which, so there is no
 //! place. So too for two root hubs under one controller that run the same
-//! USB revision, or one whose `speed` is not documented. A step of any
-//! other kind, a device tree rooted anywhere but PCI or the platform bus,
-//! or a path that ends where a disk or interface is not, gives no place
-//! either, and the device is told apart by its kernel name. A place is
-//! never guessed.
+//! USB revision, and for a root hub whose `speed` is not one the kernel
+//! documents (1.5, 12, 480 and 5000 in `Documentation/ABI/stable/
+//! sysfs-bus-usb`, 10000 and 20000 in `Documentation/ABI/testing/
+//! sysfs-bus-usb`), even alone under its controller: its devices are
+//! written with its revision, and that is not known. A step of any other
+//! kind, a device tree rooted anywhere but PCI or the platform bus
+//! (`/sys/devices/virtual`, Xen's, Hyper-V's), or a path that ends where a
+//! disk or interface is not, gives no place either, and the device falls
+//! to its next key ([`names`](crate::names) says which a device without
+//! one has). A place is never guessed.
 
 mod names;
 mod steps;
