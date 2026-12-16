@@ -69,7 +69,7 @@ impl NetReader {
     /// [`ProbeError::Read`] when `/proc/net/dev` cannot be read, and
     /// [`ProbeError::Parse`] when it is not what the kernel writes. An
     /// interface whose index or state cannot be read or parsed has it
-    /// [`Unavailable`]; the rest are read as usual.
+    /// [`Unavailable`](crate::Unavailable); the rest are read as usual.
     pub fn sample(&mut self) -> Result<&[Interface], ProbeError> {
         Source::read_into(&self.path, &mut self.buf)?;
         parse_net_dev(&self.buf, &mut self.stats).map_err(|source| ProbeError::Parse {
