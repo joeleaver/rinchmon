@@ -12,7 +12,11 @@ Block devices (`sys/class/block`):
   1 and 2 (`nvme_ns_attrs` in `drivers/nvme/host/sysfs.c`), each with
   its own `wwid`, an EUI-64 (`eui.0025385b71b0a1c2`; `wwid_show`). The
   controller `nvme0` is under a PCI bridge and has a `model` and a
-  `serial` padded with spaces. `nvme0n1p1` is a partition of the first.
+  `serial` padded with spaces. `nvme0n1p1` is a partition of the first:
+  its entry has a `partition` number (`part_partition_show` in
+  `block/partitions/core.c`), and the disk's own entry holds a directory
+  for it, as `/sys/block/<disk>/<partition>` does
+  (`Documentation/ABI/stable/sysfs-block`).
 - `sda` and `sdc`: SATA drives through libata on ports 1 and 2 of one
   controller (`ata1` and `ata2`, each with its `ata_port/ataX/port_no`,
   `Documentation/ABI/testing/sysfs-ata`). Each SCSI device has a `wwid`

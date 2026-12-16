@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use crate::error::{ParseError, ProbeError, Unavailable};
 use crate::identity::{Identity, mark_shared};
+use crate::partition::{self, Partition};
 use crate::place::DeviceTree;
 use crate::rate::{per_second, share_of};
 use crate::source::Source;
@@ -238,6 +239,9 @@ pub struct Disk {
     /// told apart by the strongest one of its own ([`Identity::tier`]).
     /// Others have neither, and are told apart by their name.
     pub identity: Identity,
+    /// For a [`DiskKind::Partition`], its number and the disk it is on,
+    /// which name it across reboots; `None` for any other device.
+    pub partition: Option<Partition>,
 }
 
 impl Disk {
@@ -279,11 +283,13 @@ impl Disk {
         } else {
             Identity::default()
         };
+        let partition = (kind == Ok(DiskKind::Partition)).then(|| Partition::read(block));
         Self {
             stat,
             kind,
             model,
             identity,
+            partition,
             size_bytes: Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound)),
         }
     }
@@ -399,6 +405,7 @@ impl DiskReader {
                 |disk| &disk.identity,
                 |disk| &mut disk.identity,
             );
+            partition::link(&mut self.disks, &self.block_dir);
         }
         Ok(&self.disks)
     }
@@ -416,7 +423,7 @@ impl DiskReader {
                 self.paths.push(known_paths.swap_remove(at));
             } else {
                 // A name with `/` (`cciss/c0d0`) has `!` in its place in sysfs.
-                let block = self.block_dir.join(stat.name.replace('/', "!"));
+                let block = self.block_dir.join(partition::sysfs_name(&stat.name));
                 self.disks
                     .push(Disk::describe(&block, stat.clone(), &self.tree));
                 self.paths.push(DiskPaths::new(block));

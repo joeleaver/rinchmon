@@ -6,19 +6,28 @@ use crate::disk::{Disk, DiskKind};
 use crate::gpu::Gpu;
 use crate::identity::{Carried, Identity};
 use crate::net::{Interface, NetKind};
+use crate::partition::Partition;
 
 /// Which device a name means, by the strongest id the device had when the
 /// name was made.
 ///
 /// Strongest first: an id the device carries (`wwid`, `serial`, `mac`),
 /// which follows it anywhere; its place (`dev`, its positions on its
-/// buses; `pci`, a GPU's slot), which survives reboots and renames; and last the kernel's
-/// name for it (`name`), only for a device with nothing better.
+/// buses; `pci`, a GPU's slot), which survives reboots and renames; and
+/// last the kernel's name for it (`name`), only for a device with nothing
+/// better: a disk or interface the kernel makes in software, or one whose
+/// id and place another present device shares
+/// ([`Identity::shared`]). A partition is its disk's key and its number
+/// on that disk (`,part=1`), never its own kernel name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum DeviceKey {
     /// A disk's world wide identifier.
     Wwid(String),
-    /// A disk's serial number, and its model when it reports one.
+    /// A disk's serial number, and its model when it reports one. Cheap
+    /// identical USB sticks can report the same serial and model: the
+    /// probe then marks both [`shared`](Identity::shared), so neither is
+    /// saved by it, and a key already saved by it finds neither
+    /// ([`DeviceKey::find`]): picking one would be a guess.
     Serial {
         /// The serial number.
         serial: String,
@@ -26,7 +35,7 @@ pub enum DeviceKey {
         model: Option<String>,
     },
     /// An interface's permanent hardware address.
-    Mac(String),
+    Mac(MacAddress),
     /// The device's place: its positions on its buses, such as
     /// `pci-0000:00:17.0/ata-2/scsi-0:0:0` ([`place`](crate::place) says
     /// how it is built).
@@ -35,10 +44,39 @@ pub enum DeviceKey {
     Pci(String),
     /// The kernel's name for the device (`loop0`, `wg0`).
     Name(String),
+    /// A partition: the key of the disk it is on, and its number there
+    /// ([`Partition::number`]), such as `wwid=eui.0025385b71b0a1c2,part=1`.
+    Partition {
+        /// The disk's key, which is never a partition's.
+        disk: Box<DeviceKey>,
+        /// Its number on the disk, from 1.
+        number: u32,
+    },
+}
+
+/// A permanent hardware address, in lowercase whatever case it was given
+/// in, so that keys equal as [`DeviceKey::matches`] sees them are equal
+/// as values and hash alike.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct MacAddress(String);
+
+impl MacAddress {
+    /// The address `address`, in lowercase.
+    #[must_use]
+    pub fn new(address: &str) -> Self {
+        Self(address.to_ascii_lowercase())
+    }
+
+    /// The address, in lowercase.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 /// A device present now, as names see it: the ids it offers, and what sort
-/// of device it is, for a selector's filter.
+/// of device it is, for a selector's filter. A partition offers its disk's
+/// ids and name, with its own number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Present<'a> {
     /// The id it carries, when it could be read.
@@ -47,8 +85,16 @@ pub struct Present<'a> {
     pub place: Option<&'a str>,
     /// Its PCI slot, for a GPU that is on PCI.
     pub pci_slot: Option<&'a str>,
-    /// The kernel's name for it now.
+    /// The kernel's name for it now; for a partition, its disk's.
     pub name: &'a str,
+    /// For a partition, its number on its disk.
+    pub partition: Option<u32>,
+    /// Whether nothing may name it: its carried id could not be read, or
+    /// its place could not be and it carries none, so its strongest id is
+    /// not known; or it is a partition whose disk
+    /// or number is not known, or whose disk, made from hardware, has
+    /// only its name. It is then saved by no key and found by none.
+    pub keyless: bool,
     /// What sort of device it is.
     pub kind: Kind,
 }
@@ -58,7 +104,8 @@ pub struct Present<'a> {
 pub enum Kind {
     /// A whole disk backed by hardware.
     WholeDisk,
-    /// A partition, or a disk the kernel makes in software.
+    /// A partition, a disk the kernel makes in software, or one it hides
+    /// (a multipath path).
     OtherDisk,
     /// An interface backed by hardware.
     PhysicalInterface,
@@ -71,15 +118,43 @@ pub enum Kind {
 }
 
 impl<'a> Present<'a> {
-    /// A disk as names see it.
+    /// A disk as names see it. A whole disk is one the probe calls
+    /// [`DiskKind::Disk`], which takes in an eMMC's boot areas
+    /// (`mmcblk0boot0`): each is a block device of its own, with its own
+    /// I/O, as the Disks card shows them.
     #[must_use]
     pub fn disk(disk: &'a Disk) -> Self {
         let kind = match disk.kind {
             Ok(DiskKind::Disk) => Kind::WholeDisk,
-            Ok(DiskKind::Partition | DiskKind::Virtual) => Kind::OtherDisk,
+            Ok(DiskKind::Partition | DiskKind::Virtual | DiskKind::Hidden) => Kind::OtherDisk,
             Err(_) => Kind::Unknown,
         };
-        Self::of(&disk.identity, None, &disk.stat.name, kind)
+        match &disk.partition {
+            Some(partition) => Self::partition(partition, &disk.stat.name, kind),
+            None => Self::of(&disk.identity, None, &disk.stat.name, kind),
+        }
+    }
+
+    /// A partition, `name`, as names see it: its disk's ids and name, and
+    /// its number. Its disk's name names it only when that disk is made
+    /// in software (`loop0p1`): a disk made from hardware with only its
+    /// name has a name that follows the order disks are found in, and a
+    /// partition saved by it could be another drive's next boot.
+    fn partition(partition: &'a Partition, name: &'a str, kind: Kind) -> Self {
+        let number = partition.number.as_ref().ok().copied();
+        let (Some(number), Some(disk)) = (number, partition.disk.as_ref()) else {
+            return Self {
+                keyless: true,
+                ..Self::of(&Identity::NONE, None, name, kind)
+            };
+        };
+        let mut present = Self::of(&disk.identity, None, &disk.name, kind);
+        present.partition = Some(number);
+        let named = present.carried.is_none() && present.place.is_none();
+        if named && disk.kind != Ok(DiskKind::Virtual) {
+            present.keyless = true;
+        }
+        present
     }
 
     /// An interface as names see it.
@@ -100,42 +175,67 @@ impl<'a> Present<'a> {
         Self::of(&Identity::NONE, slot, gpu.card(), Kind::Gpu)
     }
 
+    /// A device by `identity`: an id or place another present device
+    /// shares is none. One that could not be read leaves it keyless when
+    /// nothing stronger was read: a carried id that failed, or a place
+    /// that failed on a device that carries none, since a weaker key would
+    /// not be the one it is saved by once the read works.
     fn of(identity: &'a Identity, pci_slot: Option<&'a str>, name: &'a str, kind: Kind) -> Self {
+        let unread = matches!(
+            (&identity.carried, &identity.place),
+            (Some(Err(_)), _) | (None, Some(Err(_)))
+        );
+        let usable = !identity.shared;
         Self {
             carried: identity
                 .carried
                 .as_ref()
-                .and_then(|carried| carried.as_ref().ok()),
+                .and_then(|carried| carried.as_ref().ok())
+                .filter(|_| usable),
             place: identity
                 .place
                 .as_ref()
-                .and_then(|place| place.as_deref().ok()),
+                .and_then(|place| place.as_deref().ok())
+                .filter(|_| usable),
             pci_slot,
             name,
+            partition: None,
+            keyless: unread,
             kind,
         }
     }
 
-    /// The key a name made now would save it by: the strongest id it has.
+    /// The key a name made now would save it by: the strongest id it has,
+    /// and for a partition its number; `None` when it is
+    /// [`keyless`](Self::keyless).
     #[must_use]
-    pub fn key(&self) -> DeviceKey {
-        if let Some(carried) = self.carried {
-            return match carried {
+    pub fn key(&self) -> Option<DeviceKey> {
+        if self.keyless {
+            return None;
+        }
+        let key = if let Some(carried) = self.carried {
+            match carried {
                 Carried::Wwid(wwid) => DeviceKey::Wwid(wwid.clone()),
                 Carried::Serial { model, serial } => DeviceKey::Serial {
                     serial: serial.clone(),
                     model: model.clone(),
                 },
-                Carried::Mac(mac) => DeviceKey::Mac(mac.clone()),
-            };
-        }
-        if let Some(place) = self.place {
+                Carried::Mac(mac) => DeviceKey::Mac(MacAddress::new(mac)),
+            }
+        } else if let Some(place) = self.place {
             DeviceKey::Dev(place.to_owned())
         } else if let Some(slot) = self.pci_slot {
             DeviceKey::Pci(slot.to_owned())
         } else {
             DeviceKey::Name(self.name.to_owned())
-        }
+        };
+        Some(match self.partition {
+            Some(number) => DeviceKey::Partition {
+                disk: Box::new(key),
+                number,
+            },
+            None => key,
+        })
     }
 }
 
@@ -145,12 +245,32 @@ impl DeviceKey {
     /// back to whatever has its old name now, since that could be another
     /// drive. A key by name matches only a device with nothing better, so
     /// that a name the kernel gives to a different device (`sda` on the
-    /// next boot) is not taken for it.
+    /// next boot) is not taken for it. A partition's key matches only a
+    /// partition of that number on the disk its key means, so never the
+    /// disk itself or another disk's partition; a disk's key never
+    /// matches a partition. A [`keyless`](Present::keyless) device is
+    /// matched by nothing.
     #[must_use]
     pub fn matches(&self, device: &Present<'_>) -> bool {
+        if device.keyless {
+            return false;
+        }
+        match (self, device.partition) {
+            (Self::Partition { disk, number }, Some(theirs)) => {
+                *number == theirs && disk.matches_whole(device)
+            }
+            (Self::Partition { .. }, None) | (_, Some(_)) => false,
+            (_, None) => self.matches_whole(device),
+        }
+    }
+
+    /// Whether this key, a whole device's, means `device`'s ids.
+    fn matches_whole(&self, device: &Present<'_>) -> bool {
         match (self, device.carried) {
             (Self::Wwid(wwid), Some(Carried::Wwid(theirs))) => wwid == theirs,
-            (Self::Mac(mac), Some(Carried::Mac(theirs))) => mac.eq_ignore_ascii_case(theirs),
+            (Self::Mac(mac), Some(Carried::Mac(theirs))) => {
+                mac.as_str().eq_ignore_ascii_case(theirs)
+            }
             (
                 Self::Serial { serial, model },
                 Some(Carried::Serial {
@@ -167,14 +287,50 @@ impl DeviceKey {
         }
     }
 
-    /// The first of `devices` this key means, by its index.
+    /// The one of `devices` this key means, by its index: `None` when
+    /// none is, or more than one is, since picking one of two would be a
+    /// guess. The probe sets aside an id or place two present devices
+    /// share ([`Identity::shared`]), so a key made from either finds
+    /// neither.
     pub fn find<'a>(&self, devices: impl IntoIterator<Item = Present<'a>>) -> Option<usize> {
-        devices.into_iter().position(|device| self.matches(&device))
+        let mut found = None;
+        for (at, device) in devices.into_iter().enumerate() {
+            if self.matches(&device) {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(at);
+            }
+        }
+        found
     }
 
     /// Reads a key as a name writes it, between the class's `:` and the
-    /// quantity's `/`: `kind=value`, and a serial's `,model=value`.
+    /// quantity's `/`: `kind=value`, a serial's `,model=value`, and a
+    /// partition's `,part=number` after its disk's key. A value never
+    /// holds a `,` (it is escaped), so the last `,` before `part=` is
+    /// where a partition's number starts.
     pub(super) fn parse(text: &str) -> Option<Self> {
+        if let Some((disk, digits)) = text
+            .rsplit_once(',')
+            .and_then(|(disk, part)| Some((disk, part.strip_prefix("part=")?)))
+        {
+            // Only the number as it is written: no sign, no leading zero.
+            let number: u32 = digits.parse().ok()?;
+            if number == 0 || number.to_string() != digits {
+                return None;
+            }
+            return Some(Self::Partition {
+                disk: Box::new(Self::parse_whole(disk)?),
+                number,
+            });
+        }
+        Self::parse_whole(text)
+    }
+
+    /// Reads a whole device's key: `kind=value`, and a serial's
+    /// `,model=value`.
+    fn parse_whole(text: &str) -> Option<Self> {
         let (kind, rest) = text.split_once('=')?;
         if kind == "serial" {
             let (serial, model) = match rest.split_once(",model=") {
@@ -190,7 +346,7 @@ impl DeviceKey {
         }
         Some(match kind {
             "wwid" => Self::Wwid(value),
-            "mac" => Self::Mac(value),
+            "mac" => Self::Mac(MacAddress::new(&value)),
             "dev" => Self::Dev(value),
             "pci" => Self::Pci(value),
             "name" => Self::Name(value),
@@ -201,10 +357,12 @@ impl DeviceKey {
 
 impl fmt::Display for DeviceKey {
     /// As a name writes it: `wwid=eui.0025385b71b0a1c2`,
-    /// `serial=0x1a2b3c4d,model=SC32G`, `dev=pci-0000:00:1f.6`, and a
-    /// `t10.` wwid, which holds spaces, as `wwid=t10.ATA%20%20%20%20%20WDC…`.
+    /// `serial=0x1a2b3c4d,model=SC32G`, `dev=pci-0000:00:1f.6`, a
+    /// `t10.` wwid, which holds spaces, as `wwid=t10.ATA%20%20%20%20%20WDC…`,
+    /// and a partition as `wwid=eui.0025385b71b0a1c2,part=1`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (kind, value) = match self {
+            Self::Partition { disk, number } => return write!(f, "{disk},part={number}"),
             Self::Wwid(value) => ("wwid", value),
             Self::Serial { serial, model } => {
                 f.write_str("serial=")?;
@@ -215,7 +373,7 @@ impl fmt::Display for DeviceKey {
                 }
                 return Ok(());
             }
-            Self::Mac(value) => ("mac", value),
+            Self::Mac(value) => ("mac", &value.0),
             Self::Dev(value) => ("dev", value),
             Self::Pci(value) => ("pci", value),
             Self::Name(value) => ("name", value),

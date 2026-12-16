@@ -11,7 +11,7 @@ fn every_kind_of_name_reads_back_as_it_was_written() {
         "disk:wwid=t10.ATA%20%20%20%20%20Samsung%20SSD%20870%20EVO%201TB%20%20S6PTNM0R123456A/busy",
         "disk:serial=0x1a2b3c4d,model=SC32G/write-rate",
         "disk:serial=build-cache/reads",
-        "disk:dev=pci-0000:00:14.0/usb-1-2.3:1.0/scsi-0:0:0/busy",
+        "disk:dev=pci-0000:00:14.0/usbv2-2.3:1.0/scsi-0:0:0/busy",
         "disk:name=loop0/queue",
         "net:mac=a0:36:9f:12:34:56/rx-rate",
         "net:dev=pci-0000:00:1f.6/port-1/tx-packets",

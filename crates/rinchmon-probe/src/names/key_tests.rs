@@ -7,7 +7,7 @@ use crate::identity::Carried;
 use crate::net::{Interface, NetReader};
 use crate::test_support::{copy_fixture, fixture, vm};
 
-fn disk_keys(source: &crate::Source) -> Vec<(String, DeviceKey)> {
+fn disk_keys(source: &crate::Source) -> Vec<(String, Option<DeviceKey>)> {
     DiskReader::new(source)
         .sample()
         .unwrap()
@@ -16,7 +16,7 @@ fn disk_keys(source: &crate::Source) -> Vec<(String, DeviceKey)> {
         .collect()
 }
 
-fn interface_keys(source: &crate::Source) -> Vec<(String, DeviceKey)> {
+fn interface_keys(source: &crate::Source) -> Vec<(String, Option<DeviceKey>)> {
     NetReader::new(source)
         .sample()
         .unwrap()
@@ -25,8 +25,9 @@ fn interface_keys(source: &crate::Source) -> Vec<(String, DeviceKey)> {
         .collect()
 }
 
-fn key_of<'a>(keys: &'a [(String, DeviceKey)], name: &str) -> &'a DeviceKey {
-    &keys.iter().find(|(n, _)| n == name).unwrap().1
+fn key_of<'a>(keys: &'a [(String, Option<DeviceKey>)], name: &str) -> &'a DeviceKey {
+    let key = &keys.iter().find(|(n, _)| n == name).unwrap().1;
+    key.as_ref().expect("a key")
 }
 
 fn text(s: &str) -> String {
@@ -53,7 +54,7 @@ fn each_disk_is_saved_by_the_strongest_id_it_has() {
     );
     assert_eq!(
         key_of(&keys, "sdb"),
-        &DeviceKey::Dev(text("pci-0000:00:14.0/usb-1-2.3:1.0/scsi-0:0:0"))
+        &DeviceKey::Dev(text("pci-0000:00:14.0/usbv2-2.3:1.0/scsi-0:0:0"))
     );
     assert_eq!(
         key_of(&keys, "vdb"),
@@ -69,9 +70,13 @@ fn each_disk_is_saved_by_the_strongest_id_it_has() {
         &DeviceKey::Wwid(text("eui.0025385b71b0a1c3"))
     );
     assert_eq!(key_of(&keys, "loop0"), &DeviceKey::Name(text("loop0")));
+    // A partition goes by its disk's wwid and its number.
     assert_eq!(
         key_of(&keys, "nvme0n1p1"),
-        &DeviceKey::Name(text("nvme0n1p1"))
+        &DeviceKey::Partition {
+            disk: Box::new(DeviceKey::Wwid(text("eui.0025385b71b0a1c2"))),
+            number: 1,
+        }
     );
 }
 
@@ -80,16 +85,19 @@ fn each_interface_is_saved_by_the_strongest_id_it_has() {
     let keys = interface_keys(&fixture("doc-device-ids"));
     assert_eq!(
         key_of(&keys, "eno1"),
-        &DeviceKey::Mac(text("a0:36:9f:12:34:56"))
+        &DeviceKey::Mac(MacAddress::new("a0:36:9f:12:34:56"))
     );
     assert_eq!(
         key_of(&keys, "wlp2s0"),
         &DeviceKey::Dev(text("pci-0000:02:00.0"))
     );
     assert_eq!(key_of(&keys, "wg0"), &DeviceKey::Name(text("wg0")));
-    // A VM's virtio NIC, captured without a link into the device tree.
+    // A VM's virtio NIC, captured without a link into the device tree:
+    // its place cannot be worked out, so it has no key rather than a
+    // name it would no longer be saved by once its place can be.
     let vm = interface_keys(&vm());
-    assert_eq!(key_of(&vm, "ens3"), &DeviceKey::Name(text("ens3")));
+    let ens3 = vm.iter().find(|(name, _)| name == "ens3").unwrap();
+    assert_eq!(ens3.1, None);
 }
 
 #[test]
@@ -103,7 +111,7 @@ fn each_gpu_is_saved_by_its_pci_slot() {
             .sample(Instant::now())
             .unwrap()
             .iter()
-            .map(|gpu| Present::gpu(gpu).key())
+            .map(|gpu| Present::gpu(gpu).key().unwrap())
             .collect();
         let expected: Vec<DeviceKey> = slots
             .iter()
@@ -119,6 +127,8 @@ fn present<'a>(carried: Option<&'a Carried>, place: Option<&'a str>, name: &'a s
         place,
         pci_slot: None,
         name,
+        partition: None,
+        keyless: false,
         kind: Kind::WholeDisk,
     }
 }
@@ -181,7 +191,7 @@ fn a_serial_matches_with_its_model_and_a_mac_in_either_case() {
     };
     assert!(key.matches(&present(Some(&same), None, "mmcblk0")));
     assert!(!key.matches(&present(Some(&other_model), None, "mmcblk0")));
-    let mac = DeviceKey::Mac(text("A0:36:9F:12:34:56"));
+    let mac = DeviceKey::Mac(MacAddress::new("A0:36:9F:12:34:56"));
     let carried = Carried::Mac(text("a0:36:9f:12:34:56"));
     assert!(mac.matches(&present(Some(&carried), None, "eno1")));
 }
@@ -221,7 +231,7 @@ fn a_t10_wwid_is_written_with_its_spaces_escaped() {
 fn a_device_taken_out_is_not_found_and_is_found_again_when_it_is_back() {
     let (dir, source) = copy_fixture("doc-device-ids");
     let mut reader = DiskReader::new(&source);
-    let stick = DeviceKey::Dev(text("pci-0000:00:14.0/usb-1-2.3:1.0/scsi-0:0:0"));
+    let stick = DeviceKey::Dev(text("pci-0000:00:14.0/usbv2-2.3:1.0/scsi-0:0:0"));
     let find = |disks: &[Disk]| stick.find(disks.iter().map(Present::disk));
     let at_first = find(reader.sample().unwrap());
     assert!(at_first.is_some());

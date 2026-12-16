@@ -60,7 +60,7 @@ fn a_captured_desktops_whole_disks_are_its_nvme_drives() {
 
 #[test]
 fn a_disk_the_user_unticked_is_left_out() {
-    let stick = DeviceKey::Dev("pci-0000:00:14.0/usb-1-2.3:1.0/scsi-0:0:0".to_owned());
+    let stick = DeviceKey::Dev("pci-0000:00:14.0/usbv2-2.3:1.0/scsi-0:0:0".to_owned());
     let busy = selector("disk:*/busy", Filter::WholeDisks, vec![stick.clone()]);
     assert_eq!(busy.excluded(), [stick]);
     assert_eq!(

@@ -42,6 +42,7 @@ pub mod mounts;
 pub mod names;
 pub mod net;
 mod parse;
+pub mod partition;
 pub mod place;
 pub mod pressure;
 pub mod process;
