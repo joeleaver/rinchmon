@@ -281,6 +281,56 @@ fn a_grid_of_other_than_twelve_columns_is_not_read() {
     }
 }
 
+#[test]
+fn what_cannot_be_shown_shows_the_default_and_says_why() {
+    let standard = Layout::standard();
+    let (shown, notice) = Read::Missing.shown();
+    assert_eq!((shown.layout(), notice), (&standard, None));
+
+    let file = parse(DESIGN);
+    let (shown, notice) = Read::Read(file.clone()).shown();
+    assert_eq!((shown, notice), (file, None));
+
+    let (shown, notice) = Read::Newer { version: 3 }.shown();
+    assert_eq!(shown.layout(), &standard);
+    assert!(notice.unwrap().contains("from a newer rinchmon"));
+
+    let (shown, notice) = Read::Unreadable {
+        line: Some(4),
+        message: "expected `]`".to_owned(),
+        moved_to: Some("/a/layout.toml.unreadable".into()),
+    }
+    .shown();
+    assert_eq!(shown.layout(), &standard);
+    assert_eq!(
+        notice.as_deref(),
+        Some(
+            "The layout file could not be read at line 4 (expected `]`): the default is shown. \
+             It was moved to /a/layout.toml.unreadable."
+        )
+    );
+    let (_, notice) = Read::Unreadable {
+        line: None,
+        message: "denied".to_owned(),
+        moved_to: None,
+    }
+    .shown();
+    assert_eq!(
+        notice.as_deref(),
+        Some("The layout file could not be read (denied): the default is shown.")
+    );
+
+    let (shown, notice) = Read::Columns { columns: 16 }.shown();
+    assert_eq!(shown.layout(), &standard);
+    assert_eq!(
+        notice.as_deref(),
+        Some(
+            "This layout is 16 columns wide, and this rinchmon's grid is 12: \
+             the default is shown, and the file is left as it is."
+        )
+    );
+}
+
 /// The names in `folder`, sorted.
 fn names(folder: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(folder)
