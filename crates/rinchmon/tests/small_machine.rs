@@ -47,8 +47,8 @@ fn a_small_machine_shows_only_what_it_has() {
     assert!(hidden(&app, ".rinchmon-subdial"));
     // No GPU row, and no room left for one.
     assert_eq!(
-        attributes(&app, ".rinchmon-overview", "data-gpus"),
-        [Some("none".to_owned())]
+        attributes(&app, ".rinchmon-place[data-card=gpu]", "style"),
+        [Some("display: none".to_owned())]
     );
     assert!(app.query_all("[data-area=gpu]").is_empty());
     // Memory: no zram store, no swap bar.
@@ -85,8 +85,8 @@ fn the_desktop_shows_its_gpus_swap_and_sensors() {
     let mut app = mount(DESKTOP);
     wait_for(&mut app, "rates", has_rates);
     assert_eq!(
-        attributes(&app, ".rinchmon-overview", "data-gpus"),
-        [Some("some".to_owned())]
+        attributes(&app, ".rinchmon-place[data-card=gpu]", "style"),
+        [Some("grid-area: 21 / 1 / span 4 / span 12".to_owned())]
     );
     // Two GPUs: the strip is drawn the smaller way.
     assert_eq!(

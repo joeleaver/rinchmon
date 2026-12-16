@@ -26,6 +26,7 @@ mod gauge;
 mod glance;
 mod gpu_vram;
 mod gpus;
+mod grid;
 mod load;
 mod memory;
 #[cfg(test)]
@@ -47,6 +48,7 @@ use rinchmon_probe::sampler::{Collectors, Config, ProcessPlan, Sampler, SharedDe
 
 use crate::STYLESHEET;
 use crate::frame::Frame;
+use crate::layout::{self, LayoutFile};
 use crate::mailbox::{Handoff, Reader};
 use crate::process_graphs;
 use crate::settings::{Interval, Keep, Scheme, Settings};
@@ -71,6 +73,23 @@ impl Default for Shared {
     }
 }
 
+/// The layout the overview shows, shared by every run of it: one is the
+/// same as another only when it is the very same.
+#[derive(Debug, Clone)]
+pub struct Arranged(pub Rc<LayoutFile>);
+
+impl PartialEq for Arranged {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Default for Arranged {
+    fn default() -> Self {
+        Self(Rc::new(LayoutFile::new(layout::Layout::standard())))
+    }
+}
+
 /// One run of the overview: what it samples, how often, and how many
 /// samples its histories keep.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -83,6 +102,8 @@ pub struct Run {
     pub sampling: Config,
     /// How many samples each history keeps.
     pub capacity: usize,
+    /// Where the cards are.
+    pub layout: Arranged,
 }
 
 /// What every card reads: the latest frame and the histories.
@@ -131,6 +152,14 @@ pub fn window(
     sampling: Option<Config>,
     file: Option<PathBuf>,
 ) -> NodeHandle {
+    // The layout is beside the settings, read once: nothing changes it
+    // while the window is open.
+    let (layout, notice) = file.as_deref().map_or_else(
+        || layout::Read::Missing.shown(),
+        |settings| LayoutFile::read(&layout::file::beside_settings(settings)).shown(),
+    );
+    let layout = Arranged(Rc::new(layout));
+    let notice = notice.map(|notice| rsx! { div { class: "rinchmon-layout-notice", {notice} } });
     let choices = Choices {
         settings: Signal::new(initial),
         file: Signal::new(file),
@@ -150,6 +179,7 @@ pub fn window(
                 ..Config::default()
             }),
             capacity: now.capacity(),
+            layout: layout.clone(),
         }]
     });
     let dialog_open = Signal::new(false);
@@ -172,6 +202,7 @@ pub fn window(
             "data-scheme": {move || settings.get().scheme.key()},
             style { {STYLESHEET} }
             {bar::bar(__scope, dialog_open, host)}
+            {notice}
             for run in runs.get() {
                 div { key: run.id, class: "rinchmon-run", Overview { run: run.clone() } }
             }
@@ -275,23 +306,8 @@ pub fn Overview(
     rsx! {
         main {
             class: "rinchmon-overview",
-            "data-gpus": {move || if gpus.get() { "some" } else { "none" }},
             {failure}
-            {glance::strip(__scope, data)}
-            {load::panel(__scope, data)}
-            // The cards beside Load, and beside Memory, share a column, so
-            // each wide panel spans one row of the grid alone, and that row
-            // keeps the panel's floor (the stylesheet says why).
-            div { class: "rinchmon-beside", "data-beside": "load",
-                {temps::panel(__scope, data)}
-                {cards::psi(__scope, data)}
-            }
-            {memory::panel(__scope, data)}
-            div { class: "rinchmon-beside", "data-beside": "mem",
-                {cards::network(__scope, data)}
-                {cards::disks(__scope, data)}
-            }
-            {gpus::cards(__scope, data)}
+            {grid::grid(__scope, data, &run.layout.0, gpus)}
             if open.is_open() {
                 {detail::dialog(__scope, data, open, &detail_source)}
             }
