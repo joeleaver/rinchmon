@@ -27,6 +27,9 @@
 //! everything where it was.
 
 pub mod file;
+mod file_document;
+#[cfg(test)]
+mod file_edit_tests;
 #[cfg(test)]
 mod file_tests;
 mod place;

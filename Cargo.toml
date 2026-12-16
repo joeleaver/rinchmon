@@ -44,9 +44,11 @@ nvml-wrapper = "0.13.0"
 nvml-wrapper-sys = "0.10.0"
 thiserror = "2.0.21"
 # Reads and writes `layout.toml`, the overview's layout: a nested file, unlike
-# `settings`' flat lines. `preserve_order` writes a layout's keys in the order
-# they were read, so a hand-edited file stays recognisable.
-serde = { version = "1.0.230", features = ["derive"] }
+# `settings`' flat lines, and one people edit by hand. `toml_edit` changes the
+# document it read, so a save keeps the user's comments and formatting.
+toml_edit = "0.25.21"
+# Reads a written `layout.toml` back as plain values in its tests;
+# `preserve_order` keeps a table's keys in the file's order, to check it.
 toml = { version = "1.2.3", features = ["preserve_order"] }
 # Renders the app icon's SVG to the window icon's PNG at build time
 # (`crates/rinchmon/build.rs`). No text or raster images in an icon, so

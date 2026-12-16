@@ -29,8 +29,8 @@ fn places(file: &LayoutFile) -> Vec<(String, [u32; 4])> {
                 CardRef::Stock(card) => card.id().to_owned(),
                 CardRef::Unknown(card) => {
                     let table = file.unknown(card).expect("kept");
-                    let (key, value) = table.iter().next().expect("a field");
-                    format!("{key}={}", value.as_str().unwrap_or("?"))
+                    let (key, item) = table.iter().next().expect("a field");
+                    format!("{key}={}", item.as_str().unwrap_or("?"))
                 }
             };
             let at = place.at;
@@ -52,6 +52,10 @@ fn the_standard_layout_reads_back_as_it_was_written() {
     let text = file.to_text();
     assert!(text.starts_with("# rinchmon's overview layout"), "{text}");
     assert!(text.contains("version = 1\ncolumns = 12\n"), "{text}");
+    assert!(
+        text.contains("12\n\n[[place]]\nstock = \"glance\"\nat = [0, 0, 12, 2]\n\n[[place]]\n"),
+        "{text}"
+    );
     assert_eq!(parse(&text), file);
 }
 
@@ -70,8 +74,10 @@ fn the_designs_example_reads_with_what_this_build_cannot_show_kept() {
         ]
     );
     // Written and read again, nothing is lost: the options, the place
-    // of the user card and both card definitions.
+    // of the user card and both card definitions. Nothing needed
+    // mending, so it is the file to the byte, comments and all.
     let text = file.to_text();
+    assert_eq!(text, DESIGN);
     assert_eq!(parse(&text), file);
     assert!(
         text.contains("stock = \"load\"\nat = [0, 2, 8, 9]\noptions = { detail = \"advanced\" }\n"),
@@ -261,6 +267,10 @@ fn a_later_builds_file_saved_here_loses_nothing() {
         \n[[card.widgets]]\nkind = \"graph\"\nseries = [\"hwmon:fan/rpm\"]\n";
     let original: Table = later.parse().unwrap();
     let written = parse(later).to_text();
+    assert_eq!(
+        written, later,
+        "saved here, it is what the later build wrote"
+    );
     // Saved again, it is the same to the byte.
     assert_eq!(parse(&written).to_text(), written);
     // And everything the later build wrote is there, as it wrote it.

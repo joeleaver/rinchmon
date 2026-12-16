@@ -30,17 +30,27 @@
 //!   that cannot be read is moved aside to `layout.toml.unreadable`
 //!   ([`Read::Unreadable`]): the window then shows the standard layout.
 //!
+//! The file is kept as the document it was read as, and a new layout is
+//! made in it by changing only what changed: the numbers of a place's
+//! `at` that moved, a new card's place added after the others, a removed
+//! card's place taken out (with the comments above it). Every other byte
+//! stays as the user wrote it: comments, spacing, blank lines, the way a
+//! number is written (a number that changes is written in decimal), the
+//! order of everything. Places a file lists inline, `place = [{ .. }]`,
+//! are changed where they are. A file written from nothing
+//! ([`LayoutFile::new`]) has a short comment at the top, then one table a
+//! card, as above.
+//!
 //! Saving writes a new file and renames it over the old, as the settings
-//! are saved, so a crash never leaves half a file. Comments a user wrote
-//! in the file are not kept.
+//! are saved, so a crash never leaves half a file.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
-use toml::{Table, Value};
+use toml_edit::{Document, DocumentMut, TableLike, value};
 
-use super::{COLUMNS, CardRef, Layout, Place, Rect, StockCard, Unknown};
+use super::file_document::{self, Tables, unreadable};
+use super::{COLUMNS, CardRef, Layout, Place, Unknown};
 pub use crate::settings::SaveError;
 use crate::settings::write_atomically;
 
@@ -49,11 +59,12 @@ use crate::settings::write_atomically;
 pub const VERSION: i64 = 1;
 
 /// The steps from each earlier version to the next, on the file's
-/// tables: the first takes version 1 to version 2, and so on. Each is
-/// pure, and tested on a file captured in the version it reads.
-const MIGRATIONS: [fn(Table) -> Table; 0] = [];
+/// document: the first takes version 1 to version 2, and so on. Each
+/// changes only what the versions differ in, and is tested on a file
+/// captured in the version it reads.
+const MIGRATIONS: [fn(&mut DocumentMut); 0] = [];
 
-/// The lines a saved file starts with.
+/// The lines a file written from nothing starts with.
 const HEADER: &str = "\
 # rinchmon's overview layout, written by rinchmon when it is changed.
 # Each [[place]] is a card: `at = [column, row, width, height]`, in cells
@@ -61,28 +72,27 @@ const HEADER: &str = "\
 
 ";
 
-/// A layout, and everything its file held that this build doesn't read.
-#[derive(Debug, Clone, PartialEq)]
+/// A layout, and the file's document it is kept in.
+///
+/// Two are equal when their layouts are and their files' text is the
+/// same.
+#[derive(Debug, Clone)]
 pub struct LayoutFile {
     /// Where each card is.
     layout: Layout,
-    /// What is written back as it was read.
-    kept: Kept,
+    /// The file as it is written: what was read, with `layout` made in
+    /// it.
+    document: DocumentMut,
+    /// What each of the document's places holds.
+    tables: Tables,
 }
 
-/// What a file held that this build doesn't read.
-#[derive(Debug, Clone, Default, PartialEq)]
-struct Kept {
-    /// The file's own fields other than `version`, `columns`, `place` and
-    /// `card`.
-    top: Table,
-    /// The `[[card]]` definitions.
-    cards: Vec<Table>,
-    /// Each stock card's place's fields other than `stock` and `at`.
-    stock: Vec<(StockCard, Table)>,
-    /// Each place this build cannot show, but for `at`, by its
-    /// [`Unknown`] number.
-    unknown: Vec<Table>,
+impl PartialEq for LayoutFile {
+    fn eq(&self, other: &Self) -> bool {
+        self.layout == other.layout
+            && self.tables == other.tables
+            && self.document.to_string() == other.document.to_string()
+    }
 }
 
 /// Why a layout file's text was not read.
@@ -129,47 +139,21 @@ pub enum Read {
     },
 }
 
-/// A file as version 1 writes it.
-#[derive(Debug, Deserialize)]
-struct FileV1 {
-    /// The places, in the file's order.
-    #[serde(default)]
-    place: Vec<PlaceV1>,
-    /// The user's card definitions.
-    #[serde(default)]
-    card: Vec<Table>,
-    /// Everything else, `version` and `columns` among it. A file of
-    /// another width than [`COLUMNS`] is read as if it were that wide,
-    /// its places clamped to fit.
-    #[serde(flatten)]
-    rest: Table,
-}
-
-/// A place as version 1 writes it.
-#[derive(Debug, Deserialize)]
-struct PlaceV1 {
-    /// Its cells: column, row, width and height.
-    at: [i64; 4],
-    /// Everything else: `stock`, `card`, options.
-    #[serde(flatten)]
-    rest: Table,
-}
-
-/// The one field every version has.
-#[derive(Debug, Deserialize)]
-struct Head {
-    /// The file's version.
-    version: i64,
-}
-
 impl LayoutFile {
-    /// A file holding `layout` and nothing else.
+    /// A file holding `layout` and nothing else. A card in it this build
+    /// cannot show is left out: there is nothing to write for it.
     #[must_use]
     pub fn new(layout: Layout) -> Self {
+        let mut document = DocumentMut::new();
+        document.decor_mut().set_prefix(HEADER);
+        document.insert("version", value(VERSION));
+        document.insert("columns", value(i64::from(COLUMNS)));
         Self {
-            layout,
-            kept: Kept::default(),
+            layout: Layout::from_places(Vec::new()),
+            document,
+            tables: Tables::new(),
         }
+        .with_layout(layout)
     }
 
     /// Where each card is.
@@ -178,21 +162,56 @@ impl LayoutFile {
         &self.layout
     }
 
-    /// The same file with its cards at `layout`'s places. What was kept
-    /// for a card is kept while the card is placed.
+    /// The same file with its cards at `layout`'s places: a moved card's
+    /// `at` changed, a new card's place added after the others, a removed
+    /// card's place taken out, and nothing else changed. What the file
+    /// says of a card is kept while the card is placed.
+    ///
+    /// A card of `layout` this build cannot show is kept only if it is one
+    /// of this file's ([`CardRef::Unknown`] numbers a file's own), and a
+    /// card placed twice only where it is first: the file has nothing to
+    /// write for the rest.
     #[must_use]
     pub fn with_layout(&self, layout: Layout) -> Self {
+        let mut document = self.document.clone();
+        let mut tables = self.tables.clone();
+        let layout = self.writable(layout);
+        file_document::sync(&mut document, &mut tables, &layout);
         Self {
             layout,
-            kept: self.kept.clone(),
+            document,
+            tables,
         }
     }
 
-    /// Everything the file said about a card this build cannot show but
-    /// its place, to say what it was.
+    /// `layout` without the places this file cannot write.
+    fn writable(&self, layout: Layout) -> Layout {
+        let mut seen = Vec::with_capacity(layout.places().len());
+        let places: Vec<Place> = layout
+            .places()
+            .iter()
+            .filter(|place| {
+                let new = !seen.contains(&place.card);
+                seen.push(place.card);
+                new && (matches!(place.card, CardRef::Stock(_))
+                    || self.tables.contains(&Some(place.card)))
+            })
+            .copied()
+            .collect();
+        if places.len() == layout.places().len() {
+            layout
+        } else {
+            Layout::from_places(places)
+        }
+    }
+
+    /// The table the file places a card this build cannot show with,
+    /// which says what the card is.
     #[must_use]
-    pub fn unknown(&self, card: Unknown) -> Option<&Table> {
-        self.kept.unknown.get(card.0 as usize)
+    pub fn unknown(&self, card: Unknown) -> Option<&dyn TableLike> {
+        let card = Some(CardRef::Unknown(card));
+        let index = self.tables.iter().position(|held| *held == card)?;
+        file_document::place(self.document.as_table(), index)
     }
 
     /// Reads a layout file's text.
@@ -202,131 +221,47 @@ impl LayoutFile {
     /// [`ReadError::Newer`] for a file of a later version, and
     /// [`ReadError::Unreadable`] for one that isn't a layout file.
     pub fn parse(text: &str) -> Result<Self, ReadError> {
-        let unreadable = |error: &toml::de::Error| ReadError::Unreadable {
-            line: error
-                .span()
-                .map(|span| text[..span.start.min(text.len())].matches('\n').count() + 1),
-            message: error.message().to_owned(),
+        let read = Document::parse(text)
+            .map_err(|error| unreadable(text, error.span(), error.message()))?;
+        let version = match read.get("version") {
+            Some(item) => item
+                .as_integer()
+                .ok_or_else(|| unreadable(text, item.span(), "`version` is a whole number"))?,
+            None => return Err(unreadable(text, None, "the file has no `version`")),
         };
-        let version = toml::from_str::<Head>(text)
-            .map_err(|error| unreadable(&error))?
-            .version;
         if version > VERSION {
             return Err(ReadError::Newer { version });
         }
         let steps = usize::try_from(version - 1)
             .ok()
             .and_then(|from| MIGRATIONS.get(from..))
-            .ok_or_else(|| ReadError::Unreadable {
-                line: None,
-                message: format!("{version} is not a layout version"),
-            })?;
-        let file = if steps.is_empty() {
-            toml::from_str::<FileV1>(text).map_err(|error| unreadable(&error))?
+            .ok_or_else(|| unreadable(text, None, format!("{version} is not a layout version")))?;
+        let (mut document, (layout, mut tables)) = if steps.is_empty() {
+            // Read before the spans are let go, to say on which line a
+            // place is wrong.
+            let places = file_document::read(read.as_table(), text)?;
+            (read.into_mut(), places)
         } else {
-            let table = text.parse::<Table>().map_err(|error| unreadable(&error))?;
-            let table = steps.iter().fold(table, |table, step| step(table));
-            Value::Table(table)
-                .try_into::<FileV1>()
-                .map_err(|error| unreadable(&error))?
-        };
-        Ok(Self::from_v1(file))
-    }
-
-    /// The layout and what is kept, from a file of this version.
-    fn from_v1(file: FileV1) -> Self {
-        let mut rest = file.rest;
-        rest.remove("version");
-        rest.remove("columns");
-        let mut kept = Kept {
-            top: rest,
-            cards: file.card,
-            ..Kept::default()
-        };
-        let mut places = Vec::with_capacity(file.place.len());
-        let mut stock_placed = Vec::with_capacity(file.place.len());
-        for PlaceV1 { at, rest } in file.place {
-            let [column, row, width, height] = at.map(cells);
-            let at = Rect::fitting(column, row, width, height);
-            let stock = rest.get("stock").and_then(Value::as_str);
-            match stock.and_then(StockCard::from_id) {
-                Some(card) if !stock_placed.contains(&card) => {
-                    let mut options = rest;
-                    options.remove("stock");
-                    if !options.is_empty() {
-                        kept.stock.push((card, options));
-                    }
-                    stock_placed.push(card);
-                    places.push(Place::new(CardRef::Stock(card), at));
-                }
-                // The same stock card placed again: one place is kept.
-                Some(_) => {}
-                None => {
-                    let number = u32::try_from(kept.unknown.len()).unwrap_or(u32::MAX);
-                    kept.unknown.push(rest);
-                    places.push(Place::new(CardRef::Unknown(Unknown(number)), at));
-                }
+            let mut document = read.into_mut();
+            for step in steps {
+                step(&mut document);
             }
-        }
-        Self {
-            layout: Layout::repaired(places),
-            kept,
-        }
+            let places = file_document::read(document.as_table(), text)?;
+            (document, places)
+        };
+        // What was mended is mended in the file too.
+        file_document::sync(&mut document, &mut tables, &layout);
+        Ok(Self {
+            layout,
+            document,
+            tables,
+        })
     }
 
-    /// The file's text, in this version.
-    ///
-    /// Each field of the file and of a place is one `key = value` line, a
-    /// table in it written inline, as a hand-written file would be. The
-    /// `[[card]]` definitions are written as tables.
+    /// The file's text.
     #[must_use]
     pub fn to_text(&self) -> String {
-        let mut text = String::from(HEADER);
-        let mut top = Table::new();
-        top.insert("version".into(), Value::Integer(VERSION));
-        top.insert("columns".into(), Value::Integer(COLUMNS.into()));
-        top.extend(self.kept.top.clone());
-        write_fields(&mut text, &top);
-        for place in self.layout.places() {
-            text.push_str("\n[[place]]\n");
-            write_fields(&mut text, &self.place_fields(place));
-        }
-        if !self.kept.cards.is_empty() {
-            let cards = self.kept.cards.iter().cloned().map(Value::Table);
-            let mut definitions = Table::new();
-            definitions.insert("card".into(), Value::Array(cards.collect()));
-            // An array of tables always writes.
-            text.push('\n');
-            text.push_str(&toml::to_string(&definitions).unwrap_or_default());
-        }
-        text
-    }
-
-    /// The fields `place` is written with: what it is, where, then the
-    /// rest kept for it.
-    fn place_fields(&self, place: &Place) -> Table {
-        let at = place.at;
-        let at = [at.column(), at.row(), at.width(), at.height()];
-        let at = Value::Array(at.map(|cells| Value::Integer(cells.into())).into());
-        let mut fields = Table::new();
-        match place.card {
-            CardRef::Stock(card) => {
-                fields.insert("stock".into(), Value::String(card.id().into()));
-                fields.insert("at".into(), at);
-                let options = self.kept.stock.iter().find(|(kept, _)| *kept == card);
-                if let Some((_, options)) = options {
-                    fields.extend(options.clone());
-                }
-            }
-            CardRef::Unknown(card) => {
-                let mut kept = self.unknown(card).into_iter().flatten();
-                let copy = |(key, value): (&String, &Value)| (key.clone(), value.clone());
-                fields.extend(kept.next().map(copy));
-                fields.insert("at".into(), at);
-                fields.extend(kept.map(copy));
-            }
-        }
-        fields
+        self.document.to_string()
     }
 
     /// Reads the layout file at `path`. One that cannot be read is moved
@@ -396,33 +331,10 @@ pub fn file() -> Option<PathBuf> {
     crate::settings::file().map(|settings| settings.with_file_name("layout.toml"))
 }
 
-/// Writes each of `fields` as a `key = value` line, its value inline.
-fn write_fields(text: &mut String, fields: &Table) {
-    for (key, value) in fields {
-        let bare = !key.is_empty()
-            && key
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-        if bare {
-            text.push_str(key);
-        } else {
-            text.push_str(&Value::String(key.clone()).to_string());
-        }
-        text.push_str(" = ");
-        text.push_str(&value.to_string());
-        text.push('\n');
-    }
-}
-
 /// `path` with `.suffix` added to its name.
 fn beside(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(".");
     name.push(suffix);
     PathBuf::from(name)
-}
-
-/// A file's count of cells, clamped to what a [`Rect`] can hold.
-fn cells(count: i64) -> u32 {
-    u32::try_from(count.max(0)).unwrap_or(u32::MAX)
 }
