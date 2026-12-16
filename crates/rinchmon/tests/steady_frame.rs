@@ -6,7 +6,10 @@
 //! filling the app table, ordering its rows, keeping the line at the top,
 //! asking the sampler for what is in view, and writing the rows and the
 //! "biggest then" names; Memory's with a filter on, which marks every row
-//! on every sample.
+//! on every sample; nor the custom cards': a wanted set naming every class
+//! of device, with selectors over several devices, totals and a device
+//! that is not present, read by slot into the frame and pushed into its
+//! rings, and every sensor's value and ring read back.
 //!
 //! The probe proves the same of taking the sample (its
 //! `tests/steady_state.rs`). Sending the tick to the window is rinch's one
@@ -22,6 +25,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use rinchmon::apptree::{Filter, Line, Order, Shown, SortBy, anchor};
+use rinchmon::custom::{Keep, Series, State, Want, Wanted};
 use rinchmon::frame::{Frame, bytes};
 use rinchmon::graph::{
     Colour, Graphed, PlotKind, PlotSeries, PlotSpec, Unit, line_peak, spark_peak, stride,
@@ -32,6 +36,7 @@ use rinchmon::history::History;
 use rinchmon::mailbox::{Handoff, Reader};
 use rinchmon::store::Store;
 use rinchmon_probe::Source;
+use rinchmon_probe::names::{self, Selector};
 use rinchmon_probe::sampler::{Collectors, ProcessPlan, Sample, SharedDemand};
 
 /// The system allocator, counting every allocation and reallocation.
@@ -137,6 +142,14 @@ fn draw(out: &mut Sink, store: &Store, frame: &Frame, readouts: &[PlotSpec; 2]) 
     write_readout(out, memory, store, 1.0, memory_top)?;
     write_readout(out, temperatures, store, 1.0, 100.0)?;
     write!(out, "{:?}", frame.busiest_disk())?;
+    // What a custom card's widgets read: each sensor's value and state,
+    // and the ring of each that keeps one.
+    for sensor in frame.custom.sensors() {
+        write!(out, "{} {:?}", sensor.value(), sensor.state())?;
+        if let Series::Kept(history) = store.custom.series(sensor) {
+            write_line_path(&mut *out, history, 0.0, 100.0, step)?;
+        }
+    }
     // What the glance strip reads of each GPU.
     for gpu in &frame.gpus.list {
         let values = &gpu.values;
@@ -245,6 +258,36 @@ fn memory_read(sample: &Sample<'_>) -> bool {
         })
 }
 
+/// A wanted set naming every class of device: selectors over each class's
+/// devices, narrowed and not, totals, and a device no machine has.
+fn every_class() -> Wanted {
+    let name = |text: &str| -> names::SensorName {
+        text.parse()
+            .unwrap_or_else(|error| panic!("a sensor name: {error}"))
+    };
+    let selector = |text: &str, filter| {
+        Want::selector(
+            Selector::new(&name(text), filter, Vec::new()).unwrap_or_else(|| panic!("a selector")),
+            Keep::History,
+        )
+    };
+    let mut wanted = Wanted::new();
+    wanted.push(selector("disk:*/read-rate", names::Filter::WholeDisks));
+    wanted.push(Want::name(name("disk:*/busy"), Keep::History));
+    wanted.push(Want::name(name("disk:*/queue"), Keep::Latest));
+    wanted.push(selector("net:*/rx-rate", names::Filter::Physical));
+    wanted.push(Want::name(name("net:*/link-speed"), Keep::Latest));
+    wanted.push(Want::name(name("gpu:*/busy"), Keep::History));
+    wanted.push(Want::name(name("gpu:*/vram-used"), Keep::Latest));
+    wanted.push(Want::name(name("disk:total/write-rate"), Keep::History));
+    wanted.push(Want::name(name("net:total/tx-rate"), Keep::Latest));
+    wanted.push(Want::name(
+        name("disk:wwid=eui.ffffffffffffffff/busy"),
+        Keep::History,
+    ));
+    wanted
+}
+
 #[test]
 fn a_steady_sample_allocates_nothing_in_the_window() {
     // The desktop has hwmon chips and GPUs; the board, thermal zones shown
@@ -278,6 +321,7 @@ fn steady_on(machine: &str) {
     // command lines hold, so that many rows show and open.
     trees.filter.set("S");
     let handoff = Handoff::new(600, 600);
+    let version = handoff.wanted().set(every_class());
     let mut reader = Reader::default();
     let mut latest = Frame::default();
     // Ten minutes at one a second: drawn in buckets of three.
@@ -355,6 +399,45 @@ fn steady_on(machine: &str) {
     );
     assert!(out.0 > 0, "{machine}: something was drawn");
     shown(machine, &store, &latest, &trees);
+    custom_shown(machine, &store, &latest, version);
+}
+
+/// Checks that the wanted set was resolved and kept: every class's
+/// sensors, a ring for each history-keeping one, and the missing device
+/// shown as not present.
+fn custom_shown(machine: &str, store: &Store, latest: &Frame, version: u64) {
+    let readings = &latest.custom;
+    assert_eq!(
+        readings.version(),
+        version,
+        "{machine}: the set was resolved"
+    );
+    assert!(
+        readings.sensors().len() > 2,
+        "{machine}: the selectors took devices"
+    );
+    assert!(
+        readings
+            .sensors()
+            .any(|sensor| matches!(sensor.state(), State::NotPresent { .. })),
+        "{machine}: the missing device is not present"
+    );
+    let kept = readings
+        .sensors()
+        .filter(|sensor| matches!(store.custom.series(*sensor), Series::Kept(_)))
+        .count();
+    assert_eq!(
+        kept,
+        store.custom.len(),
+        "{machine}: a ring per kept series"
+    );
+    if machine == "desktop-32-threads" {
+        let gpus = readings
+            .sensors()
+            .filter(|sensor| sensor.quantity() == names::Quantity::GpuBusy)
+            .count();
+        assert_eq!(gpus, 2, "a selector over several GPUs");
+    }
 }
 
 /// Checks that the steady samples of `machine` showed what the window shows:

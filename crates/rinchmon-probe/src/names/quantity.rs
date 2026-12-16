@@ -1,5 +1,7 @@
 //! The classes of device a name can name, and what each reports.
 
+use super::Filter;
+
 /// A class of device that sensors are named under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Class {
@@ -29,6 +31,18 @@ impl Class {
     #[must_use]
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|class| class.id() == id)
+    }
+
+    /// Which of its devices a total of it sums
+    /// ([`Device::Total`](super::Device::Total)): the whole disks, the
+    /// physical interfaces. `None` for the GPUs, which have no totals.
+    #[must_use]
+    pub const fn totals(self) -> Option<Filter> {
+        match self {
+            Self::Disk => Some(Filter::WholeDisks),
+            Self::Net => Some(Filter::Physical),
+            Self::Gpu => None,
+        }
     }
 }
 

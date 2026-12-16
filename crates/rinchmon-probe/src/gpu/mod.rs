@@ -37,9 +37,11 @@ mod readings;
 mod sample;
 mod vram;
 
+use std::path::PathBuf;
 use std::time::Instant;
 
 use crate::error::Unavailable;
+use crate::handle::Handle;
 use crate::hwmon::HwmonInputs;
 use crate::sensors::{Sensor, SensorKind};
 pub use name::{GpuName, NameSource};
@@ -82,6 +84,10 @@ struct Identity {
     /// Its own PCI slot, or its virtio device's PCI parent's, which is
     /// read apart from its `uevent` and can fail on its own.
     pci_slot: Result<Option<String>, Unavailable>,
+    /// Where its `device` link leads under `/sys/devices`
+    /// ([`DeviceTree::path_of`](crate::place::DeviceTree::path_of)),
+    /// `None` when it has no link. Read apart, and can fail on its own.
+    device_path: Result<Option<PathBuf>, Unavailable>,
 }
 
 /// One GPU, and what the last sample read of it.
@@ -98,6 +104,7 @@ struct Identity {
 pub struct Gpu {
     card: String,
     identity: Result<Identity, Unavailable>,
+    handle: Handle,
     name: Option<Result<GpuName, Unavailable>>,
     suspended: Result<bool, Unavailable>,
     readings: Readings,
@@ -141,6 +148,56 @@ impl Gpu {
     #[must_use]
     pub fn card(&self) -> &str {
         &self.card
+    }
+
+    /// The probe's handle for the card, given when it was first found and
+    /// kept across a [rescan](crate::gpu::GpuReader::rescan) while it is
+    /// the same card ([`is_same_card`](Self::is_same_card)): what follows
+    /// it while it stays.
+    #[must_use]
+    pub fn handle(&self) -> Handle {
+        self.handle
+    }
+
+    /// Whether `other`, found on an earlier scan, is this card, so that
+    /// one card's history is never joined to another's:
+    ///
+    /// - A card with a [PCI slot](Self::pci_slot) is the one at the same
+    ///   slot with the same [ids](Self::pci_id), so also under another
+    ///   number after its driver reloads. Another chip put in the slot
+    ///   (a hot swap) is another card. A card whose `uevent` holds no ids
+    ///   (virtio-gpu, whose slot is its PCI parent's) is matched by its
+    ///   slot alone.
+    /// - A card a device backs but with no slot (a system on a chip's
+    ///   platform device, a USB display adapter) is the one whose `device`
+    ///   link leads to the same place under `/sys/devices`. Its number is
+    ///   no guide: two drivers that load in the other order on the next
+    ///   boot or reload (v3d and vc4) swap their numbers, but each device
+    ///   stays at its path.
+    /// - A card with no device (vkms, made in software) is the one of the
+    ///   same [name](Self::card), since nothing else tells it apart.
+    ///
+    /// A card whose identity, slot or device path could not be read is
+    /// never the same as another, so it is given a new handle.
+    #[must_use]
+    pub fn is_same_card(&self, other: &Self) -> bool {
+        let (Ok(mine), Ok(theirs)) = (&self.identity, &other.identity) else {
+            return false;
+        };
+        match (&mine.pci_slot, &theirs.pci_slot) {
+            (Ok(Some(slot)), Ok(Some(their_slot))) => {
+                slot == their_slot && mine.pci_id == theirs.pci_id
+            }
+            (Ok(None), Ok(None)) => match (mine.backed, theirs.backed) {
+                (false, false) => self.card == other.card,
+                (true, true) => matches!(
+                    (&mine.device_path, &theirs.device_path),
+                    (Ok(Some(path)), Ok(Some(their_path))) if path == their_path
+                ),
+                _ => false,
+            },
+            _ => false,
+        }
     }
 
     /// One field of its `device/uevent`, read when the card was found.
@@ -400,6 +457,10 @@ mod tests;
 #[cfg(test)]
 #[path = "drivers_tests.rs"]
 mod drivers_tests;
+
+#[cfg(test)]
+#[path = "rescan_tests.rs"]
+mod rescan_tests;
 
 /// When NVML is opened for a card it serves.
 #[derive(Debug, Clone, Copy, Default)]

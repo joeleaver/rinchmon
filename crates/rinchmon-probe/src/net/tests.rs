@@ -1,6 +1,9 @@
 use std::io::ErrorKind;
+use std::time::Duration;
 
+use super::interface::link_speed;
 use super::*;
+use crate::error::{ProbeError, Unavailable};
 use crate::test_support::{desktop, intel_desktop, scratch, vm, write};
 
 /// The two header lines the kernel writes first.
@@ -246,17 +249,20 @@ fn an_interface_made_again_is_described_again() {
     let (root, mut reader) = tree(ONE, &[("wg0/ifindex", "7\n"), ("wg0/device/uevent", "\n")]);
     let wg = &reader.sample().unwrap()[0];
     assert_eq!((wg.ifindex, wg.kind), (Ok(7), Ok(NetKind::Physical)));
+    let handle = wg.handle;
 
     std::fs::remove_dir_all(root.path().join("sys/class/net/wg0/device")).unwrap();
+    let wg = &reader.sample().unwrap()[0];
     assert_eq!(
-        reader.sample().unwrap()[0].kind,
-        Ok(NetKind::Physical),
+        (wg.kind, wg.handle),
+        (Ok(NetKind::Physical), handle),
         "same index"
     );
     write(&root, "sys/class/net/wg0/ifindex", "9\n");
     let wg = &reader.sample().unwrap()[0];
     assert_eq!((wg.ifindex, wg.kind), (Ok(9), Ok(NetKind::Virtual)));
     assert_eq!(wg.stat.counters.rx_bytes, 1, "counters kept");
+    assert_ne!(wg.handle, handle, "another interface, so another handle");
 }
 
 #[test]

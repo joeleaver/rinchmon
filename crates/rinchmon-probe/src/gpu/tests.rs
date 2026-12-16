@@ -4,7 +4,7 @@ use std::time::Instant;
 use super::discover::{is_card, uevent_value};
 use super::*;
 use crate::sensors::{LimitKind, SensorLimit};
-use crate::test_support::{desktop, intel_desktop, scratch, vm, write};
+use crate::test_support::{copy_fixture, desktop, intel_desktop, scratch, vm, write};
 
 const A_DIRECTORY: Unavailable = Unavailable::Unreadable(ErrorKind::IsADirectory);
 const MISSING: Unavailable = Unavailable::Unreadable(ErrorKind::NotFound);
@@ -296,6 +296,51 @@ fn rescan_finds_a_new_card() {
         .map(Gpu::card)
         .collect();
     assert_eq!(cards, ["card0", "card2", "card10"]);
+}
+
+#[test]
+fn rescan_keeps_the_handles_of_cards_still_there() {
+    let (root, source) = copy_fixture("desktop-32-threads");
+    let mut reader = GpuReader::new(&source);
+    let handles = |reader: &mut GpuReader| -> Vec<(String, Handle)> {
+        let gpus = reader.sample(Instant::now()).unwrap();
+        gpus.iter()
+            .map(|gpu| (gpu.card().to_owned(), gpu.handle()))
+            .collect()
+    };
+    let first = handles(&mut reader);
+    assert_eq!(first.len(), 2, "the desktop's two cards");
+    assert!(
+        reader
+            .sample(Instant::now())
+            .unwrap()
+            .iter()
+            .all(|gpu| matches!(gpu.pci_slot(), Ok(Some(_)))),
+        "both on PCI"
+    );
+    reader.rescan().unwrap();
+    assert_eq!(
+        handles(&mut reader),
+        first,
+        "the same cards, the same handles"
+    );
+
+    // card1's driver reloads, and it comes back as card2: its slot is the
+    // same, and so is its handle. card0 goes.
+    let drm = root.path().join("sys/class/drm");
+    std::fs::rename(drm.join("card1"), drm.join("card2")).unwrap();
+    std::fs::rename(drm.join("card0"), root.path().join("card0-away")).unwrap();
+    reader.rescan().unwrap();
+    assert_eq!(handles(&mut reader), [("card2".to_owned(), first[1].1)]);
+
+    // card0 comes back after a scan that did not find it: a new handle.
+    std::fs::rename(root.path().join("card0-away"), drm.join("card0")).unwrap();
+    reader.rescan().unwrap();
+    let back = handles(&mut reader);
+    assert_eq!(back.len(), 2);
+    assert_eq!(back[0].0, "card0");
+    assert_ne!(back[0].1, first[0].1, "found again, so a new handle");
+    assert_eq!(back[1], ("card2".to_owned(), first[1].1));
 }
 
 #[test]

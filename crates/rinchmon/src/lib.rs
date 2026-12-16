@@ -3,8 +3,9 @@
 //! The window ([`app`], [`ui`]) shows the overview: a glance strip and a
 //! grid of cards. The probe's samples arrive as a [`frame`], are kept in
 //! fixed-size histories ([`history`], [`store`]) and drawn as graphs
-//! ([`graph`]). Where each card sits on the grid is its [`layout`]. What
-//! the user chooses is kept in [`settings`].
+//! ([`graph`]). Where each card sits on the grid is its [`layout`], and
+//! what a custom card's widgets show is found in each sample by
+//! [`custom`]. What the user chooses is kept in [`settings`].
 
 pub mod app;
 pub mod apptable;
@@ -13,6 +14,7 @@ mod atomic_write;
 #[cfg(test)]
 mod atomic_write_tests;
 pub mod biggest;
+pub mod custom;
 pub mod frame;
 pub mod graph;
 pub mod history;

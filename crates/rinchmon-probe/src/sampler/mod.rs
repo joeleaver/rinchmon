@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 pub use collect::Collectors;
 pub use processes::{Demand, ProcessPlan, Processes, SharedDemand};
-pub use sample::{Cpu, Paging, Sample, WithRates};
+pub use sample::{Cpu, Generations, Paging, Sample, WithRates};
 
 use crate::source::Source;
 

@@ -1,5 +1,5 @@
 //! Finding a card: what its `device` link and `device/uevent` say of it,
-//! its PCI slot, its name, its hwmon chip and its DRM nodes, read once when
+//! its PCI slot, where its device is, its name, its hwmon chip and its DRM nodes, read once when
 //! the card is found.
 
 use std::path::Path;
@@ -11,8 +11,9 @@ use super::readings::{GpuPaths, Readings};
 use super::vram::VramNames;
 use super::{Gpu, Identity, LibraryPace};
 use crate::error::Unavailable;
+use crate::handle::Handle;
 use crate::hwmon::HwmonInputs;
-use crate::place;
+use crate::place::{self, DeviceTree};
 use crate::sysfs;
 
 /// The driver whose cards are read through NVML.
@@ -20,10 +21,16 @@ const NVIDIA: &str = "nvidia";
 
 impl Gpu {
     /// Finds the card in `card_dir`: its driver and ids from
-    /// `device/uevent`, its PCI slot, its name, and its hwmon chip.
-    pub(super) fn discover(card: String, card_dir: &Path, pci_ids: &mut PciIds) -> Self {
+    /// `device/uevent`, its PCI slot, where its device is in `tree`, its
+    /// name, and its hwmon chip.
+    pub(super) fn discover(
+        card: String,
+        card_dir: &Path,
+        tree: &DeviceTree,
+        pci_ids: &mut PciIds,
+    ) -> Self {
         let device = card_dir.join("device");
-        let identity = identity(&device);
+        let identity = identity(&device, tree);
         let name = match &identity {
             Ok(identity) => name::find(
                 &device,
@@ -88,6 +95,7 @@ impl Gpu {
             read_at: None,
             card,
             identity,
+            handle: Handle::next(),
             name,
             suspended: Ok(false),
             readings: Readings::default(),
@@ -103,9 +111,15 @@ impl Gpu {
     }
 }
 
-/// What the card's `device` link, `device`, and its `uevent` say of it.
-fn identity(device: &Path) -> Result<Identity, Unavailable> {
+/// What the card's `device` link, `device`, and its `uevent` say of it,
+/// and where the link leads in `tree`.
+fn identity(device: &Path, tree: &DeviceTree) -> Result<Identity, Unavailable> {
     let backed = sysfs::has_device_link(device)?;
+    let device_path = if backed {
+        tree.path_of(device).map(Some)
+    } else {
+        Ok(None)
+    };
     let Some(uevent) = sysfs::read_text(&device.join("uevent")).transpose()? else {
         return Ok(Identity {
             backed,
@@ -113,6 +127,7 @@ fn identity(device: &Path) -> Result<Identity, Unavailable> {
             pci_id: None,
             subsystem_id: None,
             pci_slot: Ok(None),
+            device_path,
         });
     };
     let field = |key| uevent_value(&uevent, key).map(str::to_owned);
@@ -125,6 +140,7 @@ fn identity(device: &Path) -> Result<Identity, Unavailable> {
             Some(slot) => Ok(Some(slot)),
             None => virtio_slot(device),
         },
+        device_path,
     })
 }
 

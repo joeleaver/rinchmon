@@ -156,6 +156,8 @@ fn present<'a>(carried: Option<&'a Carried>, place: Option<&'a str>, name: &'a s
     Present {
         carried,
         place,
+        shared_carried: None,
+        shared_place: None,
         pci_slot: None,
         name,
         partition: None,

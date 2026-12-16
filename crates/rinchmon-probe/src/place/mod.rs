@@ -159,6 +159,42 @@ impl DeviceTree {
         Some(Ok(positions.join("/")))
     }
 
+    /// Where the device `link`, a `device` link that is there, leads in the
+    /// tree: its path under `/sys/devices`, all links resolved
+    /// (`pci0000:00/0000:00:01.0/0000:03:00.0`). The kernel keeps a
+    /// device at one path while it is there, whatever class devices it
+    /// carries and in whatever order they were numbered.
+    ///
+    /// # Errors
+    ///
+    /// Why the link or the tree could not be followed (`EACCES`, `EIO`),
+    /// and [`Unavailable::OutsideDeviceTree`] when it leads nowhere, to
+    /// the tree itself or outside it: the kernel never makes such a link.
+    pub(crate) fn path_of(&self, link: &Path) -> Result<PathBuf, Unavailable> {
+        self.resolve(link).map(|(_, relative)| relative)
+    }
+
+    /// The tree's own resolved path, and `link`'s resolved path under it,
+    /// not empty.
+    fn resolve(&self, link: &Path) -> Result<(PathBuf, PathBuf), Unavailable> {
+        let resolved = |path: &Path| match std::fs::canonicalize(path) {
+            Ok(path) => Ok(path),
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                Err(Unavailable::OutsideDeviceTree)
+            }
+            Err(error) => Err(Unavailable::from(&error)),
+        };
+        let device = resolved(link)?;
+        let root = resolved(&self.root)?;
+        match device.strip_prefix(&root) {
+            Ok(relative) if !relative.as_os_str().is_empty() => {
+                let relative = relative.to_path_buf();
+                Ok((root, relative))
+            }
+            _ => Err(Unavailable::OutsideDeviceTree),
+        }
+    }
+
     /// The device `link`, an entry's `device` link, leads to: `None` when
     /// there is no such link (a device the kernel makes in software), or
     /// no place can be built for it. A link that is there but cannot be
@@ -171,28 +207,10 @@ impl DeviceTree {
             Ok(false) => return None,
             Err(why) => return Some(Err(why)),
         }
-        let device = match std::fs::canonicalize(link) {
-            Ok(device) => device,
-            Err(error) if error.kind() == ErrorKind::NotFound => {
-                return Some(Err(Unavailable::OutsideDeviceTree));
-            }
-            Err(error) => return Some(Err(Unavailable::from(&error))),
+        let (mut dir, relative) = match self.resolve(link) {
+            Ok(resolved) => resolved,
+            Err(why) => return Some(Err(why)),
         };
-        let root = match std::fs::canonicalize(&self.root) {
-            Ok(root) => root,
-            Err(error) if error.kind() == ErrorKind::NotFound => {
-                return Some(Err(Unavailable::OutsideDeviceTree));
-            }
-            Err(error) => return Some(Err(Unavailable::from(&error))),
-        };
-        let relative = match device.strip_prefix(&root) {
-            Ok(relative) if relative.as_os_str().is_empty() => {
-                return Some(Err(Unavailable::OutsideDeviceTree));
-            }
-            Ok(relative) => relative,
-            Err(_) => return Some(Err(Unavailable::OutsideDeviceTree)),
-        };
-        let mut dir = root;
         let mut located = Located {
             positions: Vec::new(),
             end: Step::Root,

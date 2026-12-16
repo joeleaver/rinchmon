@@ -31,6 +31,7 @@ mod key_keyless_tests;
 mod key_partition_tests;
 #[cfg(test)]
 mod key_tests;
+mod present;
 mod quantity;
 mod selector;
 #[cfg(test)]
@@ -41,7 +42,8 @@ mod tests;
 use std::fmt;
 use std::str::FromStr;
 
-pub use key::{DeviceKey, Kind, MacAddress, Present};
+pub use key::{DeviceKey, MacAddress};
+pub use present::{Kind, Present};
 pub use quantity::{Class, Quantity};
 pub use selector::{Filter, Selector};
 
@@ -52,7 +54,14 @@ pub enum Device {
     One(DeviceKey),
     /// Each device: the name is a selector.
     Each,
-    /// The sum over every device the class's totals count.
+    /// The sum over the devices of the class that are backed by hardware,
+    /// as its [`Class::totals`] filter takes them: the whole disks, not
+    /// partitions or the devices the kernel makes in software (loop, device
+    /// mapper, md RAID, zram), whose I/O the disks under them count again;
+    /// the physical interfaces, not loopback, bridges, tunnels or VPNs,
+    /// whose traffic crosses a physical interface too. A device whose sort
+    /// could not be read is left out. These are what the Disks and Network
+    /// cards total.
     Total,
 }
 

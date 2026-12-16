@@ -178,11 +178,13 @@ fn a_device_that_appears_is_described_and_the_rest_kept() {
         "8 0 sda 1 2 3 4 5 6 7 8 9 10 11\n",
         &[("sda/device/model", "Disk A\n")],
     );
+    let sda = &reader.sample().unwrap()[0];
     assert_eq!(
-        reader.sample().unwrap()[0].size_bytes,
+        sda.size_bytes,
         Err(Unavailable::Unreadable(ErrorKind::NotFound)),
         "no size file"
     );
+    let handle = sda.handle;
 
     std::fs::remove_file(root.path().join("sys/class/block/sda/device/model")).unwrap();
     std::fs::write(
@@ -195,6 +197,8 @@ fn a_device_that_appears_is_described_and_the_rest_kept() {
     assert_eq!(disks[0].kind, Ok(DiskKind::Virtual), "no device link");
     assert_eq!(model(&disks[1]), Some("Disk A"), "kept");
     assert_eq!(disks[1].stat.counters.reads, 9, "with new counters");
+    assert_eq!(disks[1].handle, handle, "and its handle, at another index");
+    assert_ne!(disks[0].handle, handle, "a new device has its own");
 }
 
 #[test]
@@ -203,14 +207,18 @@ fn a_new_device_under_an_old_name_is_described_again() {
         "7 0 loop0 1 2 3 4 5 6 7 8 9 10 11\n",
         &[("loop0/size", "0\n")],
     );
-    assert_eq!(reader.sample().unwrap()[0].kind, Ok(DiskKind::Virtual));
+    let loop0 = &reader.sample().unwrap()[0];
+    assert_eq!(loop0.kind, Ok(DiskKind::Virtual));
+    let handle = loop0.handle;
     std::fs::write(
         root.path().join("proc/diskstats"),
         "8 0 loop0 1 2 3 4 5 6 7 8 9 10 11\n",
     )
     .unwrap();
     std::fs::write(root.path().join("sys/class/block/loop0/partition"), "1\n").unwrap();
-    assert_eq!(reader.sample().unwrap()[0].kind, Ok(DiskKind::Partition));
+    let loop0 = &reader.sample().unwrap()[0];
+    assert_eq!(loop0.kind, Ok(DiskKind::Partition));
+    assert_ne!(loop0.handle, handle, "another device, so another handle");
 }
 
 #[test]

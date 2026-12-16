@@ -52,13 +52,32 @@ impl Clone for Name {
 }
 
 /// The biggest apps at every sample the graphs hold.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct Biggest {
     /// By the CPU they used.
     pub using: History<Top>,
     /// By the RAM they held.
     pub ram: History<Top>,
     names: Vec<Name>,
+}
+
+impl Clone for Biggest {
+    fn clone(&self) -> Self {
+        Self {
+            using: self.using.clone(),
+            ram: self.ram.clone(),
+            names: self.names.clone(),
+        }
+    }
+
+    /// Copies `source` into this one's buffers: the rings' and each name's
+    /// are reused, so a copy of the same capacity allocates nothing once
+    /// its names are long enough.
+    fn clone_from(&mut self, source: &Self) {
+        self.using.clone_from(&source.using);
+        self.ram.clone_from(&source.ram);
+        self.names.clone_from(&source.names);
+    }
 }
 
 impl Biggest {
@@ -149,7 +168,9 @@ impl Biggest {
     /// named since: a name's slot is written only when a sample names it.
     pub fn catch_up(&mut self, source: &Self) {
         // Every name a sample this copy lacks named was written at or after
-        // that sample; a copy made whole takes every name.
+        // that sample; a copy made whole takes every name. `using` stands
+        // for both rings: `record` pushes `ram` in step with it, so what
+        // `using` lacks is what `ram` lacks.
         let since = if self.using.follows(&source.using) {
             self.using.pushed()
         } else {

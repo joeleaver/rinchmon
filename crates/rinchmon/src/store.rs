@@ -10,6 +10,7 @@
 use std::time::SystemTime;
 
 use crate::biggest::Biggest;
+use crate::custom::Rings;
 use crate::frame::{Device, Frame, bytes};
 use crate::graph::Samples;
 use crate::history::History;
@@ -72,6 +73,8 @@ pub struct Store {
     pub biggest: Biggest,
     /// The history of the process whose detail view is open.
     pub process: ProcessGraphs,
+    /// The histories of the series the custom cards' widgets graph.
+    pub custom: Rings,
 }
 
 impl Clone for GpuHistory {
@@ -121,17 +124,23 @@ impl Clone for Store {
         self.temperatures_had.clone_from(&source.temperatures_had);
         self.biggest.clone_from(&source.biggest);
         self.process.clone_from(&source.process);
+        self.custom.clone_from(&source.custom);
     }
 }
 
 impl Store {
     /// Brings this copy of `source` up to date, as the window does on each
-    /// ring: each history copies only the samples pushed since it last
-    /// caught up ([`History::catch_up`]), so what a ring costs depends on
-    /// how many samples are new, not on how long the histories are. Once
-    /// the GPUs are the same and the capacity is, it allocates nothing.
+    /// ring.
     ///
-    /// This store must not be recorded into: it is a copy.
+    /// **A copy must never be pushed to directly.** Only `source` is
+    /// recorded into; a sample pushed into the copy would make its rings
+    /// disagree with `source`'s about what each holds, and the next catch
+    /// up would copy too little.
+    ///
+    /// Each history copies only the samples pushed since it last caught up
+    /// ([`History::catch_up`]), so what a ring costs depends on how many
+    /// samples are new, not on how long the histories are. Once the GPUs
+    /// are the same and the capacity is, it allocates nothing.
     pub fn catch_up(&mut self, source: &Self) {
         self.load.catch_up(&source.load);
         self.memory.catch_up(&source.memory);
@@ -139,21 +148,30 @@ impl Store {
         self.disks.catch_up(&source.disks);
         self.net.catch_up(&source.net);
         self.temperatures.catch_up(&source.temperatures);
-        // A GPU's ring keeps its run as GPUs come and go, so one at a new
-        // place is still copied only from where this copy was.
-        self.gpus.truncate(source.gpus.len());
+        // Each GPU's copy is found by its card and moved to the GPU's
+        // place, so a GPU that moved as others came or went still copies
+        // only the samples since; a copy at a place another GPU took is
+        // copied whole, its ring being another run.
         for (at, gpu) in source.gpus.iter().enumerate() {
+            if let Some(found) = self.gpus[at.min(self.gpus.len())..]
+                .iter()
+                .position(|copy| copy.key == gpu.key)
+            {
+                self.gpus.swap(at, at + found);
+            }
             match self.gpus.get_mut(at) {
                 Some(copy) => copy.catch_up(gpu),
                 None => self.gpus.push(gpu.clone()),
             }
         }
+        self.gpus.truncate(source.gpus.len());
         self.gpus_generation = source.gpus_generation;
         self.latest = source.latest;
         self.memory_had.catch_up(&source.memory_had);
         self.temperatures_had.catch_up(&source.temperatures_had);
         self.biggest.catch_up(&source.biggest);
         self.process.catch_up(&source.process);
+        self.custom.catch_up(&source.custom);
     }
 
     /// Empty histories of `capacity` samples each.
@@ -173,6 +191,7 @@ impl Store {
             temperatures_had: History::new(capacity),
             biggest: Biggest::new(capacity),
             process: ProcessGraphs::for_samples(capacity),
+            custom: Rings::new(capacity),
         }
     }
 
@@ -228,6 +247,7 @@ impl Store {
         self.record_gpus(frame);
         self.biggest.record(&frame.apps);
         self.process.record(&frame.opened, at);
+        self.custom.record(&frame.custom);
     }
 
     /// Adds each GPU's busy share to its ring, first making a ring for a

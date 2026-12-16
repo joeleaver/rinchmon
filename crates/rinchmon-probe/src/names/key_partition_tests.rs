@@ -280,6 +280,8 @@ fn a_key_that_two_devices_match_finds_neither() {
     let stick = |name| Present {
         carried: Some(&serial),
         place: None,
+        shared_carried: None,
+        shared_place: None,
         pci_slot: None,
         name,
         partition: None,
@@ -328,5 +330,77 @@ fn an_emmcs_boot_areas_are_whole_disks_as_the_disks_card_shows_them() {
     assert_eq!(
         Present::disk(find(disks, "nvme0n1p1")).kind,
         Kind::OtherDisk
+    );
+}
+
+#[test]
+fn a_key_two_devices_share_says_which_share_it() {
+    let serial = crate::identity::Carried::Serial {
+        serial: text("1"),
+        model: None,
+    };
+    let place = "pci-0000:00:14.0/usb-0:1:1.0/scsi-0:0:0:0";
+    let shared = |name, partition| Present {
+        carried: None,
+        place: None,
+        shared_carried: Some(&serial),
+        shared_place: Some(place),
+        pci_slot: None,
+        name,
+        partition,
+        keyless: false,
+        kind: Kind::WholeDisk,
+    };
+    let sticks = [shared("sdb", None), shared("sdc", None)];
+    let by_serial = DeviceKey::Serial {
+        serial: text("1"),
+        model: None,
+    };
+    let by_place = DeviceKey::Dev(text(place));
+    for key in [&by_serial, &by_place] {
+        assert_eq!(key.find(sticks), None, "{key}: finds neither");
+        assert!(
+            sticks.iter().all(|stick| key.shares(stick)),
+            "{key}: both share it"
+        );
+    }
+    let other = DeviceKey::Serial {
+        serial: text("2"),
+        model: None,
+    };
+    assert!(!other.shares(&sticks[0]), "another serial is not shared");
+    assert!(
+        !DeviceKey::Name(text("sdb")).shares(&sticks[0]),
+        "a name never is"
+    );
+
+    let part = DeviceKey::Partition {
+        disk: Box::new(by_serial.clone()),
+        number: 1,
+    };
+    assert!(
+        part.shares(&shared("sdb", Some(1))),
+        "a partition's disk shares it"
+    );
+    assert!(
+        !part.shares(&shared("sdb", Some(2))),
+        "of its own number only"
+    );
+    assert!(!part.shares(&sticks[0]), "never the disk itself");
+    assert!(
+        !by_serial.shares(&shared("sdb", Some(1))),
+        "nor a disk's key a partition"
+    );
+
+    let alone = Present {
+        shared_carried: None,
+        shared_place: None,
+        carried: Some(&serial),
+        place: Some(place),
+        ..sticks[0]
+    };
+    assert!(
+        !by_serial.shares(&alone) && !by_place.shares(&alone),
+        "alone, it shares nothing"
     );
 }
