@@ -80,7 +80,13 @@ const FEW: usize = 200;
 /// frame-sized buffers and 3.5 MiB the 77 apps' ten minutes of history:
 /// 6,000 samples of 8 bytes each at this test's 100 ms, ten times what the
 /// default 1 s interval keeps.
-const BUSY_BUDGET: usize = 29 << 20;
+///
+/// The overview scrolls when the window is too short for its cards' floors
+/// (rinchmon#44). rinch's scroll container costs about 1.3 MiB of live
+/// heap even when nothing scrolls (27.93 to 29.23 MiB here, the same at
+/// 200 and 2,000 processes), so the budget went from 29 to 30.5 MiB. That
+/// 1.5 MiB comes back out when joeleaver/rinch#3660 is fixed.
+const BUSY_BUDGET: usize = 61 << 19;
 
 /// The most heap each process may add, in bytes: the slope of the peak
 /// from [`FEW`] processes to [`BUSY`].
