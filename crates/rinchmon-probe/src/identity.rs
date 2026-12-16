@@ -5,6 +5,15 @@
 //! Both are read once, when a collector first finds the device, and kept:
 //! never on a sample. A device with neither (a loop device, a VPN's
 //! interface) is told apart only by the name the kernel gives it.
+//!
+//! An identity must name one device. When two present devices carry the
+//! same id or are at the same place, it tells neither apart, so neither
+//! uses it: both are [`shared`](Identity::shared) and told apart by their
+//! names. That happens: a monitor interface made with `iw dev wlp2s0
+//! interface add mon0 type monitor` and an `IPoIB` child (`ib0.8001`) have
+//! their parent's `device` link, `dev_port` and permanent address; two
+//! identical cheap USB sticks can report the same serial and model; and a
+//! multi-LUN card reader can give each of its slots the same `wwid`.
 
 use std::io::ErrorKind;
 use std::path::Path;
@@ -20,11 +29,15 @@ pub enum Carried {
     /// namespace's `wwid` (from its UUID, NGUID or EUI-64, or else made of
     /// the controller's vendor, serial and model), or a SCSI device's
     /// `wwid`, from its device identification VPD page (`0x83`). For
-    /// example `eui.0025385b71b0a1c2` or `naa.5002538f4123abcd`.
+    /// example `eui.0025385b71b0a1c2` or `naa.5002538f4123abcd`. A
+    /// multi-LUN card reader may report its one page for every slot: those
+    /// disks are then [`shared`](Identity::shared).
     Wwid(String),
     /// A disk's serial number, with its model when it reports one: for a
     /// drive whose kernel gives no `wwid`, such as a virtio disk with a
-    /// serial set or an SD card.
+    /// serial set or an SD card. Cheap identical USB sticks can report
+    /// the same serial and model: those are then
+    /// [`shared`](Identity::shared).
     Serial {
         /// The model, as the hardware reports it.
         model: Option<String>,
@@ -52,6 +65,11 @@ pub struct Identity {
     /// makes in software, which has no `device` link, and for one on a bus
     /// a place can't be built for: either is told apart by its name.
     pub place: Option<Result<String, Unavailable>>,
+    /// Whether another present device carries the same id or is at the
+    /// same place: then neither its id nor its place tells it apart, and
+    /// it is told apart by its name. Worked out again whenever the devices
+    /// present change, never on a sample.
+    pub shared: bool,
 }
 
 impl Identity {
@@ -90,6 +108,7 @@ impl Identity {
         Self {
             carried,
             place: tree.disk_place(block),
+            shared: false,
         }
     }
 
@@ -109,8 +128,44 @@ impl Identity {
         Self {
             carried,
             place: tree.interface_place(dir, buf),
+            shared: false,
         }
     }
+}
+
+/// Marks each of `devices` whose identity's id or place another of them
+/// has as [`shared`](Identity::shared), and clears the mark on the rest.
+/// Compares every pair, and allocates nothing.
+pub(crate) fn mark_shared<T>(
+    devices: &mut [T],
+    identity: impl Fn(&T) -> &Identity,
+    identity_mut: impl Fn(&mut T) -> &mut Identity,
+) {
+    for at in 0..devices.len() {
+        let own = identity(&devices[at]);
+        let shared = devices
+            .iter()
+            .enumerate()
+            .any(|(other, device)| other != at && own.collides(identity(device)));
+        identity_mut(&mut devices[at]).shared = shared;
+    }
+}
+
+impl Identity {
+    /// Whether `other` carries the same id as this, or is at the same
+    /// place. What could not be read is never the same as anything.
+    fn collides(&self, other: &Identity) -> bool {
+        same(self.carried.as_ref(), other.carried.as_ref())
+            || same(self.place.as_ref(), other.place.as_ref())
+    }
+}
+
+/// Whether `a` and `b` were both read, and are equal.
+fn same<T: PartialEq>(
+    a: Option<&Result<T, Unavailable>>,
+    b: Option<&Result<T, Unavailable>>,
+) -> bool {
+    matches!((a, b), (Some(Ok(a)), Some(Ok(b))) if a == b)
 }
 
 /// A SCSI device's `wwid` from reading its attribute: `None` when it has

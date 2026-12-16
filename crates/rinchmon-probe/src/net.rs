@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::error::{ParseError, ProbeError, Unavailable};
-use crate::identity::Identity;
+use crate::identity::{Identity, mark_shared};
 use crate::place::DeviceTree;
 use crate::rate::per_second;
 use crate::source::Source;
@@ -257,8 +257,9 @@ pub struct Interface {
     pub link_speed: Option<Result<u32, Unavailable>>,
     /// What tells it apart from every other interface, found when it
     /// appeared: for a physical interface, its permanent address and its
-    /// place in the device tree. A virtual one, or loopback, has neither,
-    /// and is told apart by its name.
+    /// place in the device tree, unless another interface present has the
+    /// same ([`Identity::shared`]). A virtual one, or loopback, has
+    /// neither, and is told apart by its name.
     pub identity: Identity,
     /// The index its kind was found under, once one has been read.
     described_as: Option<u32>,
@@ -326,8 +327,9 @@ impl NetPaths {
 impl Interface {
     /// Reads the interface's index and state now, and while it is up, its
     /// link speed. An interface whose index changed was made again under
-    /// the same name: it is described again.
-    fn sample(&mut self, paths: &NetPaths, tree: &DeviceTree, buf: &mut String) {
+    /// the same name: it is described again, and this says so.
+    fn sample(&mut self, paths: &NetPaths, tree: &DeviceTree, buf: &mut String) -> bool {
+        let mut described = false;
         let ifindex = sysfs::read_value::<u32>(&paths.ifindex, buf);
         if let Ok(index) = ifindex {
             if self
@@ -336,6 +338,7 @@ impl Interface {
             {
                 let stat = std::mem::take(&mut self.stat);
                 *self = Interface::describe(&paths.dir, stat, tree, buf);
+                described = true;
             }
             self.described_as = Some(index);
         }
@@ -352,6 +355,7 @@ impl Interface {
         } else {
             None
         };
+        described
     }
 }
 
@@ -427,6 +431,7 @@ impl NetReader {
                 .iter()
                 .zip(&self.stats)
                 .all(|(interface, stat)| interface.stat.name == stat.name);
+        let mut described = !unchanged;
         if unchanged {
             for (interface, stat) in self.interfaces.iter_mut().zip(&self.stats) {
                 interface.stat.counters = stat.counters;
@@ -435,7 +440,10 @@ impl NetReader {
             self.rebuild();
         }
         for (interface, paths) in self.interfaces.iter_mut().zip(&self.paths) {
-            interface.sample(paths, &self.tree, &mut self.buf);
+            described |= interface.sample(paths, &self.tree, &mut self.buf);
+        }
+        if described {
+            mark_shared(&mut self.interfaces, |i| &i.identity, |i| &mut i.identity);
         }
         Ok(&self.interfaces)
     }

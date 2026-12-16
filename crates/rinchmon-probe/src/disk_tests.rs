@@ -271,3 +271,33 @@ fn an_unreadable_model_or_kind_is_unavailable_and_the_rest_are_read() {
     assert_eq!(disks[1].size_bytes, Err(not_a_directory));
     assert_eq!(disks[1].stat.counters.reads, 1, "its counters are read");
 }
+
+#[test]
+fn a_hidden_multipath_path_is_not_a_disk_the_user_sees() {
+    // A namespace reached through two controllers under native multipath:
+    // the multipath disk, and its two hidden paths, all in diskstats.
+    let (_root, mut reader) = tree(
+        " 259 0 nvme0n1 1 2 3 4 5 6 7 8 9 10 11\n \
+         259 1 nvme0c0n1 1 2 3 4 5 6 7 8 9 10 11\n \
+         259 2 nvme0c1n1 1 2 3 4 5 6 7 8 9 10 11\n",
+        &[
+            ("nvme0n1/size", "100\n"),
+            ("nvme0n1/hidden", "0\n"),
+            ("nvme0n1/device/model", "Shared NVMe\n"),
+            ("nvme0c0n1/size", "100\n"),
+            ("nvme0c0n1/hidden", "1\n"),
+            ("nvme0c0n1/device/model", "Shared NVMe\n"),
+            ("nvme0c1n1/size", "100\n"),
+            ("nvme0c1n1/hidden", "1\n"),
+            ("nvme0c1n1/device/model", "Shared NVMe\n"),
+        ],
+    );
+    let disks = reader.sample().unwrap();
+    assert_eq!(find(disks, "nvme0n1").kind, Ok(DiskKind::Disk));
+    for path in ["nvme0c0n1", "nvme0c1n1"] {
+        let disk = find(disks, path);
+        assert_eq!(disk.kind, Ok(DiskKind::Hidden), "{path}");
+        assert_eq!(disk.model, None, "{path}");
+        assert_eq!(disk.identity, Identity::default(), "{path}");
+    }
+}

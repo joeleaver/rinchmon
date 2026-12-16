@@ -22,8 +22,15 @@ Block devices (`sys/class/block`):
   (`t10.ATA     WDC WD40EFRX-68N32N0 …`).
 - `sdb`: a USB stick behind a hub on port 2 (`1-2`, the stick on its
   port 3, `1-2.3`), a SCSI disk through `usb-storage`, with no `wwid` and
-  no serial in sysfs: only its place.
-- `mmcblk0`: an SD card on a platform MMC host, whose card has a `name`
+  no serial in sysfs: only its place. Its controller, `0000:00:14.0`, is
+  an xHCI controller with two root hubs, as `usb_create_shared_hcd` in
+  `drivers/usb/host/xhci-pci.c` makes them: `usb1` for its USB 2 ports
+  and `usb2` for its USB 3 ports, each with the `speed` the stable ABI
+  documents (`Documentation/ABI/stable/sysfs-bus-usb`), 480 and 10000
+  Mbit/s.
+- `mmcblk0`: an SD card on a platform MMC host (each platform device
+  has its `subsystem` link to `sys/bus/platform`, as `device_add` makes
+  it), whose card has a `name`
   and a `serial` (`drivers/mmc/core/sd.c`).
 - `mmcblk1`, `mmcblk1boot0` and `mmcblk1boot1`: an eMMC's main area and
   its two boot areas (`Documentation/driver-api/mmc/mmc-dev-parts.rst`),
@@ -41,8 +48,8 @@ for `addr_assign_type`, whose values are `NET_ADDR_*` in
   (`addr_assign_type` 0, permanent).
 - `wlp2s0`: Wi-Fi whose address was set by user space for privacy
   (`addr_assign_type` 3, set).
-- `enp0s20f0u1`: a USB NIC, a phone's USB tethering (RNDIS) on port 1
-  (`1-1:1.0`), whose driver makes up a random address
+- `enp0s20f0u1`: a USB NIC, a phone's USB tethering (RNDIS) on the
+  xHCI controller's USB 2 port 1 (`1-1:1.0`), whose driver makes up a random address
   (`addr_assign_type` 1, random).
 - `wg0`: a WireGuard interface: virtual, no `device` link and no address
   (`type` 65534, `ARPHRD_NONE`).

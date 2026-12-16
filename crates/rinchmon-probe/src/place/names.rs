@@ -68,6 +68,35 @@ pub(super) fn is_usb_interface(name: &str) -> bool {
     })
 }
 
+/// A USB device's or interface's ports and what follows them, without its
+/// bus number: `2.3:1.0` from `1-2.3:1.0`. `None` for a name of neither
+/// form. The bus number is given to root hubs in the order they register
+/// (`usb_register_bus` in `drivers/usb/core/hcd.c`), so another controller
+/// found first changes it; udev's `path_id` drops it too.
+pub(super) fn usb_ports(name: &str) -> Option<&str> {
+    (is_usb_device(name) || is_usb_interface(name))
+        .then(|| name.split_once('-').map(|(_, ports)| ports))
+        .flatten()
+}
+
+/// The USB revision a root hub's `speed` says it runs: 1 for 1.5 and 12
+/// Mbit/s, 2 for 480, 3 for 5000, 10000 and 20000; `None` for anything
+/// else, such as `Unknown`. The stable ABI documents `speed` as "Speed the
+/// device is connected with to the usb-host in Mbit / second. IE one of
+/// 1.5 / 12 / 480 / 5000" (`Documentation/ABI/stable/sysfs-bus-usb`,
+/// since 2.6.18), and `Documentation/ABI/testing/sysfs-bus-usb` adds
+/// 10000 and 20000 (the USB 3.1 and 3.2 rates). A root hub's speed is its
+/// controller's (`usb_add_hcd` in `drivers/usb/core/hcd.c`), so the USB 2
+/// and USB 3 root hubs of one xHCI controller read 480 and 5000 or more.
+pub(super) fn usb_revision(speed: &str) -> Option<u8> {
+    match speed {
+        "1.5" | "12" => Some(1),
+        "480" => Some(2),
+        "5000" | "10000" | "20000" => Some(3),
+        _ => None,
+    }
+}
+
 /// Whether `name` is a SCSI target, `target<host>:<channel>:<id>`
 /// (`scsi_alloc_target` in `drivers/scsi/scsi_scan.c`).
 pub(super) fn is_scsi_target(name: &str) -> bool {
@@ -154,6 +183,15 @@ mod tests {
         assert!(is_usb_device("1-2") && is_usb_device("3-1.4.2"));
         assert!(!is_usb_device("1-") && !is_usb_device("usb1") && !is_usb_device("1-2:1.0"));
         assert!(is_usb_interface("1-1.4:1.0") && !is_usb_interface("1-1.4:1"));
+        assert_eq!(usb_ports("1-2.3"), Some("2.3"));
+        assert_eq!(usb_ports("12-1:1.0"), Some("1:1.0"));
+        assert_eq!(usb_ports("usb1"), None);
+        assert_eq!(usb_ports("1-1.4:1"), None);
+        assert_eq!(usb_revision("480"), Some(2));
+        assert_eq!(usb_revision("1.5"), Some(1));
+        assert_eq!(usb_revision("20000"), Some(3));
+        assert_eq!(usb_revision("Unknown"), None);
+        assert_eq!(usb_revision("53.3-480"), None);
         assert!(is_scsi_target("target6:0:0") && !is_scsi_target("target6:0"));
         assert_eq!(scsi_position("6:0:0:1"), Some("0:0:1"));
         assert_eq!(scsi_position("6:0:0"), None);

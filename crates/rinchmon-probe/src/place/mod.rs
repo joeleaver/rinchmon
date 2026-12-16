@@ -4,17 +4,19 @@
 //! `by-path` names the same way).
 //!
 //! A device's path under `/sys/devices` holds both. `0000:00:17.0` is a
-//! PCI address and `1-1.4` a USB port path: positions, the same on every
-//! boot. `ata1`, `host0`, `nvme0`, `virtio0` and `mmc0` are instances,
+//! PCI address and the `1.4` of `1-1.4` a USB port path: positions, the
+//! same on every boot. The bus number before the `-` (the root hub
+//! `usb1`), `ata1`, `host0`, `nvme0`, `virtio0` and `mmc0` are instances,
 //! numbered as they are found: NVM Express controllers are found
-//! asynchronously, so two of them can swap numbers between boots. A place
-//! is built from the positions alone:
+//! asynchronously, so two of them can swap numbers between boots, and
+//! USB buses are numbered in the order their controllers register. A
+//! place is built from the positions alone:
 //!
 //! | Bus | Position | Written |
 //! |---|---|---|
 //! | PCI | its address; the last one only, since it is unique | `pci-0000:3d:00.0` |
 //! | platform | its name, unless the kernel numbered it (`.N.auto`) | `platform-fe320000.mmc` |
-//! | USB | its port path; the last one only, since it holds the rest | `usb-1-1.4:1.0` |
+//! | USB | its root hub's USB revision and its port path, without the bus number; the last one only, since it holds the rest | `usbv2-1.4:1.0` |
 //! | ATA | its port on its controller, `port_no` | `ata-2` |
 //! | SCSI | `channel:target:lun`, without the host | `scsi-0:0:0` |
 //! | NVM Express | its namespace's `nsid`, without the controller | `nsid-2` |
@@ -22,23 +24,31 @@
 //! | SDIO | its function on the card | `sdio-1` |
 //! | network | its `dev_port`, when not 0 | `port-1` |
 //!
-//! joined by `/`: `pci-0000:00:17.0/ata-2/scsi-0:0:0`. A virtio device is
-//! its PCI or platform device's place, and an MMC host and card add
-//! nothing: a host's number is an instance, and an MMC host holds one
-//! card, whose address the card or host chose when it started.
+//! joined by `/`: `pci-0000:00:17.0/ata-2/scsi-0:0:0`, or
+//! `pci-0000:00:14.0/usbv2-2.3:1.0/scsi-0:0:0` for a USB stick behind a
+//! hub. A virtio device is its PCI or platform device's place, and an MMC
+//! host and card add nothing: a host's number is an instance, and an MMC
+//! host holds one card, whose address the card or host chose when it started. A USB root
+//! hub adds nothing either, but the devices below it are written with the
+//! USB revision it runs, read from its `speed`: an xHCI controller has a
+//! USB 2 and a USB 3 root hub, whose port paths are counted alike.
 //!
 //! A step dropped for its number must be the only one of its kind under its
 //! parent (one SCSI host on an ATA port, one MMC host on a controller);
 //! with others beside it, only the number says which, so there is no
-//! place. A step of any other kind, a device tree rooted anywhere but PCI
-//! or the platform bus, or a path that ends where a disk or interface is
-//! not, gives no place either, and the device is told apart by its kernel
-//! name. A place is never guessed.
+//! place. So too for two root hubs under one controller that run the same
+//! USB revision, or one whose `speed` is not documented. A step of any
+//! other kind, a device tree rooted anywhere but PCI or the platform bus,
+//! or a path that ends where a disk or interface is not, gives no place
+//! either, and the device is told apart by its kernel name. A place is
+//! never guessed.
 
 mod names;
 mod steps;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod usb_tests;
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -77,9 +87,13 @@ impl DeviceTree {
     /// A SCSI device (SATA, SAS, USB storage) and a virtio disk are one
     /// disk each, at their device's place. An NVM Express namespace is
     /// its controller's place and its `nsid`, its number on the controller
-    /// (`nvme_ns_attrs` in `drivers/nvme/host/sysfs.c`). With native
-    /// multipath, `/sys/block/nvmeXnY/device` still leads to a controller
-    /// (one of its paths), not to the subsystem. An eMMC area is its card's
+    /// (`nvme_ns_attrs` in `drivers/nvme/host/sysfs.c`). A drive whose
+    /// subsystem can have several controllers (CMIC bit 1), with native
+    /// multipath on, is a multipath disk instead: it is added under its
+    /// subsystem (`nvme_mpath_alloc_disk` in `drivers/nvme/host/
+    /// multipath.c`), so `device` leads to `/sys/devices/virtual/
+    /// nvme-subsystem/nvme-subsysN`, made in software, and it has no
+    /// place; its paths (`nvme0c0n1`) are hidden disks. An eMMC area is its card's
     /// place and its area (`area-boot0`).
     pub(crate) fn disk_place(&self, block: &Path) -> Option<Result<String, Unavailable>> {
         let located = match self.locate(&block.join("device"))? {
@@ -125,8 +139,11 @@ impl DeviceTree {
         };
         let mut positions = located.positions;
         match located.end {
-            Step::Pci | Step::Platform | Step::UsbInterface | Step::Virtio | Step::SdioFunction => {
-            }
+            Step::Pci
+            | Step::Platform
+            | Step::UsbInterface(_)
+            | Step::Virtio
+            | Step::SdioFunction => {}
             _ => return None,
         }
         match sysfs::read_optional::<u32>(&dir.join("dev_port"), buf) {

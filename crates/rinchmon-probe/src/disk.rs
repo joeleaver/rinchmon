@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::error::{ParseError, ProbeError, Unavailable};
-use crate::identity::Identity;
+use crate::identity::{Identity, mark_shared};
 use crate::place::DeviceTree;
 use crate::rate::{per_second, share_of};
 use crate::source::Source;
@@ -205,6 +205,13 @@ pub enum DiskKind {
     /// mapper (LVM, LUKS), md RAID. Its I/O usually reaches a real disk
     /// too, where it is counted again.
     Virtual,
+    /// A disk the kernel hides (`hidden` is 1, `Documentation/ABI/stable/
+    /// sysfs-block`): one path to an NVM Express namespace under native
+    /// multipath (`nvme0c0n1`), which cannot be opened. `/proc/diskstats`
+    /// still lists it (`diskstats_show` in `block/genhd.c` skips no hidden
+    /// disk, where `/proc/partitions` does), but its I/O is the multipath
+    /// disk's (`nvme0n1`), the one the user sees.
+    Hidden,
 }
 
 /// A block device: what it is, and its counters.
@@ -227,22 +234,35 @@ pub struct Disk {
     pub size_bytes: Result<u64, Unavailable>,
     /// What tells it apart from every other disk, found when it appeared:
     /// for a [`DiskKind::Disk`], the id it carries and its place in the
-    /// device tree. Others have neither, and are told apart by their name.
+    /// device tree, unless another disk present has the same
+    /// ([`Identity::shared`]). Others have neither, and are told apart by
+    /// their name.
     pub identity: Identity,
 }
 
 impl Disk {
     /// What a device is and its model, from its `/sys/class/block` entry.
     ///
-    /// A partition has a `partition` attribute. A whole device backed by
-    /// hardware links to that hardware as `device`; one the kernel makes in
-    /// software has no such link.
+    /// A partition has a `partition` attribute, and a hidden disk a
+    /// `hidden` of 1 (Linux 6.4; before it, nothing says so). A whole
+    /// device backed by hardware links to that hardware as `device`; one
+    /// the kernel makes in software has no such link.
     fn describe(block: &Path, stat: DiskStat, tree: &DeviceTree) -> Self {
+        let hidden = || match sysfs::read_optional::<u8>(&block.join("hidden"), &mut String::new())
+        {
+            Some(Ok(hidden)) => Ok(hidden == 1),
+            None => Ok(false),
+            Some(Err(why)) => Err(why),
+        };
         let kind = match sysfs::exists(&block.join("partition")) {
             Ok(true) => Ok(DiskKind::Partition),
-            Ok(false) => match sysfs::exists(&block.join("device")) {
-                Ok(true) => Ok(DiskKind::Disk),
-                Ok(false) => Ok(DiskKind::Virtual),
+            Ok(false) => match hidden() {
+                Ok(true) => Ok(DiskKind::Hidden),
+                Ok(false) => match sysfs::exists(&block.join("device")) {
+                    Ok(true) => Ok(DiskKind::Disk),
+                    Ok(false) => Ok(DiskKind::Virtual),
+                    Err(error) => Err(error),
+                },
                 Err(error) => Err(error),
             },
             Err(error) => Err(error),
@@ -299,7 +319,9 @@ struct DiskPaths {
     size: PathBuf,
     /// Its `diskseq` (Linux 5.15): a number the kernel never gives two
     /// disks, so a new drive under an old name and numbers (another USB
-    /// stick in the same port) is seen as new.
+    /// stick in the same port) is seen as new. It is the only way the
+    /// kernel defines to see that, so it is read on every sample, into the
+    /// reader's buffer: the read allocates nothing.
     diskseq: PathBuf,
     /// The `diskseq` it had when it was described: `None` when it has
     /// none, or it has not been read.
@@ -352,6 +374,7 @@ impl DiskReader {
                 .iter()
                 .zip(&self.stats)
                 .all(|(disk, stat)| disk.stat.same_device(stat));
+        let mut described = !unchanged;
         if unchanged {
             for (disk, stat) in self.disks.iter_mut().zip(&self.stats) {
                 disk.stat.counters = stat.counters;
@@ -363,11 +386,19 @@ impl DiskReader {
             if let Some(Ok(seq)) = sysfs::read_optional::<u64>(&paths.diskseq, &mut self.buf) {
                 if paths.seq.is_some_and(|known| known != seq) {
                     *disk = Disk::describe(&paths.block, disk.stat.clone(), &self.tree);
+                    described = true;
                 }
                 paths.seq = Some(seq);
             }
             disk.size_bytes = sysfs::read_value::<u64>(&paths.size, &mut self.buf)
                 .map(|sectors| sectors.saturating_mul(SECTOR_BYTES));
+        }
+        if described {
+            mark_shared(
+                &mut self.disks,
+                |disk| &disk.identity,
+                |disk| &mut disk.identity,
+            );
         }
         Ok(&self.disks)
     }

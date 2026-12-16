@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::names::{
     auto_numbered, is_mmc_card, is_numbered, is_pci_address, is_pci_root, is_scsi_target,
-    is_usb_device, is_usb_interface, scsi_position, sdio_function,
+    is_usb_device, is_usb_interface, scsi_position, sdio_function, usb_ports, usb_revision,
 };
 use crate::error::Unavailable;
 use crate::sysfs;
@@ -23,12 +23,13 @@ pub(crate) enum Step {
     PlatformBus,
     /// A platform device, `fe320000.mmc`.
     Platform,
-    /// A USB bus's root hub, `usb1`.
-    UsbRoot,
-    /// A USB device, `1-1.4`.
-    UsbDevice,
-    /// An interface of a USB device, `1-1.4:1.0`.
-    UsbInterface,
+    /// A USB bus's root hub, `usb1`, and the USB revision it runs.
+    UsbRoot(u8),
+    /// A USB device, `1-1.4`, under a root hub of that revision.
+    UsbDevice(u8),
+    /// An interface of a USB device, `1-1.4:1.0`, under a root hub of that
+    /// revision.
+    UsbInterface(u8),
     /// A port of an ATA host, `ata1`.
     AtaPort,
     /// A SCSI host, `host0`.
@@ -61,8 +62,8 @@ pub(super) enum Emit {
     /// A position on a bus.
     Push(String),
     /// A position that holds the one before it when that is of the same
-    /// bus (`pci-`, `usb-`): a PCI address is unique on its own, and a USB
-    /// device's name holds every port above it.
+    /// bus (`pci-`, `usbv2-`): a PCI address is unique on its own, and a
+    /// USB device's name holds every port above it.
     Replace(String),
 }
 
@@ -90,11 +91,13 @@ pub(super) fn next(
             None => return Ok(None),
         },
         PlatformBus => return platform(name, parent),
-        UsbRoot | UsbDevice if is_usb_device(name) => {
-            (UsbDevice, Emit::Replace(format!("usb-{name}")))
+        UsbRoot(revision) | UsbDevice(revision) if is_usb_device(name) => {
+            (UsbDevice(revision), usb(revision, name))
         }
-        UsbDevice if is_usb_interface(name) => (UsbInterface, Emit::Replace(format!("usb-{name}"))),
-        UsbInterface | Step::AtaPort | Virtio if is_numbered(name, "host") => {
+        UsbDevice(revision) if is_usb_interface(name) => {
+            (UsbInterface(revision), usb(revision, name))
+        }
+        UsbInterface(_) | Step::AtaPort | Virtio if is_numbered(name, "host") => {
             return only(parent, "host", (ScsiHost, Emit::Nothing));
         }
         ScsiHost if is_scsi_target(name) => (ScsiTarget, Emit::Nothing),
@@ -122,8 +125,7 @@ pub(super) fn next(
 /// A step under a PCI or platform device, a controller of some bus.
 fn controller_child(name: &str, parent: &Path) -> Result<Option<(Step, Emit)>, Unavailable> {
     if is_numbered(name, "usb") {
-        // The bus number is in every USB device's name below it.
-        Ok(Some((Step::UsbRoot, Emit::Nothing)))
+        root_hub(name, parent)
     } else if is_numbered(name, "ata") {
         ata_port(name, parent)
     } else if is_numbered(name, "host") {
@@ -139,10 +141,61 @@ fn controller_child(name: &str, parent: &Path) -> Result<Option<(Step, Emit)>, U
     }
 }
 
+/// A USB device's or interface's position: its ports, after the USB
+/// revision of its root hub (`usbv2-2.3:1.0` from `1-2.3:1.0`).
+fn usb(revision: u8, name: &str) -> Emit {
+    let ports = usb_ports(name).unwrap_or(name);
+    Emit::Replace(format!("usbv{revision}-{ports}"))
+}
+
+/// A USB root hub, `usb<bus>`, which adds nothing: its bus number is an
+/// instance, and the controller above it is the position. An xHCI
+/// controller has two root hubs, one for its USB 2 ports and one for its
+/// USB 3 ports (`usb_create_shared_hcd`, `xhci_pci_common_probe` in
+/// `drivers/usb/host/xhci-pci.c`), each counting its ports from 1, so a
+/// root hub is told from the others under its controller by the USB
+/// revision its `speed` says it runs. When that is not documented, or
+/// another root hub there runs the same one, which it is shows only in
+/// its bus number, and there is no place.
+fn root_hub(name: &str, parent: &Path) -> Result<Option<(Step, Emit)>, Unavailable> {
+    let mut buf = String::new();
+    let Some(revision) = hub_revision(&parent.join(name), &mut buf)? else {
+        return Ok(None);
+    };
+    let names = sysfs::list_dir(parent).map_err(|error| Unavailable::from(&error))?;
+    for sibling in names
+        .iter()
+        .filter(|sibling| *sibling != name && is_numbered(sibling, "usb"))
+    {
+        match hub_revision(&parent.join(sibling), &mut buf)? {
+            Some(other) if other != revision => {}
+            _ => return Ok(None),
+        }
+    }
+    Ok(Some((Step::UsbRoot(revision), Emit::Nothing)))
+}
+
+/// The USB revision of the root hub at `hub`, from its `speed`: `None`
+/// when it has none, or one not documented.
+fn hub_revision(hub: &Path, buf: &mut String) -> Result<Option<u8>, Unavailable> {
+    match sysfs::read_attr(&hub.join("speed"), buf) {
+        Ok(()) => Ok(usb_revision(buf.trim())),
+        Err(Unavailable::Unreadable(std::io::ErrorKind::NotFound)) => Ok(None),
+        Err(why) => Err(why),
+    }
+}
+
 /// An ATA port, by its `port_no`: "Host local port number"
 /// (`Documentation/ABI/testing/sysfs-ata`, `/sys/class/ata_port/ataX/
 /// port_no`, Linux 3.11), counted from 1 on its controller. The `X` of
 /// `ataX` is a number the kernel gives ports in the order they come.
+/// `port_no` counts the ports of one ATA host, so this takes a
+/// controller device to hold one host, as libata's PCI drivers make it
+/// (`ata_pci_sff_prepare_host`, `ahci_init_one`): its ports are the
+/// `ataX` directly under it. A controller that registered two hosts
+/// would give two ports the same `port_no`, and its disks the same
+/// place, which [`Identity::shared`](crate::identity::Identity::shared)
+/// then sets aside.
 fn ata_port(name: &str, parent: &Path) -> Result<Option<(Step, Emit)>, Unavailable> {
     let path = parent
         .join(name)
@@ -158,8 +211,16 @@ fn ata_port(name: &str, parent: &Path) -> Result<Option<(Step, Emit)>, Unavailab
 
 /// A platform device, as its name stands, unless the kernel numbered it
 /// (`<name>.<id>.auto`): then it adds nothing, if it is the only one so
-/// named under `parent`.
+/// named under `parent`. Only a device on the platform bus is one, as its
+/// `subsystem` link says (`device_add` in `drivers/base/core.c` links
+/// every device on a bus to it). Other devices under a platform device,
+/// an SPI controller's `spi_master/spi32766` or an I2C adapter `i2c-1`,
+/// are numbered as they are found, and are steps of kinds a place is not
+/// built from.
 fn platform(name: &str, parent: &Path) -> Result<Option<(Step, Emit)>, Unavailable> {
+    if !on_platform_bus(&parent.join(name))? {
+        return Ok(None);
+    }
     match auto_numbered(name) {
         None => Ok(Some((
             Step::Platform,
@@ -169,6 +230,19 @@ fn platform(name: &str, parent: &Path) -> Result<Option<(Step, Emit)>, Unavailab
             let siblings = siblings(parent, |sibling| auto_numbered(sibling) == Some(stem))?;
             Ok((siblings == 1).then_some((Step::Platform, Emit::Nothing)))
         }
+    }
+}
+
+/// Whether the device at `dir` is on the platform bus: the last element
+/// of its `subsystem` link's target is `platform`, which is how
+/// `Documentation/admin-guide/sysfs-rules.rst` says a device's subsystem
+/// is read (the link leads to `/sys/bus/platform`, or to
+/// `/sys/subsystem/platform` where that exists).
+fn on_platform_bus(dir: &Path) -> Result<bool, Unavailable> {
+    match std::fs::read_link(dir.join("subsystem")) {
+        Ok(target) => Ok(target.file_name().is_some_and(|last| last == "platform")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(Unavailable::from(&error)),
     }
 }
 

@@ -10,27 +10,42 @@ fn built() -> PathBuf {
 }
 
 /// The place of the disk `name` in the source rooted at `root`.
-fn disk(root: &Path, name: &str) -> Option<Result<String, Unavailable>> {
+pub(super) fn disk(root: &Path, name: &str) -> Option<Result<String, Unavailable>> {
     DeviceTree::new(root.join("sys/devices")).disk_place(&root.join("sys/class/block").join(name))
 }
 
 /// The place of the interface `name` in the source rooted at `root`.
-fn interface(root: &Path, name: &str) -> Option<Result<String, Unavailable>> {
+pub(super) fn interface(root: &Path, name: &str) -> Option<Result<String, Unavailable>> {
     DeviceTree::new(root.join("sys/devices"))
         .interface_place(&root.join("sys/class/net").join(name), &mut String::new())
 }
 
 /// Makes the device `device` under `sys/devices`, and links `class`'s
 /// entry `name` to it, as the kernel does.
-fn link(root: &Path, class: &str, name: &str, device: &str) {
+pub(super) fn link(root: &Path, class: &str, name: &str, device: &str) {
     std::fs::create_dir_all(root.join("sys/devices").join(device)).unwrap();
     let entry = root.join("sys/class").join(class).join(name);
     std::fs::create_dir_all(&entry).unwrap();
     std::os::unix::fs::symlink(format!("../../../devices/{device}"), entry.join("device")).unwrap();
 }
 
+/// Puts the device `device` under `sys/devices` on the bus `bus`: links
+/// its `subsystem` to `sys/bus/<bus>`, as `device_add` does.
+pub(super) fn on_bus(root: &Path, device: &str, bus: &str) {
+    let dir = root.join("sys/devices").join(device);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(root.join("sys/bus").join(bus)).unwrap();
+    let up = "../".repeat(device.split('/').count() + 1);
+    std::os::unix::fs::symlink(format!("{up}bus/{bus}"), dir.join("subsystem")).unwrap();
+}
+
+/// Puts the device `device` under `sys/devices` on the platform bus.
+pub(super) fn on_platform_bus(root: &Path, device: &str) {
+    on_bus(root, device, "platform");
+}
+
 /// Writes `contents` to the file `relative` under `root`.
-fn write(root: &Path, relative: &str, contents: &str) {
+pub(super) fn write(root: &Path, relative: &str, contents: &str) {
     let path = root.join(relative);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, contents).unwrap();
@@ -66,7 +81,7 @@ fn each_disk_is_placed_by_its_positions_on_its_buses() {
     // Behind a hub on port 2: the port path holds the hub.
     assert_eq!(
         disk(&root, "sdb"),
-        Some(Ok("pci-0000:00:14.0/usb-1-2.3:1.0/scsi-0:0:0".to_owned()))
+        Some(Ok("pci-0000:00:14.0/usbv2-2.3:1.0/scsi-0:0:0".to_owned()))
     );
     assert_eq!(
         disk(&root, "nvme0n1"),
@@ -110,7 +125,7 @@ fn each_interface_is_placed_by_its_device_and_a_usb_nic_by_its_port() {
     );
     assert_eq!(
         interface(&root, "enp0s20f0u1"),
-        Some(Ok("pci-0000:00:14.0/usb-1-1:1.0".to_owned()))
+        Some(Ok("pci-0000:00:14.0/usbv2-1:1.0".to_owned()))
     );
     assert_eq!(interface(&root, "wg0"), None);
 }
@@ -137,21 +152,29 @@ fn a_second_port_on_one_function_is_told_apart_by_dev_port() {
 
 /// Renames every directory under `sys/devices` named a key of `names` to
 /// its value, and makes the `device` links follow, as another boot that
-/// found the same devices in another order would.
+/// found the same devices in another order would. Names may be swapped:
+/// each is renamed aside first, then to its new name.
 fn renumber(root: &Path, names: &HashMap<&str, &str>) {
-    fn walk(dir: &Path, names: &HashMap<&str, &str>) {
+    const ASIDE: &str = ".renumbered";
+    fn walk(dir: &Path, rename: &dyn Fn(&str) -> Option<String>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let entry = entry.unwrap();
             if !entry.file_type().unwrap().is_dir() {
                 continue;
             }
-            walk(&entry.path(), names);
-            if let Some(new) = names.get(entry.file_name().to_str().unwrap()) {
+            walk(&entry.path(), rename);
+            if let Some(new) = rename(entry.file_name().to_str().unwrap()) {
                 std::fs::rename(entry.path(), dir.join(new)).unwrap();
             }
         }
     }
-    walk(&root.join("sys/devices"), names);
+    let devices = root.join("sys/devices");
+    walk(&devices, &|name| {
+        names.get(name).map(|new| format!("{new}{ASIDE}"))
+    });
+    walk(&devices, &|name| {
+        name.strip_suffix(ASIDE).map(str::to_owned)
+    });
     for class in ["block", "net"] {
         for entry in std::fs::read_dir(root.join("sys/class").join(class)).unwrap() {
             let link = entry.unwrap().path().join("device");
@@ -190,6 +213,15 @@ fn the_same_devices_numbered_in_another_order_have_the_same_places() {
         ("6:0:0:0", "0:0:0:0"),
         // Another NVMe controller found first.
         ("nvme0", "nvme1"),
+        // Another USB controller registered first: this one's root hubs
+        // are buses 3 and 4.
+        ("usb1", "usb3"),
+        ("usb2", "usb4"),
+        ("1-1", "3-1"),
+        ("1-1:1.0", "3-1:1.0"),
+        ("1-2", "3-2"),
+        ("1-2.3", "3-2.3"),
+        ("1-2.3:1.0", "3-2.3:1.0"),
         ("virtio1", "virtio0"),
         ("virtio2", "virtio1"),
         ("mmc0", "mmc2"),
@@ -200,6 +232,11 @@ fn the_same_devices_numbered_in_another_order_have_the_same_places() {
     assert!(
         resolved.ends_with("ata6/host3/target3:0:0/3:0:0:0"),
         "{resolved:?}"
+    );
+    let stick = std::fs::canonicalize(dir.path().join("sys/class/block/sdb/device")).unwrap();
+    assert!(
+        stick.ends_with("usb3/3-2/3-2.3/3-2.3:1.0/host0/target0:0:0/0:0:0:0"),
+        "{stick:?}"
     );
     for name in DISKS {
         assert_eq!(disk(dir.path(), name), disk(&before, name), "{name}");
@@ -246,8 +283,37 @@ fn a_step_of_a_kind_not_known_gives_no_place_never_the_raw_path() {
     );
     // A disk whose device is a PCI function, which may hold several.
     link(root, "block", "rssda", "pci0000:00/0000:00:11.0");
-    for name in ["vdc", "xvda", "sdd", "sde", "rssda"] {
+    // An SD card on an SPI controller (`mmc_spi`), and an SPI NIC
+    // (enc28j60) on another chip select: the SPI bus is numbered as it
+    // is found (`spi32766`), and its devices by bus and chip select.
+    let spi = "platform/soc/fe204000.spi";
+    let master = format!("{spi}/spi_master/spi32766");
+    link(
+        root,
+        "block",
+        "mmcblk0",
+        &format!("{master}/spi32766.0/mmc_host/mmc0/mmc0:0000"),
+    );
+    link(root, "net", "eth0", &format!("{master}/spi32766.1"));
+    // A device on an I2C adapter, `i2c-1`, numbered as it is found.
+    let i2c = "platform/soc/fe804000.i2c";
+    link(root, "net", "mctpi2c1", &format!("{i2c}/i2c-1/1-0010"));
+    for platform in ["platform/soc", spi, i2c] {
+        on_platform_bus(root, platform);
+    }
+    for (device, bus) in [
+        (format!("{master}/spi32766.0"), "spi"),
+        (format!("{master}/spi32766.1"), "spi"),
+        (format!("{i2c}/i2c-1"), "i2c"),
+        (format!("{i2c}/i2c-1/1-0010"), "i2c"),
+    ] {
+        on_bus(root, &device, bus);
+    }
+    for name in ["vdc", "xvda", "sdd", "sde", "rssda", "mmcblk0"] {
         assert_eq!(disk(root, name), None, "{name}");
+    }
+    for name in ["eth0", "mctpi2c1"] {
+        assert_eq!(interface(root, name), None, "{name}");
     }
 }
 
@@ -291,19 +357,22 @@ fn an_instance_beside_others_of_its_kind_gives_no_place() {
 fn a_platform_device_the_kernel_numbered_adds_nothing_when_alone() {
     let (dir, _) = scratch();
     let root = dir.path();
-    let usb = "platform/fe800000.usb/xhci-hcd.0.auto/usb3/3-1/3-1:1.0";
+    let xhci = "platform/fe800000.usb/xhci-hcd.0.auto";
+    let usb = format!("{xhci}/usb3/3-1/3-1:1.0");
     link(
         root,
         "block",
         "sdh",
         &format!("{usb}/host0/target0:0:0/0:0:0:0"),
     );
+    on_platform_bus(root, "platform/fe800000.usb");
+    on_platform_bus(root, xhci);
+    write(root, &format!("sys/devices/{xhci}/usb3/speed"), "5000\n");
     assert_eq!(
         disk(root, "sdh"),
-        Some(Ok("platform-fe800000.usb/usb-3-1:1.0/scsi-0:0:0".to_owned()))
+        Some(Ok("platform-fe800000.usb/usbv3-1:1.0/scsi-0:0:0".to_owned()))
     );
-    std::fs::create_dir_all(root.join("sys/devices/platform/fe800000.usb/xhci-hcd.4.auto"))
-        .unwrap();
+    on_platform_bus(root, "platform/fe800000.usb/xhci-hcd.4.auto");
     assert_eq!(disk(root, "sdh"), None);
 }
 
@@ -340,6 +409,7 @@ fn virtio_scsi_sdio_and_vmd_are_placed_by_their_positions() {
         "wlan0",
         "platform/fe310000.mmc/mmc_host/mmc2/mmc2:0001/mmc2:0001:1",
     );
+    on_platform_bus(root, "platform/fe310000.mmc");
     assert_eq!(
         interface(root, "wlan0"),
         Some(Ok("platform-fe310000.mmc/sdio-1".to_owned()))
@@ -351,6 +421,12 @@ fn an_area_or_namespace_this_cannot_read_gives_no_place() {
     let (dir, _) = scratch();
     let root = dir.path();
     let card = "platform/fe330000.mmc/mmc_host/mmc0/mmc0:0001";
+    link(root, "block", "mmcblk0", card);
+    on_platform_bus(root, "platform/fe330000.mmc");
+    assert_eq!(
+        disk(root, "mmcblk0"),
+        Some(Ok("platform-fe330000.mmc".to_owned()))
+    );
     // General purpose areas are not in the kernel's documentation.
     link(root, "block", "mmcblk0gp1", card);
     assert_eq!(disk(root, "mmcblk0gp1"), None);
