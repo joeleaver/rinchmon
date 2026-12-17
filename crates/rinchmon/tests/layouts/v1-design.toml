@@ -1,6 +1,6 @@
 # The example file of the custom-cards design (§5.2), as a version 1
-# layout file: two places this build cannot show yet (a user card and
-# a widget definition), and options it does not read yet.
+# layout file: a user card, one with a widget this build cannot show yet
+# (a dial), and options it does not read yet.
 version = 1
 columns = 12
 

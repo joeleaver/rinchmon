@@ -200,8 +200,10 @@ impl DeviceKey {
     /// quantity's `/`: `kind=value`, a serial's `,model=value`, and a
     /// partition's `,part=number` after its disk's key. A value never
     /// holds a `,` (it is escaped), so the last `,` before `part=` is
-    /// where a partition's number starts.
-    pub(super) fn parse(text: &str) -> Option<Self> {
+    /// where a partition's number starts. What [`Display`](fmt::Display)
+    /// writes reads back as the same key; `None` for text that is no key.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
         if let Some((disk, digits)) = text
             .rsplit_once(',')
             .and_then(|(disk, part)| Some((disk, part.strip_prefix("part=")?)))

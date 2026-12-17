@@ -10,7 +10,7 @@ const LOAD: &str = "version = 1\n[[place]]\nstock = \"load\"\nat = [0, 0, 8, 9]\
 
 fn read(path: &std::path::Path) -> LayoutFile {
     match LayoutFile::read(path) {
-        Read::Read(file) => file,
+        Read::Read(file) => *file,
         other => panic!("read as {other:?}"),
     }
 }
@@ -55,7 +55,7 @@ fn a_file_of_another_grid_is_left_alone() {
     assert_eq!(standard.write(&path).unwrap(), Saved::ChangedOnDisk);
     assert_eq!(fs::read_to_string(&path).unwrap(), text);
     standard.write_anyway(&path).unwrap();
-    assert_eq!(LayoutFile::read(&path), Read::Read(standard));
+    assert_eq!(LayoutFile::read(&path), Read::Read(Box::new(standard)));
 }
 
 #[test]

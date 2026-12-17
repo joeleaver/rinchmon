@@ -12,7 +12,7 @@ impl Read {
         let standard = || LayoutFile::new(Layout::standard());
         match self {
             Self::Missing => (standard(), None),
-            Self::Read(file) => (file, None),
+            Self::Read(file) => (*file, None),
             Self::Newer { .. } => (
                 standard(),
                 Some(

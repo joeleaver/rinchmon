@@ -19,10 +19,15 @@
 //!   are smaller than their card's minimum are mended as
 //!   [`Layout::repaired`] does. A second place for the same stock card is
 //!   kept as a card this build cannot show, as below.
+//! - The user's own cards are `[[card]]` tables, placed by
+//!   `card = "<id>"` ([`crate::card`]). They are read to be shown, and
+//!   kept as they were written: a card whose place is removed keeps its
+//!   table, and a ready-made card is added as one
+//!   ([`LayoutFile::with_ready_made`]).
 //! - Anything this build doesn't read is kept as it was and written back
-//!   on save: fields of a place or of the file it doesn't know, the
-//!   `[[card]]` definitions, and a whole place for a card it cannot show
-//!   ([`CardRef::Unknown`]). Going back to a later build loses nothing.
+//!   on save: fields of a place, a card or the file it doesn't know, and a
+//!   whole place for a card it cannot show ([`CardRef::Unknown`]). Going
+//!   back to a later build loses nothing.
 //! - A file of an earlier version is brought up to this one in memory,
 //!   step by step. It is written in this version only when it is next
 //!   saved.
@@ -56,9 +61,11 @@ use std::sync::Arc;
 
 use toml_edit::{Document, DocumentMut, TableLike, value};
 
+use super::file_cards;
 use super::file_document::{self, Tables, unreadable};
 use super::{COLUMNS, CardRef, Layout, Place, Unknown};
 use crate::atomic_write::write_atomically;
+use crate::card::CardDef;
 pub use crate::settings::SaveError;
 
 /// The file format's version: raised only when a reader of an earlier
@@ -86,12 +93,14 @@ const HEADER: &str = "\
 #[derive(Debug, Clone)]
 pub struct LayoutFile {
     /// Where each card is.
-    layout: Layout,
+    pub(super) layout: Layout,
     /// The file as it is written: what was read, with `layout` made in
     /// it.
-    document: DocumentMut,
+    pub(super) document: DocumentMut,
     /// What each of the document's places holds.
-    tables: Tables,
+    pub(super) tables: Tables,
+    /// The document's own cards, its `[[card]]` tables, in its order.
+    pub(super) cards: Vec<CardDef>,
     /// What the file on disk held when this was read from it, or when it
     /// last wrote it; `None` when there was no file. A save that finds
     /// anything else there finds a file someone else changed.
@@ -101,13 +110,14 @@ pub struct LayoutFile {
     /// such as one digit of an `at` changed, and the file is a few
     /// kilobytes. Shared between the copies [`LayoutFile::with_layout`]
     /// makes.
-    on_disk: Option<Arc<str>>,
+    pub(super) on_disk: Option<Arc<str>>,
 }
 
 impl PartialEq for LayoutFile {
     fn eq(&self, other: &Self) -> bool {
         self.layout == other.layout
             && self.tables == other.tables
+            && self.cards == other.cards
             && self.document.to_string() == other.document.to_string()
     }
 }
@@ -143,7 +153,7 @@ pub enum Read {
     /// There is no file: the user hasn't changed the layout.
     Missing,
     /// The file's layout.
-    Read(LayoutFile),
+    Read(Box<LayoutFile>),
     /// The file is from a later rinchmon. It is left as it is, and isn't
     /// overwritten unless the user confirms replacing it.
     Newer {
@@ -196,6 +206,7 @@ impl LayoutFile {
             layout: Layout::from_places(Vec::new()),
             document,
             tables: Tables::new(),
+            cards: Vec::new(),
             on_disk: None,
         }
         .with_layout(layout)
@@ -221,11 +232,12 @@ impl LayoutFile {
         let mut document = self.document.clone();
         let mut tables = self.tables.clone();
         let layout = self.writable(layout);
-        file_document::sync(&mut document, &mut tables, &layout);
+        file_document::sync(&mut document, &mut tables, &layout, &self.cards);
         Self {
             layout,
             document,
             tables,
+            cards: self.cards.clone(),
             on_disk: self.on_disk.clone(),
         }
     }
@@ -239,8 +251,11 @@ impl LayoutFile {
             .filter(|place| {
                 let new = !seen.contains(&place.card);
                 seen.push(place.card);
-                new && (matches!(place.card, CardRef::Stock(_))
-                    || self.tables.contains(&place.card))
+                new && match place.card {
+                    CardRef::Stock(_) => true,
+                    CardRef::Custom(card) => card.index() < self.cards.len(),
+                    CardRef::Unknown(_) => self.tables.contains(&place.card),
+                }
             })
             .copied()
             .collect();
@@ -284,27 +299,30 @@ impl LayoutFile {
             .and_then(|from| usize::try_from(from).ok())
             .and_then(|from| MIGRATIONS.get(from..))
             .ok_or_else(|| unreadable(text, None, format!("{version} is not a layout version")))?;
-        let (mut document, (layout, mut tables)) = if steps.is_empty() {
+        let (mut document, cards, (layout, mut tables)) = if steps.is_empty() {
             // Read before the spans are let go, to say on which line a
             // place is wrong.
             columns(read.as_table(), text)?;
-            let places = file_document::read(read.as_table(), text)?;
-            (read.into_mut(), places)
+            let cards = file_cards::read(read.as_table());
+            let places = file_document::read(read.as_table(), text, &cards)?;
+            (read.into_mut(), cards, places)
         } else {
             let mut document = read.into_mut();
             for step in steps {
                 step(&mut document);
             }
             columns(document.as_table(), text)?;
-            let places = file_document::read(document.as_table(), text)?;
-            (document, places)
+            let cards = file_cards::read(document.as_table());
+            let places = file_document::read(document.as_table(), text, &cards)?;
+            (document, cards, places)
         };
         // What was mended is mended in the file too.
-        file_document::sync(&mut document, &mut tables, &layout);
+        file_document::sync(&mut document, &mut tables, &layout, &cards);
         Ok(Self {
             layout,
             document,
             tables,
+            cards,
             on_disk: Some(text.into()),
         })
     }
@@ -338,7 +356,7 @@ impl LayoutFile {
             })
             .and_then(|text| Self::parse(&text));
         match parsed {
-            Ok(file) => Read::Read(file),
+            Ok(file) => Read::Read(Box::new(file)),
             Err(ReadError::Newer { version }) => Read::Newer { version },
             Err(ReadError::Columns { columns }) => Read::Columns { columns },
             Err(ReadError::Unreadable { line, message }) => {

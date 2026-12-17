@@ -19,7 +19,8 @@ fn stock(card: StockCard, column: u32, row: u32, width: u32, height: u32) -> Pla
     )
 }
 
-/// `file`'s places, an unknown card as the value of its first field.
+/// `file`'s places: a custom card as `card=<id>`, an unknown one as the
+/// value of its first field.
 fn places(file: &LayoutFile) -> Vec<(String, [u32; 4])> {
     file.layout()
         .places()
@@ -27,6 +28,7 @@ fn places(file: &LayoutFile) -> Vec<(String, [u32; 4])> {
         .map(|place| {
             let name = match place.card {
                 CardRef::Stock(card) => card.id().to_owned(),
+                CardRef::Custom(card) => format!("card={}", file.card(card).expect("defined").id),
                 CardRef::Unknown(card) => {
                     let table = file.unknown(card).expect("kept");
                     let (key, item) = table.iter().next().expect("a field");
@@ -181,7 +183,7 @@ fn a_file_written_is_read_back_and_leaves_nothing_beside_it() {
     assert_eq!(LayoutFile::read(&path), Read::Missing);
     let mut file = parse(DESIGN);
     file.write_anyway(&path).unwrap();
-    assert_eq!(LayoutFile::read(&path), Read::Read(file));
+    assert_eq!(LayoutFile::read(&path), Read::Read(Box::new(file)));
     assert_eq!(names(path.parent().unwrap()), ["layout.toml"]);
 }
 
@@ -288,7 +290,7 @@ fn what_cannot_be_shown_shows_the_default_and_says_why() {
     assert_eq!((shown.layout(), notice), (&standard, None));
 
     let file = parse(DESIGN);
-    let (shown, notice) = Read::Read(file.clone()).shown();
+    let (shown, notice) = Read::Read(Box::new(file.clone())).shown();
     assert_eq!((shown, notice), (file, None));
 
     let (shown, notice) = Read::Newer { version: 3 }.shown();

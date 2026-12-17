@@ -470,3 +470,30 @@
 @media (prefers-reduced-motion: reduce) {
   .rinchmon-seg,.rinchmon-meter-fill,.rinchmon-temp-fill,.rinchmon-capbar-part,.rinchmon-gauge-fill{transition:none}
 }
+/* Custom cards: lines of widgets side by side. */
+.rinchmon-custom-body{min-height:0}
+.rinchmon-custom-line{display:flex;gap:var(--rinch-spacing-lg);min-width:0}
+.rinchmon-widget{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:var(--rinch-spacing-xs)}
+.rinchmon-widget-title{color:var(--rinch-color-dimmed);font-size:var(--rinch-font-size-xs)}
+.rinchmon-widget-note{margin:0;color:var(--rinch-color-dimmed);font-size:var(--rinch-font-size-xs)}
+.rinchmon-gone{color:var(--rinch-color-dimmed);font-style:italic}
+.rinchmon-widget [data-gone=true]{opacity:.7}
+.rinchmon-widget-graph[data-height=s]{height:calc(var(--rinchmon-graph-height) * .6)}
+.rinchmon-widget-graph[data-height=m]{height:var(--rinchmon-graph-height)}
+.rinchmon-widget-graph[data-height=l]{height:var(--rinchmon-graph-height-large)}
+.rinchmon-multiples{display:grid;gap:var(--rinch-spacing-xs) var(--rinch-spacing-sm)}
+.rinchmon-tile{display:flex;flex-direction:column;min-width:0}
+.rinchmon-tile-head{display:flex;gap:6px;align-items:baseline;font-size:var(--rinch-font-size-xs)}
+.rinchmon-tile-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rinchmon-tile-value{font-family:var(--rinchmon-font-figure);white-space:nowrap}
+.rinchmon-tile-graph{height:calc(var(--rinchmon-graph-height) * .45)}
+.rinchmon-ranked{display:flex;flex-direction:column;gap:var(--rinch-spacing-xs)}
+.rinchmon-rank{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr) auto;gap:8px;align-items:center}
+.rinchmon-rank-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rinchmon-rank-track{height:var(--rinchmon-meter-height);border-radius:var(--rinchmon-meter-radius);background:var(--rinchmon-color-well);overflow:hidden}
+.rinchmon-rank-fill{height:100%;border-radius:var(--rinchmon-meter-radius);background:var(--rinchmon-color-io-read)}
+.rinchmon-rank-value{font-family:var(--rinchmon-font-figure);white-space:nowrap;text-align:right}
+.rinchmon-text-widget{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+.rinchmon-text-line{display:flex;gap:8px;align-items:baseline}
+.rinchmon-text-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rinchmon-text-value{font-family:var(--rinchmon-font-figure);white-space:nowrap}

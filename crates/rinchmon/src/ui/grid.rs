@@ -9,16 +9,20 @@
 
 use rinch::prelude::*;
 
-use super::{Data, cards, glance, gpus, load, memory, temps};
+use super::{Data, cards, custom, glance, gpus, load, memory, temps};
 use toml_edit::TableLike;
 
+use crate::card::BoundCard;
+use crate::custom::{SharedWanted, Wanted};
 use crate::layout::{CardRef, LayoutFile, Place, Rect, StockCard};
 
 /// The layout's cards, each in its place. `has_gpu` says whether the GPU
-/// card has a GPU to show.
+/// card has a GPU to show. What the layout's own cards show is asked of
+/// the sampler, in place of what was asked before.
 #[component]
 pub(super) fn grid(data: Data, file: &LayoutFile, has_gpu: Memo<bool>) -> NodeHandle {
     let layout = file.layout();
+    let mut bound = bind(file, &use_context::<SharedWanted>()).into_iter();
     let with_gpu = rows(&layout.covered_rows(|_| true));
     let without_gpu = rows(&layout.covered_rows(|place| !is_gpu(place)));
     let places: Vec<NodeHandle> = layout
@@ -28,10 +32,15 @@ pub(super) fn grid(data: Data, file: &LayoutFile, has_gpu: Memo<bool>) -> NodeHa
             let area = area(place.at);
             let id = match place.card {
                 CardRef::Stock(card) => card.id(),
+                CardRef::Custom(_) => "custom",
                 CardRef::Unknown(_) => "unknown",
             };
             let card = match place.card {
                 CardRef::Stock(card) => stock(__scope, data, card),
+                CardRef::Custom(_) => match bound.next().flatten() {
+                    Some(card) => custom::card(__scope, data, &card),
+                    None => unknown(__scope, "Unknown card".to_owned()),
+                },
                 CardRef::Unknown(card) => {
                     unknown(__scope, title(file.unknown(card)))
                 }
@@ -57,6 +66,30 @@ pub(super) fn grid(data: Data, file: &LayoutFile, has_gpu: Memo<bool>) -> NodeHa
             {places}
         }
     }
+}
+
+/// What each of the layout's places of its own cards draws from, in
+/// place order: every widget of every placed card is declared in one
+/// wanted set, which `shared` hands the sampler.
+fn bind(file: &LayoutFile, shared: &SharedWanted) -> Vec<Option<BoundCard>> {
+    let mut wanted = Wanted::new();
+    let declared: Vec<_> = file
+        .layout()
+        .places()
+        .iter()
+        .filter_map(|place| match place.card {
+            CardRef::Custom(card) => Some(
+                file.card(card)
+                    .map(|card| (card, card.declare(&mut wanted))),
+            ),
+            CardRef::Stock(_) | CardRef::Unknown(_) => None,
+        })
+        .collect();
+    let version = shared.set(wanted);
+    declared
+        .into_iter()
+        .map(|card| card.map(|(card, declared)| declared.bound(card, version)))
+        .collect()
 }
 
 /// Whether `place` is the GPU card's.
@@ -101,11 +134,11 @@ fn title(fields: Option<&dyn TableLike>) -> String {
 }
 
 /// What a card of a later build is called in the file: its `card` or
-/// `stock` field.
+/// `stock` field, when it isn't empty.
 fn name(fields: &dyn TableLike) -> Option<String> {
     ["card", "stock"]
         .into_iter()
-        .find_map(|key| fields.get(key)?.as_str())
+        .find_map(|key| fields.get(key)?.as_str().filter(|name| !name.is_empty()))
         .map(str::to_owned)
 }
 
@@ -167,6 +200,12 @@ mod tests {
         let card: toml_edit::DocumentMut = "at = [0, 0, 4, 4]".parse().unwrap();
         assert_eq!(title(Some(card.as_table())), "Unknown card");
         assert_eq!(title(None), "Unknown card");
+        let empty: toml_edit::DocumentMut = "card = \"\"\nat = [0, 0, 4, 4]".parse().unwrap();
+        assert_eq!(
+            title(Some(empty.as_table())),
+            "Unknown card",
+            "an empty name is none"
+        );
         let named: toml_edit::DocumentMut = "card = \"each-fan\"".parse().unwrap();
         assert_eq!(title(Some(named.as_table())), "each-fan");
     }

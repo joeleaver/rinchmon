@@ -14,6 +14,7 @@ mod atomic_write;
 #[cfg(test)]
 mod atomic_write_tests;
 pub mod biggest;
+pub mod card;
 pub mod custom;
 pub mod frame;
 pub mod graph;
@@ -25,6 +26,7 @@ pub mod process_graphs;
 pub mod settings;
 pub mod store;
 pub mod ui;
+pub mod widget;
 
 /// rinchmon's stylesheet: the design's tokens, a set of custom properties
 /// per colour scheme, then the rules of its classes. The window puts it in

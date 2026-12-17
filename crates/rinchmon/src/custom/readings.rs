@@ -138,6 +138,17 @@ impl Readings {
         all.map(move |at| Sensor { readings: self, at })
     }
 
+    /// The sensor at `index` among every sensor ([`Sensor::index`]), when
+    /// there is one: what a widget's row reads its sensor by, sample after
+    /// sample, until the set is resolved again ([`Readings::generation`]).
+    #[must_use]
+    pub fn sensor(&self, index: usize) -> Option<Sensor<'_>> {
+        (index < self.layout.sensors.len()).then_some(Sensor {
+            readings: self,
+            at: index,
+        })
+    }
+
     /// The set these were resolved from.
     #[must_use]
     pub fn wanted(&self) -> &Wanted {
@@ -182,7 +193,9 @@ impl Readings {
 pub enum State<'a> {
     /// Its device is present, and its value is read from it.
     Present,
-    /// It is its class's total.
+    /// It is its class's total. It stays a total while its class cannot
+    /// be listed, unlike a device's sensor ([`State::Unlisted`]): its
+    /// value is then `NaN`, a gap, since there is nothing to add up.
     Total,
     /// No present device has its key, or none has it alone. How the
     /// device was last seen, when it was in this run or the layout says,
@@ -285,6 +298,14 @@ impl<'a> Sensor<'a> {
     #[must_use]
     pub fn began(self) -> Began {
         self.entry().began
+    }
+
+    /// Whether it asked to keep a history but is past the cap
+    /// ([`MAX_KEPT`](super::MAX_KEPT)): its widget shows its latest value
+    /// alone, and says why ([`Readings::over_cap`]).
+    #[must_use]
+    pub fn past_cap(self) -> bool {
+        matches!(self.kept(), Kept::OverCap)
     }
 
     /// Whether its history is wanted, and kept, or it is past the cap.

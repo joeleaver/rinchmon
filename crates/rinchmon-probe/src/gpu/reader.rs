@@ -106,6 +106,11 @@ impl GpuReader {
     /// card with no device. One not found before, or that cannot be told
     /// apart, gets a new handle.
     ///
+    /// So a card swapped in between two scans, in the same slot and of the
+    /// same make and model (the same PCI vendor and device ids),
+    /// keeps the old card's handle: nothing the kernel shows tells the two
+    /// apart. Its history carries on the old card's line.
+    ///
     /// # Errors
     ///
     /// [`ProbeError::Read`] when the class directory exists but cannot be

@@ -165,7 +165,10 @@ impl Gpu {
     /// - A card with a [PCI slot](Self::pci_slot) is the one at the same
     ///   slot with the same [ids](Self::pci_id), so also under another
     ///   number after its driver reloads. Another chip put in the slot
-    ///   (a hot swap) is another card. A card whose `uevent` holds no ids
+    ///   (a hot swap) is another card, unless it has the same ids: a card
+    ///   of the same make and model swapped in between two scans keeps
+    ///   the old one's handle, since nothing the kernel shows tells them
+    ///   apart. A card whose `uevent` holds no ids
     ///   (virtio-gpu, whose slot is its PCI parent's) is matched by its
     ///   slot alone.
     /// - A card a device backs but with no slot (a system on a chip's

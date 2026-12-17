@@ -287,6 +287,35 @@ fn a_class_that_cannot_be_listed_keeps_its_devices_through_a_new_set() {
 }
 
 #[test]
+fn a_total_stays_a_total_while_its_class_cannot_be_listed() {
+    let (dir, source) = copy_fixture("desktop-32-threads");
+    let mut sampled = Sampled::new(Collectors::new(&source));
+    let mut wanted = Wanted::new();
+    let total = wanted.push(Want::name(name("disk:total/read-rate"), Keep::History));
+    sampled.want(&wanted, 1);
+    sampled.step();
+    assert_eq!(sampled.states(total), [State::Total]);
+    assert!(
+        sampled
+            .frame
+            .custom
+            .of(total)
+            .all(|sensor| sensor.value().is_finite())
+    );
+    std::fs::remove_file(dir.path().join("proc/diskstats")).unwrap();
+    sampled.step();
+    assert_eq!(sampled.states(total), [State::Total], "not Unlisted");
+    assert!(
+        sampled
+            .frame
+            .custom
+            .of(total)
+            .all(|sensor| sensor.value().is_nan()),
+        "a gap: there is nothing to add up"
+    );
+}
+
+#[test]
 fn a_copy_takes_the_layout_only_when_it_is_another() {
     let mut sampled = Sampled::new(Collectors::new(&fixture("desktop-32-threads")));
     let mut wanted = Wanted::new();

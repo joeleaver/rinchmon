@@ -27,6 +27,9 @@
 //! everything where it was.
 
 pub mod file;
+mod file_cards;
+#[cfg(test)]
+mod file_cards_tests;
 mod file_document;
 #[cfg(test)]
 mod file_edit_tests;
@@ -52,6 +55,7 @@ mod stock_tests;
 mod test_support;
 
 pub use file::{LayoutFile, Read, ReadError, Saved};
+pub use file_cards::AddError;
 pub use place::Step;
 pub use rect::{COLUMNS, MAX_HEIGHT, MAX_ROW, Rect, Size};
 pub use resize::{Edges, Handle, Side};
@@ -62,6 +66,9 @@ pub use stock::StockCard;
 pub enum CardRef {
     /// A card rinchmon ships.
     Stock(StockCard),
+    /// One of the layout file's own cards, a `[[card]]` table
+    /// ([`LayoutFile::card`]).
+    Custom(Custom),
     /// A card the layout file names that this build cannot show: a kind
     /// of place or a stock card id from a later rinchmon. It keeps its
     /// place, and the file keeps everything it said about it
@@ -74,12 +81,37 @@ pub enum CardRef {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Unknown(u32);
 
+/// One of a layout file's own cards: its place among the file's cards,
+/// and the smallest it may be made ([`CardDef::minimum`]).
+///
+/// [`CardDef::minimum`]: crate::card::CardDef::minimum
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Custom {
+    index: usize,
+    minimum: Size,
+}
+
+impl Custom {
+    /// Its place among the file's cards.
+    #[must_use]
+    pub const fn index(self) -> usize {
+        self.index
+    }
+
+    /// The `index`th of a file's cards, which may be made no smaller than
+    /// `minimum`.
+    pub(super) const fn new(index: usize, minimum: Size) -> Self {
+        Self { index, minimum }
+    }
+}
+
 impl CardRef {
     /// The smallest it may be made, from what it holds.
     #[must_use]
     pub const fn minimum(self) -> Size {
         match self {
             Self::Stock(card) => card.minimum(),
+            Self::Custom(card) => card.minimum,
             // Nothing is known of what it holds, so the place it was given
             // is kept as it is.
             Self::Unknown(_) => Size::new(1, 1),

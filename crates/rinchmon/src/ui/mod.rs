@@ -20,6 +20,7 @@ mod act;
 mod apptree;
 mod bar;
 mod cards;
+mod custom;
 mod detail;
 mod dialog;
 mod gauge;

@@ -9,7 +9,8 @@ use toml_edit::{
 };
 
 use super::file::{ReadError, VERSION};
-use super::{COLUMNS, CardRef, Layout, Place, Rect, StockCard, Unknown};
+use super::{COLUMNS, CardRef, Custom, Layout, Place, Rect, StockCard, Unknown};
+use crate::card::CardDef;
 
 /// What each place of a document holds, in the document's order.
 pub(super) type Tables = Vec<CardRef>;
@@ -17,17 +18,26 @@ pub(super) type Tables = Vec<CardRef>;
 /// The key the places are under.
 const PLACE: &str = "place";
 
+/// The key the cards are under.
+pub(super) const CARD: &str = "card";
+
 /// Reads the places of the document whose root is `root`, parsed from
 /// `text`: the layout they make, mended as [`Layout::repaired`] mends
-/// one, and what each of them holds.
+/// one, and what each of them holds. A place with `card = "<id>"` holds
+/// the first of `cards`, the file's own, with that id.
 ///
-/// A place for a stock card placed before it in the file is read as a
-/// card this build cannot show ([`CardRef::Unknown`]): a layout has a card
-/// once, but the place is the user's, so it is kept as it was written.
+/// A place for a card placed before it in the file is read as a card this
+/// build cannot show ([`CardRef::Unknown`]): a layout has a card once, but
+/// the place is the user's, so it is kept as it was written. So is one
+/// for a stock card or an id this build doesn't know.
 ///
 /// The places are `[[place]]` tables, or inline tables in a `place`
 /// array as a hand-written file may have them.
-pub(super) fn read(root: &Table, text: &str) -> Result<(Layout, Tables), ReadError> {
+pub(super) fn read(
+    root: &Table,
+    text: &str,
+    cards: &[CardDef],
+) -> Result<(Layout, Tables), ReadError> {
     let entries: Vec<(&dyn TableLike, Option<Range<usize>>)> = match root.get(PLACE) {
         None => Vec::new(),
         Some(Item::ArrayOfTables(tables)) => tables
@@ -57,10 +67,9 @@ pub(super) fn read(root: &Table, text: &str) -> Result<(Layout, Tables), ReadErr
     let mut unknown = 0_u32;
     for (table, span) in entries {
         let at = cells(table, span, text)?;
-        let stock = table.get("stock").and_then(Item::as_str);
-        let card = match stock.and_then(StockCard::from_id) {
-            Some(card) if !tables.contains(&CardRef::Stock(card)) => CardRef::Stock(card),
-            // Not a stock card, or one placed already.
+        let card = match held(table, cards) {
+            Some(card) if !tables.contains(&card) => card,
+            // Not a card this build shows, or one placed already.
             _ => {
                 let card = CardRef::Unknown(Unknown(unknown));
                 unknown = unknown.saturating_add(1);
@@ -71,6 +80,17 @@ pub(super) fn read(root: &Table, text: &str) -> Result<(Layout, Tables), ReadErr
         tables.push(card);
     }
     Ok((Layout::repaired(places), tables))
+}
+
+/// The card a place's `table` holds: a stock card by its `stock`, or one
+/// of `cards` by its `card`; `None` for one this build doesn't know.
+fn held(table: &dyn TableLike, cards: &[CardDef]) -> Option<CardRef> {
+    if let Some(stock) = table.get("stock").and_then(Item::as_str) {
+        return StockCard::from_id(stock).map(CardRef::Stock);
+    }
+    let id = table.get(CARD).and_then(Item::as_str)?;
+    let index = cards.iter().position(|card| card.id == id)?;
+    Some(CardRef::Custom(Custom::new(index, cards[index].minimum())))
 }
 
 /// The place of `table`, from its `at`.
@@ -108,12 +128,19 @@ pub(super) fn place(root: &Table, index: usize) -> Option<&dyn TableLike> {
     }
 }
 
-/// Brings `document` in line with `layout`, every card of which is either
-/// a stock card or one of `tables`: a place whose card has moved has its
-/// `at` changed, one whose card is gone is removed, and a card the
-/// document has no place for gets one after the others. The file's
-/// `version` and `columns` say this version's. Nothing else is touched.
-pub(super) fn sync(document: &mut DocumentMut, tables: &mut Tables, layout: &Layout) {
+/// Brings `document` in line with `layout`, every card of which is a
+/// stock card, one of `cards` (the document's own) or one of `tables`: a
+/// place whose card has moved has its `at` changed, one whose card is
+/// gone is removed, and a card the document has no place for gets one
+/// after the others. The file's `version` and `columns` say this
+/// version's. Nothing else is touched: a card whose place is removed keeps
+/// its `[[card]]` table, as the user's.
+pub(super) fn sync(
+    document: &mut DocumentMut,
+    tables: &mut Tables,
+    layout: &Layout,
+    cards: &[CardDef],
+) {
     set_integer(document, "version", VERSION);
     set_integer(document, "columns", COLUMNS.into());
     let placed = |card: CardRef| {
@@ -133,10 +160,16 @@ pub(super) fn sync(document: &mut DocumentMut, tables: &mut Tables, layout: &Lay
         }
     }
     for place in layout.places() {
-        if let CardRef::Stock(card) = place.card
-            && !tables.contains(&place.card)
-        {
-            push_place(document, card, place.at);
+        if tables.contains(&place.card) {
+            continue;
+        }
+        let named = match place.card {
+            CardRef::Stock(card) => Some(("stock", card.id())),
+            CardRef::Custom(card) => cards.get(card.index()).map(|card| (CARD, card.id.as_str())),
+            CardRef::Unknown(_) => None,
+        };
+        if let Some(named) = named {
+            push_place(document, named, place.at);
             tables.push(place.card);
         }
     }
@@ -273,21 +306,22 @@ fn header_position(table: &Table) -> Option<isize> {
         .flatten()
 }
 
-/// Adds a place for `card` at `at`, after the others.
-fn push_place(document: &mut DocumentMut, card: StockCard, at: Rect) {
+/// Adds a place at `at`, after the others, for the card `named`: the key
+/// it is named by (`stock` or `card`), and its id.
+fn push_place(document: &mut DocumentMut, (key, id): (&str, &str), at: Rect) {
     let item = document
         .entry(PLACE)
         .or_insert_with(|| Item::ArrayOfTables(ArrayOfTables::new()));
     match item {
         Item::Value(Value::Array(array)) => {
             let mut table = InlineTable::new();
-            table.insert("stock", card.id().into());
+            table.insert(key, id.into());
             table.insert("at", at_value(at));
             array.push(table);
         }
         Item::ArrayOfTables(tables) => {
             let mut table = Table::new();
-            table.insert("stock", Item::Value(card.id().into()));
+            table.insert(key, Item::Value(id.into()));
             table.insert("at", Item::Value(at_value(at)));
             tables.push(table);
         }

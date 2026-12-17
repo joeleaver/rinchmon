@@ -67,6 +67,12 @@ pub enum Unit {
     Celsius,
     /// Power in watts.
     Watts,
+    /// A count a second: operations, packets.
+    PerSecond,
+    /// A frequency in hertz, written in MHz or GHz.
+    Hertz,
+    /// A link speed in megabits a second, written in Mbit/s or Gbit/s.
+    Megabits,
 }
 
 impl Unit {
@@ -76,7 +82,13 @@ impl Unit {
     #[must_use]
     pub fn nice_ceiling(self, value: f64) -> f64 {
         match self {
-            Self::Plain | Self::Percent | Self::Celsius | Self::Watts => nice_ceiling(value),
+            Self::Plain
+            | Self::Percent
+            | Self::Celsius
+            | Self::Watts
+            | Self::PerSecond
+            | Self::Hertz
+            | Self::Megabits => nice_ceiling(value),
             Self::Bytes | Self::BytesPerSecond => binary_nice_ceiling(value),
         }
     }
@@ -89,7 +101,7 @@ impl Unit {
     #[must_use]
     pub fn widest(self) -> Option<f64> {
         match self {
-            Self::Plain => None,
+            Self::Plain | Self::PerSecond | Self::Hertz | Self::Megabits => None,
             Self::Percent | Self::Celsius => Some(100.0),
             Self::Bytes | Self::BytesPerSecond => Some(1023.9 * 1024.0 * 1024.0),
             Self::Watts => Some(999.9),
@@ -151,7 +163,14 @@ impl fmt::Display for Mark {
             Unit::Plain if whole(value) => write!(f, "{value:.0}"),
             Unit::Percent if whole(value) => write!(f, "{value:.0}%"),
             Unit::Watts if whole(value) => write!(f, "{value:.0} W"),
-            Unit::Plain | Unit::Percent | Unit::Celsius | Unit::Watts => Shown {
+            Unit::PerSecond if whole(value) => write!(f, "{value:.0}/s"),
+            Unit::Plain
+            | Unit::Percent
+            | Unit::Celsius
+            | Unit::Watts
+            | Unit::PerSecond
+            | Unit::Hertz
+            | Unit::Megabits => Shown {
                 unit: self.unit,
                 value,
             }
@@ -187,6 +206,18 @@ impl fmt::Display for Shown {
             Unit::BytesPerSecond => write_binary(f, value, "/s"),
             Unit::Celsius => write!(f, "{value:.0} °C"),
             Unit::Watts => write!(f, "{value:.1} W"),
+            Unit::PerSecond => write!(f, "{value:.1}/s"),
+            Unit::Hertz if value.abs() >= 1e9 => write!(f, "{:.2} GHz", value / 1e9),
+            Unit::Hertz => write!(f, "{:.0} MHz", value / 1e6),
+            Unit::Megabits if value.abs() >= 1000.0 => {
+                let gigabits = value / 1000.0;
+                if (gigabits - gigabits.round()).abs() < 0.005 {
+                    write!(f, "{gigabits:.0} Gbit/s")
+                } else {
+                    write!(f, "{gigabits:.1} Gbit/s")
+                }
+            }
+            Unit::Megabits => write!(f, "{value:.0} Mbit/s"),
         }
     }
 }
@@ -327,6 +358,12 @@ mod tests {
         assert_eq!(Unit::Celsius.show(41.6).to_string(), "42 °C");
         assert_eq!(Unit::Watts.show(11.04).to_string(), "11.0 W");
         assert_eq!(Unit::Percent.show(f64::NAN).to_string(), "–");
+        assert_eq!(Unit::PerSecond.show(12.34).to_string(), "12.3/s");
+        assert_eq!(Unit::Hertz.show(1.8e9).to_string(), "1.80 GHz");
+        assert_eq!(Unit::Hertz.show(8e8).to_string(), "800 MHz");
+        assert_eq!(Unit::Megabits.show(100.0).to_string(), "100 Mbit/s");
+        assert_eq!(Unit::Megabits.show(2500.0).to_string(), "2.5 Gbit/s");
+        assert_eq!(Unit::Megabits.show(10_000.0).to_string(), "10 Gbit/s");
     }
 
     #[test]

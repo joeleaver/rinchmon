@@ -1,6 +1,6 @@
 //! Finding a card: what its `device` link and `device/uevent` say of it,
-//! its PCI slot, where its device is, its name, its hwmon chip and its DRM nodes, read once when
-//! the card is found.
+//! its PCI slot, where its device is, its name, its hwmon chip and its
+//! DRM nodes, read once when the card is found.
 
 use std::path::Path;
 
