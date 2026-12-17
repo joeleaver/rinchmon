@@ -97,7 +97,25 @@ const FEW: usize = 200;
 /// to 27.73, so the earlier budget still held there. 30.5 MiB leaves
 /// about 1 MiB (3.6%) over the highest run; the 1.5 MiB comes back out when
 /// rinch#3660 is fixed.
-const BUSY_BUDGET: usize = 61 << 19;
+///
+/// Lowered from 30.5 to 29 MiB on 2026-12-16, when rinch moved to cd71b0c,
+/// whose software painter keeps no mask for a clip that covers whole pixels
+/// (joeleaver/rinch#3736, fixing rinch#3660), with rinch's `a11y` feature
+/// on. Measured that day at 2,000 processes, on `main` (31bea57) and then
+/// with the change, one run after another on one machine: in release,
+/// 28.85 to 28.91 MiB over three runs before, 26.27 to 26.29 over three
+/// after; in a debug build, 29.90 to 30.04 over six before, 27.33 to 27.92
+/// over twelve after. At 200 processes it went from about 22.1 to 19.5 MiB
+/// in release and 23.4 to 20.9 in debug. 29 MiB leaves about 1.1 MiB
+/// (3.9%) over the highest debug run, as 30.5 did.
+///
+/// After the change the debug peak at 2,000 processes falls in two groups,
+/// 27.33 to 27.49 MiB in seven runs and 27.73 to 27.92 in five, where
+/// before it was within 0.14 MiB. The slope follows it: 3,753 to 3,836
+/// bytes a process over the six debug runs before, 3,759 to 4,141 over the
+/// twelve after, two of them over [`PER_PROCESS`]. In release it stayed
+/// where it was: 3,901 to 3,992 before, 3,858 to 3,971 after.
+const BUSY_BUDGET: usize = 58 << 19;
 
 /// The most heap each process may add, in bytes: the slope of the peak
 /// from [`FEW`] processes to [`BUSY`].
