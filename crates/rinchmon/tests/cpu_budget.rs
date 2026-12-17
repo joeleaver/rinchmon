@@ -81,7 +81,7 @@ fn cpu_stays_within_budget() {
         "CPU time means something only in a release build: run with --release"
     );
     let mut paced =
-        Paced::mount(Settings::default(), Config::default()).expect("the fixture copied");
+        Paced::mount(Settings::default(), Config::default(), None).expect("the fixture copied");
     for _ in 0..WARM_UP {
         paced.step().expect("the readings moved on");
         paced.show();

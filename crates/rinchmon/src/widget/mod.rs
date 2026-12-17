@@ -15,7 +15,7 @@
 //! [`Kind::Unsupported`], and shows so: the file keeps it as it was.
 //!
 //! What a widget shows is worked out here, apart from the window, from
-//! the frame's [`Readings`](crate::custom::Readings) and the store's
+//! the frame's [`Readings`] and the store's
 //! [`Rings`](crate::custom::Rings): the window draws it, and the tests
 //! check it. A widget declares its sensors once, when the layout is laid
 //! out ([`Widget::declare`]), and is given a [`Bound`] that reads them by

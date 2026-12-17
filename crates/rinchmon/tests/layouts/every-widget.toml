@@ -1,0 +1,91 @@
+# The default layout's cards, and below them every widget of phase 1,
+# each kind with the options it takes, in cards of the file's own. The
+# ready-made Each disk and Each interface are added after these tables,
+# as the library writes them (`every_widget::text`), so the places below
+# name them.
+version = 1
+columns = 12
+
+[[place]]
+stock = "glance"
+at = [0, 0, 12, 2]
+
+[[place]]
+stock = "load"
+at = [0, 2, 8, 9]
+
+[[place]]
+stock = "temperatures"
+at = [8, 2, 4, 4]
+
+[[place]]
+stock = "pressure"
+at = [8, 6, 4, 5]
+
+[[place]]
+stock = "memory"
+at = [0, 11, 8, 9]
+
+[[place]]
+stock = "network"
+at = [8, 11, 4, 3]
+
+[[place]]
+stock = "disks"
+at = [8, 14, 4, 6]
+
+[[place]]
+stock = "gpu"
+at = [0, 20, 12, 4]
+
+[[place]]
+card = "graphs"
+at = [0, 24, 6, 9]
+
+[[place]]
+card = "lists"
+at = [6, 24, 6, 9]
+
+[[place]]
+card = "each-disk"
+at = [0, 33, 6, 8]
+
+[[place]]
+card = "each-interface"
+at = [6, 33, 6, 8]
+
+# A graph of each kind and height, on each kind of scale; one of them
+# names a disk no machine has, last seen as nvme9n1.
+[[card]]
+id = "graphs"
+title = "Graphs"
+  [[card.line]]
+  widgets = [
+    { type = "graph", sensors = ["disk:total/read-rate", "disk:total/write-rate"], kind = "line", height = "l" },
+  ]
+  [[card.line]]
+  widgets = [
+    { type = "graph", sensors = ["net:total/rx-rate"], kind = "area", height = "m", scale = "range" },
+    { type = "graph", sensors = ["disk:*/busy", "disk:wwid=eui.ffffffffffffffff/busy"], filter = "whole-disk", kind = "stacked", height = "s", scale = [0, 400], seen = ["", "nvme9n1 · Gone SSD 1TB"] },
+  ]
+
+# The lists: own-scale small multiples in two columns, the lowest bar
+# by model, text lines over totals and a selector, a widget of a
+# later build, and one this build can't show.
+[[card]]
+id = "lists"
+title = "Lists"
+  [[card.line]]
+  widgets = [
+    { type = "multiples", sensors = ["net:*/tx-rate"], scale = "own", columns = 2 },
+  ]
+  [[card.line]]
+  widgets = [
+    { type = "ranked", sensors = ["disk:*/busy"], filter = "whole-disk", top = 1, order = "lowest", show = "model" },
+    { type = "text", sensors = ["disk:total/read-rate", "net:total/tx-rate", "net:*/rx-rate"], filter = "physical" },
+  ]
+  [[card.line]]
+  widgets = [
+    { type = "dial", sensors = ["disk:total/busy"] },
+    { type = "graph", sensors = [] },
+  ]

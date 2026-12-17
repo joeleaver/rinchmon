@@ -1,6 +1,8 @@
 //! Memory does not grow while rinchmon runs: after a warm-up, the window
 //! sampling a moving machine over and over holds no more heap at the end
-//! than at the start.
+//! than at the start. Its layout places a card of every widget kind and
+//! the ready-made Each disk and Each interface beside the stock cards
+//! ([`every_widget`]), so their rings, slots and rows are measured too.
 //!
 //! The live heap is counted exactly (a counting allocator), so the measure
 //! does not depend on timing or on how loaded the machine is. It is not
@@ -63,6 +65,11 @@
 
 mod churn;
 mod easing;
+#[expect(
+    dead_code,
+    reason = "the layout of every widget is shared with steady_frame, which draws it by hand; this one mounts it"
+)]
+mod every_widget;
 mod fixture;
 mod growth;
 mod heap;
@@ -109,7 +116,8 @@ fn memory_stays_flat_while_sampling() {
         keep: Keep::TwoMinutes,
         ..Settings::default()
     };
-    let mut paced = Paced::mount(settings, BRISK).expect("the fixture copied");
+    let mut paced =
+        Paced::mount(settings, BRISK, Some(&every_widget::text())).expect("the fixture copied");
     for _ in 0..WARM_UP {
         paced.step().expect("the readings moved on");
         paced.show();

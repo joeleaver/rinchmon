@@ -8,9 +8,17 @@
 //! Each machine is drawn at the size the window opens at, at a short window
 //! that scrolls, and at a large one; the desktop is drawn once more, at its
 //! opening size, with a layout file from a newer rinchmon, to show the
-//! notice under the bar. It is ignored by plain `cargo test`:
+//! notice under the bar. The desktop and a server are drawn once more each,
+//! tall enough to show every card, with a layout of every widget and the
+//! ready-made Each disk and Each interface below the default's cards
+//! ([`every_widget`]). It is ignored by plain `cargo test`:
 //! it is a tool for review, not a check.
 
+#[expect(
+    dead_code,
+    reason = "the layout of every widget is shared with steady_frame, which draws it by hand; this one mounts it"
+)]
+mod every_widget;
 #[expect(
     dead_code,
     reason = "the window tests' shared support; this one draws fixtures as they are, never a copied tree"
@@ -38,6 +46,16 @@ const SMALL_VM: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../rinchmon-probe/tests/fixtures/vm-2-threads"
 );
+
+/// A server with two disks in RAID under LVM and LUKS.
+const SERVER: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../rinchmon-probe/tests/fixtures/server-lvm-raid-luks"
+);
+
+/// The size the layout of every widget is drawn at: the large window's
+/// width, tall enough for every card without scrolling.
+const TALL: (u32, u32) = (1600, 2700);
 
 /// The sizes drawn: the window's opening size, a short one and a large one.
 const SIZES: [(&str, u32, u32); 3] = [
@@ -72,6 +90,16 @@ fn screens() {
         Some(settings.path().join("settings.toml")),
         (width, height),
     );
+    let settings = tempfile::tempdir().unwrap();
+    std::fs::write(settings.path().join("layout.toml"), every_widget::text()).unwrap();
+    for (machine, root) in [("desktop", DESKTOP), ("server", SERVER)] {
+        draw(
+            &folder.join(format!("{machine}-cards.png")),
+            root,
+            Some(settings.path().join("settings.toml")),
+            TALL,
+        );
+    }
 }
 
 /// Draws the window on the fixture at `root`, its settings in `settings`

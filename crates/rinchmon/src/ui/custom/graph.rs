@@ -41,60 +41,62 @@ pub(super) fn graph(
     };
     let (fills, edges, marks) = (Rc::clone(&bound), Rc::clone(&bound), bound);
     rsx! {
-        div { class: "rinchmon-plot",
-            svg {
-                class: "rinchmon-graph rinchmon-widget-graph",
-                "data-height": {model.options.height.id()},
-                viewBox: {view_box(points)},
-                preserveAspectRatio: "none",
-                for percent in GRIDLINES {
-                    line {
-                        key: percent,
-                        x1: "0", x2: {width.to_string()},
-                        y1: {gridline_y(percent)}, y2: {gridline_y(percent)},
-                        vector-effect: "non-scaling-stroke",
-                        style: "stroke: var(--rinchmon-color-grid); stroke-width: 1",
+        div { class: "rinchmon-graph-widget",
+            div { class: "rinchmon-plot",
+                svg {
+                    class: "rinchmon-graph rinchmon-widget-graph",
+                    "data-height": {model.options.height.id()},
+                    viewBox: {view_box(points)},
+                    preserveAspectRatio: "none",
+                    for percent in GRIDLINES {
+                        line {
+                            key: percent,
+                            x1: "0", x2: {width.to_string()},
+                            y1: {gridline_y(percent)}, y2: {gridline_y(percent)},
+                            vector-effect: "non-scaling-stroke",
+                            style: "stroke: var(--rinchmon-color-grid); stroke-width: 1",
+                        }
                     }
-                }
-                for row in if_filled(filled, rows.get().list) {
-                    path {
-                        key: row.key.clone(),
-                        stroke: "none",
-                        style: {format!("fill: {}; fill-opacity: {opacity}", colour(row.slot.which).css())},
-                        d: {
-                            let bound = Rc::clone(&fills);
-                            let slot = row.slot;
-                            move || Shape { latest, store, bound: Rc::clone(&bound), slot, scale, step, fill: true, model }
-                        },
+                    for row in if_filled(filled, rows.get().list) {
+                        path {
+                            key: row.key.clone(),
+                            stroke: "none",
+                            style: {format!("fill: {}; fill-opacity: {opacity}", colour(row.slot.which).css())},
+                            d: {
+                                let bound = Rc::clone(&fills);
+                                let slot = row.slot;
+                                move || Shape { latest, store, bound: Rc::clone(&bound), slot, scale, step, fill: true, model }
+                            },
+                        }
                     }
-                }
-                for row in rows.get().list {
-                    path {
-                        key: row.key.clone(),
-                        fill: "none",
-                        stroke-linejoin: "round",
-                        vector-effect: "non-scaling-stroke",
-                        style: {format!("stroke: {}; stroke-width: var(--rinchmon-graph-line-width)", colour(row.slot.which).css())},
-                        d: {
-                            let bound = Rc::clone(&edges);
-                            let slot = row.slot;
-                            move || Shape { latest, store, bound: Rc::clone(&bound), slot, scale, step, fill: false, model }
-                        },
+                    for row in rows.get().list {
+                        path {
+                            key: row.key.clone(),
+                            fill: "none",
+                            stroke-linejoin: "round",
+                            vector-effect: "non-scaling-stroke",
+                            style: {format!("stroke: {}; stroke-width: var(--rinchmon-graph-line-width)", colour(row.slot.which).css())},
+                            d: {
+                                let bound = Rc::clone(&edges);
+                                let slot = row.slot;
+                                move || Shape { latest, store, bound: Rc::clone(&bound), slot, scale, step, fill: false, model }
+                            },
+                        }
                     }
-                }
-                for row in rows.get().list {
-                    path {
-                        key: row.key.clone(),
-                        class: "rinchmon-began",
-                        fill: "none",
-                        vector-effect: "non-scaling-stroke",
-                        stroke-dasharray: "3 3",
-                        style: "stroke: var(--rinchmon-color-hover-line); stroke-width: 1",
-                        d: {
-                            let bound = Rc::clone(&marks);
-                            let slot = row.slot;
-                            move || Began { latest, store, bound: Rc::clone(&bound), slot }
-                        },
+                    for row in rows.get().list {
+                        path {
+                            key: row.key.clone(),
+                            class: "rinchmon-began",
+                            fill: "none",
+                            vector-effect: "non-scaling-stroke",
+                            stroke-dasharray: "3 3",
+                            style: "stroke: var(--rinchmon-color-hover-line); stroke-width: 1",
+                            d: {
+                                let bound = Rc::clone(&marks);
+                                let slot = row.slot;
+                                move || Began { latest, store, bound: Rc::clone(&bound), slot }
+                            },
+                        }
                     }
                 }
             }

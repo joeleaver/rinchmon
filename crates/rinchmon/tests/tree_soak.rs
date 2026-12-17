@@ -103,7 +103,7 @@ fn trees_hold_steady_under_process_churn() {
         memory_detail: Detail::Advanced,
         ..Settings::default()
     };
-    let mut paced = Paced::mount(settings, BRISK).expect("the fixture copied");
+    let mut paced = Paced::mount(settings, BRISK, None).expect("the fixture copied");
     let round = |paced: &mut Paced| {
         paced.step().expect("the machine moved on");
         paced.show();

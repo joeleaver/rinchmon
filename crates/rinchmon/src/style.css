@@ -486,6 +486,7 @@
 .rinchmon-tile-head{display:flex;gap:6px;align-items:baseline;font-size:var(--rinch-font-size-xs)}
 .rinchmon-tile-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rinchmon-tile-value{font-family:var(--rinchmon-font-figure);white-space:nowrap}
+.rinchmon-graph-widget{display:flex;flex-direction:column;gap:var(--rinch-spacing-xs)}
 .rinchmon-tile-graph{height:calc(var(--rinchmon-graph-height) * .45)}
 .rinchmon-ranked{display:flex;flex-direction:column;gap:var(--rinch-spacing-xs)}
 .rinchmon-rank{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr) auto;gap:8px;align-items:center}

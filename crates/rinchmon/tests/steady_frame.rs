@@ -9,7 +9,10 @@
 //! on every sample; nor the custom cards': a wanted set naming every class
 //! of device, with selectors over several devices, totals and a device
 //! that is not present, read by slot into the frame and pushed into its
-//! rings, and every sensor's value and ring read back.
+//! rings, and every sensor's value and ring read back; and what a layout
+//! of every widget kind draws from them ([`every_widget`]): graphs of each
+//! kind and scale, small multiples, ranked bars and text lines, with the
+//! ready-made Each disk and Each interface.
 //!
 //! The probe proves the same of taking the sample (its
 //! `tests/steady_state.rs`). Sending the tick to the window is rinch's one
@@ -18,6 +21,8 @@
 //! The counter is process-wide, so this is its own test binary with a single
 //! test: nothing else runs while it measures.
 
+mod every_widget;
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::fmt::{self, Write as _};
 use std::path::Path;
@@ -25,6 +30,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use rinchmon::apptree::{Filter, Line, Order, Shown, SortBy, anchor};
+use rinchmon::card::BoundCard;
 use rinchmon::custom::{Keep, Series, State, Want, Wanted};
 use rinchmon::frame::{Frame, bytes};
 use rinchmon::graph::{
@@ -87,7 +93,13 @@ impl fmt::Write for Sink {
 /// Writes everything the cards draw of `store` and `frame` to `out`, as
 /// their reactive attributes and text do, with the pointer resting on the
 /// graphs `readouts` describe.
-fn draw(out: &mut Sink, store: &Store, frame: &Frame, readouts: &[PlotSpec; 2]) -> fmt::Result {
+fn draw(
+    out: &mut Sink,
+    store: &Store,
+    frame: &Frame,
+    readouts: &[PlotSpec; 2],
+    cards: &[BoundCard],
+) -> fmt::Result {
     let step = stride(store.capacity());
     for graphed in [Graphed::Load, Graphed::Memory] {
         graphed.stack(store, |stack| {
@@ -150,6 +162,7 @@ fn draw(out: &mut Sink, store: &Store, frame: &Frame, readouts: &[PlotSpec; 2]) 
             write_line_path(&mut *out, history, 0.0, 100.0, step)?;
         }
     }
+    every_widget::draw(&mut *out, store, frame, cards)?;
     // What the glance strip reads of each GPU.
     for gpu in &frame.gpus.list {
         let values = &gpu.values;
@@ -321,7 +334,11 @@ fn steady_on(machine: &str) {
     // command lines hold, so that many rows show and open.
     trees.filter.set("S");
     let handoff = Handoff::new(600, 600);
-    let version = handoff.wanted().set(every_class());
+    let layout = every_widget::file();
+    let mut wanted = every_class();
+    let declared = every_widget::declare(&layout, &mut wanted);
+    let version = handoff.wanted().set(wanted);
+    let cards = every_widget::bind(&layout, declared, version);
     let mut reader = Reader::default();
     let mut latest = Frame::default();
     // Ten minutes at one a second: drawn in buckets of three.
@@ -370,7 +387,7 @@ fn steady_on(machine: &str) {
             demand.set(|demand| demand.history_of = process);
         }
         assert!(
-            draw(&mut out, &store, &latest, &readouts).is_ok(),
+            draw(&mut out, &store, &latest, &readouts, &cards).is_ok(),
             "a sink takes everything"
         );
         assert!(
@@ -400,6 +417,7 @@ fn steady_on(machine: &str) {
     assert!(out.0 > 0, "{machine}: something was drawn");
     shown(machine, &store, &latest, &trees);
     custom_shown(machine, &store, &latest, version);
+    every_widget::assert_found(machine, &latest, &cards);
 }
 
 /// Checks that the wanted set was resolved and kept: every class's

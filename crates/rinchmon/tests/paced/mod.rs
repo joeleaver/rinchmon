@@ -41,25 +41,54 @@ pub(crate) struct Paced {
     figure: String,
     changes: usize,
     eased: Tally,
+    /// The folder of the settings and layout files, when a layout was
+    /// given: kept for as long as the window reads it.
+    _folder: Option<tempfile::TempDir>,
 }
 
 impl Paced {
     /// The overview at its opening size, keeping history as `settings`
     /// say and sampling as `config` says, over a moving copy of the desktop
-    /// fixture.
-    pub(crate) fn mount(settings: Settings, config: Config) -> io::Result<Self> {
-        Ok(Self::over(Churn::new(DESKTOP)?, settings, config))
+    /// fixture; its cards placed as the layout file `layout` says, or the
+    /// default layout's when there is none.
+    pub(crate) fn mount(
+        settings: Settings,
+        config: Config,
+        layout: Option<&str>,
+    ) -> io::Result<Self> {
+        let churn = Churn::new(DESKTOP)?;
+        let Some(layout) = layout else {
+            return Ok(Self::over(churn, settings, config));
+        };
+        let folder = tempfile::tempdir()?;
+        std::fs::write(folder.path().join("layout.toml"), layout)?;
+        Ok(Self::mounted(churn, settings, config, Some(folder)))
     }
 
     /// The overview at its opening size, keeping history as `settings`
     /// say and sampling as `config` says, over the moving machine `churn`.
     pub(crate) fn over(churn: Churn, settings: Settings, config: Config) -> Self {
+        Self::mounted(churn, settings, config, None)
+    }
+
+    /// The overview of `churn`, with its settings file in `folder` when
+    /// given.
+    fn mounted(
+        churn: Churn,
+        settings: Settings,
+        config: Config,
+        folder: Option<tempfile::TempDir>,
+    ) -> Self {
+        let file = folder
+            .as_ref()
+            .map(|folder| folder.path().join("settings.toml"));
         let source = Source::at(churn.path());
-        let app =
-            TestApp::builder(move |scope| window(scope, &source, settings, Some(config), None))
-                .window_props(window_props(&settings))
-                .theme(ThemeProviderProps::default())
-                .mount();
+        let app = TestApp::builder(move |scope| {
+            window(scope, &source, settings, Some(config), file.clone())
+        })
+        .window_props(window_props(&settings))
+        .theme(ThemeProviderProps::default())
+        .mount();
         Self {
             app,
             churn,
@@ -67,6 +96,7 @@ impl Paced {
             figure: String::new(),
             changes: 0,
             eased: Tally::default(),
+            _folder: folder,
         }
     }
 

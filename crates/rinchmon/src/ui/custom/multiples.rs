@@ -66,16 +66,18 @@ fn tile(
     let gone = row.gone_attribute();
     let graph = row.gone().is_none().then(|| {
         rsx! {
-            svg {
-                class: "rinchmon-graph rinchmon-tile-graph",
-                viewBox: {view_box(points)},
-                preserveAspectRatio: "none",
-                path {
-                    fill: "none",
-                    stroke-linejoin: "round",
-                    vector-effect: "non-scaling-stroke",
-                    style: "stroke: var(--rinchmon-color-io-read); stroke-width: var(--rinchmon-graph-line-width)",
-                    d: {move || Tile { latest, store, bound: Rc::clone(&bound), slot, shared, step, model }},
+            div { class: "rinchmon-plot",
+                svg {
+                    class: "rinchmon-graph rinchmon-tile-graph",
+                    viewBox: {view_box(points)},
+                    preserveAspectRatio: "none",
+                    path {
+                        fill: "none",
+                        stroke-linejoin: "round",
+                        vector-effect: "non-scaling-stroke",
+                        style: "stroke: var(--rinchmon-color-io-read); stroke-width: var(--rinchmon-graph-line-width)",
+                        d: {move || Tile { latest, store, bound: Rc::clone(&bound), slot, shared, step, model }},
+                    }
                 }
             }
         }

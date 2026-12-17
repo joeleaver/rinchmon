@@ -74,7 +74,7 @@ const MEASURED: usize = 100;
 
 #[test]
 fn heap_stays_within_budget() {
-    let mut paced = Paced::mount(Settings::default(), BRISK).expect("the fixture copied");
+    let mut paced = Paced::mount(Settings::default(), BRISK, None).expect("the fixture copied");
     for _ in 0..WARM_UP {
         paced.step().expect("the readings moved on");
         paced.show();
