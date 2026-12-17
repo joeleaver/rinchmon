@@ -9,7 +9,10 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-rinch = { workspace = true, features = ["components"] }
+# `a11y`: each window's accessibility tree, served over AT-SPI on the session
+# bus to a screen reader or other assistive technology. Until one attaches it
+# builds no tree; a window without a session bus still opens.
+rinch = { workspace = true, features = ["components", "a11y"] }
 jiff.workspace = true
 rinchmon-probe.workspace = true
 tempfile.workspace = true
